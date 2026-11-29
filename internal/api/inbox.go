@@ -73,6 +73,7 @@ func inboxRoutes(mux *http.ServeMux, service *inbox.Service, token string, deliv
 	mux.HandleFunc("POST /api/inbox/{id}/answer", h.answer)
 	mux.HandleFunc("POST /api/inbox/{id}/dismiss", h.dismiss)
 	mux.HandleFunc("POST /api/inbox/{id}/requeue", h.requeue)
+	mux.HandleFunc("POST /api/inbox/{id}/snooze", h.snooze)
 	mux.HandleFunc("POST /api/agent-feedback/{action}", h.agent)
 	return h
 }
@@ -115,8 +116,8 @@ func (h *inboxHandlers) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view := r.URL.Query().Get("view")
-	if view != "" && view != "pending" && view != "archived" {
-		writeError(w, 400, "view must be pending or archived")
+	if view != "" && view != "pending" && view != "archived" && view != "snoozed" {
+		writeError(w, 400, "view must be pending, snoozed or archived")
 		return
 	}
 	offset := 0
@@ -128,7 +129,14 @@ func (h *inboxHandlers) list(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	page, err := h.service.ListWithOrder(r.Context(), nil, view == "archived", offset, order == "oldest" || (order == "" && view != "archived"))
+	oldestFirst := order == "oldest" || (order == "" && view != "archived")
+	var page inbox.Page
+	var err error
+	if view == "snoozed" {
+		page, err = h.service.ListSnoozed(r.Context(), offset, oldestFirst)
+	} else {
+		page, err = h.service.ListWithOrder(r.Context(), nil, view == "archived", offset, oldestFirst)
+	}
 	if err != nil {
 		inboxError(w, err)
 		return
@@ -231,6 +239,27 @@ func (h *inboxHandlers) requeue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := h.service.Requeue(r.Context(), r.PathValue("id"), body.Revision)
+	if err != nil {
+		inboxError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (h *inboxHandlers) snooze(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Revision int64           `json:"revision"`
+		Until    json.RawMessage `json:"until"`
+	}
+	if !inboxDecode(w, r, &body) {
+		return
+	}
+	var until *time.Time
+	if err := json.Unmarshal(body.Until, &until); err != nil {
+		writeError(w, http.StatusBadRequest, "until must be a date or null")
+		return
+	}
+	out, err := h.service.SetSnooze(r.Context(), r.PathValue("id"), body.Revision, until)
 	if err != nil {
 		inboxError(w, err)
 		return

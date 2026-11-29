@@ -1,3 +1,4 @@
+import { SnoozeMessage } from "./SnoozeMessage";
 import { AutomaticReply } from "./AutomaticReply";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
@@ -54,7 +55,7 @@ function CatchUpPass({ items, onClose }: { items: FeedbackQuestion[]; onClose: (
   const [index, setIndex] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const q = pass[index];
-  function advance() { setIndex(current => current + 1); }
+  function advance() { setIndex(current => current === index ? current + 1 : current); }
   return <>
     <CatchUpHeader onClose={onClose} progress={q ? `${index + 1} / ${pass.length}` : "Pass complete"} />
     {q ? <CatchUpMessage key={q.id} initial={q} draft={drafts[q.id]} onDraft={draft => setDrafts(current => ({ ...current, [q.id]: draft }))} onClose={onClose} onPrevious={index ? () => setIndex(index - 1) : undefined} onAdvance={advance} /> : <div className="min-h-0 flex-1 overflow-y-auto p-6">
@@ -84,7 +85,8 @@ function CatchUpMessage({ initial, draft, onDraft, onClose, onPrevious, onAdvanc
   const canWrite = !uncertainAutomatic && !q.hidden && (completion || (q.delivery_mode !== "terminal" && q.delivery_mode !== "claude_question"));
   const customInTerminal = !canWrite && !q.hidden && q.origin !== "notification";
   const custom = canWrite && (draft?.custom ?? (choices.length === 0));
-  const pending = q.status === "pending";
+  const snoozed = q.snoozed_until != null;
+  const pending = q.status === "pending" && !snoozed;
   const changed = !!draft && draft.revision !== q.revision;
   const blocked = action.isPending || selected.isError || selected.isPending || !pending || changed;
   const answer = custom ? (draft?.answer ?? "") : "";
@@ -121,7 +123,7 @@ function CatchUpMessage({ initial, draft, onDraft, onClose, onPrevious, onAdvanc
             <AutomaticReply question={q} />
             <h2 className="text-base font-semibold">{completion ? "What should happen next?" : operational ? "Recovery actions" : "Your response"}</h2>
             {completion ? <p className="text-xs text-muted-foreground">Choose what happens next.</p> : <div className="break-words text-base font-medium"><InboxText text={q.question} /></div>}
-            {!pending && <p role="status" className="rounded-lg border border-border p-3 text-sm">This message is {q.status}. {q.delivery_status && `Delivery: ${q.delivery_status}.`} {q.answer && <InboxText text={q.answer} />}Skip to continue.</p>}
+            {!pending && !snoozed && <p role="status" className="rounded-lg border border-border p-3 text-sm">This message is {q.status}. {q.delivery_status && `Delivery: ${q.delivery_status}.`} {q.answer && <InboxText text={q.answer} />}Skip to continue.</p>}
             {pending && <>
               {(choices.length > 0 || canWrite || customInTerminal) && <div role="group" aria-label="Choose a response" className="space-y-2">{choices.map(option => <div key={option.id}>
                 <Button variant="outline" className={`h-auto w-full justify-start whitespace-normal p-3 text-left ${optionID === option.id ? "border-orange-300/60 bg-orange-300/10" : ""}`} aria-pressed={optionID === option.id} disabled={blocked} onClick={() => edit({ optionID: option.id, custom: false })}><span className="mr-2 shrink-0" aria-hidden="true">{optionID === option.id ? "◉" : "○"}</span><span className="min-w-0 break-words">{option.label}</span></Button>
@@ -136,6 +138,7 @@ function CatchUpMessage({ initial, draft, onDraft, onClose, onPrevious, onAdvanc
               {changed && <div role="alert" className="space-y-2 rounded-lg border border-orange-300/40 p-3 text-sm"><p>This message changed while you were responding. Review the updated context before continuing. Your draft has been kept.</p><Button variant="outline" size="sm" onClick={() => { setNotice(""); edit({ revision: q.revision, optionID: undefined }); }}>I’ve reviewed the updated message</Button></div>}
               <Button variant="ghost" size="sm" disabled={blocked} onClick={() => void submit("dismiss")}>Dismiss message</Button>
             </>}
+            <SnoozeMessage question={q} disabled={action.isPending || selected.isPending || selected.isError} onResult={outcome => { if (outcome === "snoozed") onAdvance(); }} />
             {action.isError && <p role="alert" className="break-words text-sm text-destructive">{action.error.message} Your draft has been kept. Review the message and delivery status before retrying.</p>}
           </section>
         </div>
@@ -151,7 +154,7 @@ function CatchUpMessage({ initial, draft, onDraft, onClose, onPrevious, onAdvanc
     </div>
     <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-card/60 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-7">
       <Button variant="ghost" size="sm" disabled={!onPrevious || action.isPending} onClick={onPrevious}><ChevronLeft className="size-4" />Previous</Button>
-      <span className="hidden text-xs text-muted-foreground lg:inline">Skip leaves this message pending.</span>
+      {pending && <span className="hidden text-xs text-muted-foreground lg:inline">Skip leaves this message pending.</span>}
       <div className="flex gap-2"><Button variant="outline" size="sm" disabled={action.isPending} onClick={onAdvance}>Skip for now →</Button><Button size="sm" disabled={uncertainAutomatic || blocked || answerTooLong || (!answer.trim() && !optionID)} onClick={() => void submit("answer")}>{action.isPending ? "Sending…" : custom ? "Send reply & next" : optionID ? "Confirm & next" : "Choose a response"}</Button></div>
     </footer>
   </>;

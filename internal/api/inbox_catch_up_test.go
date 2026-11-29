@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"kamacu/internal/inbox"
 	"kamacu/internal/store"
@@ -56,6 +57,31 @@ func TestInboxCatchUpRoutes(t *testing.T) {
 	get("/api/inbox/selected/history?offset=no", 400)
 	get("/api/inbox/missing/history", 404)
 	get("/api/inbox/selected", 200)
+	for _, body := range []string{`{"revision":1}`, `{"revision":1,"until":"tomorrow"}`} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/inbox/selected/snooze", strings.NewReader(body)))
+		if w.Code != http.StatusBadRequest {
+			t.Fatal("invalid snooze request", w.Code, w.Body.String())
+		}
+	}
+	for _, step := range []struct {
+		until, outcome string
+		count          int
+	}{
+		{`"` + time.Now().Add(time.Hour).UTC().Format(time.RFC3339) + `"`, "snoozed", 1},
+		{"null", "reactivated", 0},
+	} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/inbox/selected/snooze", strings.NewReader(`{"revision":1,"until":`+step.until+`}`)))
+		var result inbox.Result
+		if err = json.Unmarshal(w.Body.Bytes(), &result); err != nil || w.Code != 200 || result.Outcome != step.outcome {
+			t.Fatal("snooze contract", w.Code, result, err)
+		}
+		var page inbox.Page
+		if err = json.Unmarshal(get("/api/inbox?view=snoozed", 200).Body.Bytes(), &page); err != nil || len(page.Items) != step.count || page.PendingCount != 1-step.count {
+			t.Fatal("snoozed page", page, err)
+		}
+	}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/inbox/selected/dismiss", strings.NewReader(`{"revision":1}`)))
 	var result inbox.Result

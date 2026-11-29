@@ -10,7 +10,7 @@ func (s *Service) CatchUp(ctx context.Context) ([]Question, error) {
 	if err := s.reconcile(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, selectQuestion+`WHERE q.publishing=0 AND q.status='pending' AND q.hidden=0 ORDER BY q.queue_position,q.rowid`)
+	rows, err := s.db.QueryContext(ctx, selectQuestion+`WHERE `+visiblePending+` ORDER BY q.queue_position,q.rowid`)
 	if err != nil {
 		return nil, err
 	}
