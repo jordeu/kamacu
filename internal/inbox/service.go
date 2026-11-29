@@ -107,6 +107,7 @@ type Question struct {
 	UpdatedAt            int64       `json:"updated_at"`
 	HeartbeatAt          int64       `json:"heartbeat_at"`
 	AcknowledgedAt       *int64      `json:"acknowledged_at"`
+	SnoozedUntil         *int64      `json:"snoozed_until,omitempty"`
 }
 type Create struct {
 	staged                            bool
@@ -179,12 +180,12 @@ func (s *Service) valid(who Identity) error {
 	return nil
 }
 
-const selectQuestion = `SELECT q.id,COALESCE(q.task_id,0),COALESCE(t.project_id,0),COALESCE(t.title,'Scratchpad'),COALESCE(p.name,''),q.session_id,q.summary,q.context,q.explanation,q.question,q.options,q.status,q.reason,q.answer,q.answer_source,q.revision,q.created_at,q.updated_at,q.heartbeat_at,q.acknowledged_at,q.kind,q.abstract,q.origin,q.hidden,q.delivery_mode,q.delivery_status,q.evidence_revision,q.input_generation,q.completion_task_status,COALESCE(q.notification_id,0),q.source_name,q.source_url,q.execution_result,COALESCE((SELECT json_group_array(json_object('task_id',lt.id,'project_id',lt.project_id,'title',lt.title,'status',lt.status,'role',link.role,'source',link.source,'evidence',link.evidence)) FROM notification_task_links link JOIN tasks lt ON lt.id=link.task_id WHERE link.question_id=q.id),'[]'),COALESCE((SELECT r.id FROM notification_runs r WHERE r.attention_question_id=q.id),''),q.automation FROM inbox_questions q LEFT JOIN tasks t ON t.id=q.task_id LEFT JOIN projects p ON p.id=t.project_id `
+const selectQuestion = `SELECT q.id,COALESCE(q.task_id,0),COALESCE(t.project_id,0),COALESCE(t.title,'Scratchpad'),COALESCE(p.name,''),q.session_id,q.summary,q.context,q.explanation,q.question,q.options,q.status,q.reason,q.answer,q.answer_source,q.revision,q.created_at,q.updated_at,q.heartbeat_at,q.acknowledged_at,q.kind,q.abstract,q.origin,q.hidden,q.delivery_mode,q.delivery_status,q.evidence_revision,q.input_generation,q.completion_task_status,COALESCE(q.notification_id,0),q.source_name,q.source_url,q.execution_result,COALESCE((SELECT json_group_array(json_object('task_id',lt.id,'project_id',lt.project_id,'title',lt.title,'status',lt.status,'role',link.role,'source',link.source,'evidence',link.evidence)) FROM notification_task_links link JOIN tasks lt ON lt.id=link.task_id WHERE link.question_id=q.id),'[]'),COALESCE((SELECT r.id FROM notification_runs r WHERE r.attention_question_id=q.id),''),q.automation,q.snoozed_until FROM inbox_questions q LEFT JOIN tasks t ON t.id=q.task_id LEFT JOIN projects p ON p.id=t.project_id `
 
 func scan(row interface{ Scan(...any) error }) (Question, error) {
 	var q Question
 	var opts, links, automation string
-	err := row.Scan(&q.ID, &q.TaskID, &q.ProjectID, &q.TaskTitle, &q.ProjectName, &q.SessionID, &q.Summary, &q.Context, &q.Explanation, &q.Question, &opts, &q.Status, &q.Reason, &q.Answer, &q.AnswerSource, &q.Revision, &q.CreatedAt, &q.UpdatedAt, &q.HeartbeatAt, &q.AcknowledgedAt, &q.Kind, &q.Abstract, &q.Origin, &q.Hidden, &q.DeliveryMode, &q.DeliveryStatus, &q.EvidenceRevision, &q.InputGeneration, &q.CompletionTaskStatus, &q.NotificationID, &q.SourceName, &q.SourceURL, &q.ExecutionResult, &links, &q.AttentionSourceID, &automation)
+	err := row.Scan(&q.ID, &q.TaskID, &q.ProjectID, &q.TaskTitle, &q.ProjectName, &q.SessionID, &q.Summary, &q.Context, &q.Explanation, &q.Question, &opts, &q.Status, &q.Reason, &q.Answer, &q.AnswerSource, &q.Revision, &q.CreatedAt, &q.UpdatedAt, &q.HeartbeatAt, &q.AcknowledgedAt, &q.Kind, &q.Abstract, &q.Origin, &q.Hidden, &q.DeliveryMode, &q.DeliveryStatus, &q.EvidenceRevision, &q.InputGeneration, &q.CompletionTaskStatus, &q.NotificationID, &q.SourceName, &q.SourceURL, &q.ExecutionResult, &links, &q.AttentionSourceID, &automation, &q.SnoozedUntil)
 	if err == nil && automation != "{}" {
 		err = json.Unmarshal([]byte(automation), &q.Automation)
 	}
@@ -269,7 +270,10 @@ func (s *Service) reconcile(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	// Check message validity before releasing snoozes. The normal monitor and
+	// notification lifecycle also continues to resolve snoozed messages.
+	_, err = s.db.ExecContext(ctx, `UPDATE inbox_questions SET snoozed_until=NULL WHERE snoozed_until<=?`, s.now().UnixMilli())
+	return err
 }
 func (s *Service) Reconcile(ctx context.Context) error {
 	s.mu.Lock()
@@ -507,6 +511,9 @@ func (s *Service) answer(ctx context.Context, who *Identity, id string, revision
 	if q.Status != "pending" {
 		return Result{"already_resolved", q}, nil
 	}
+	if q.SnoozedUntil != nil && who == nil {
+		return Result{"already_snoozed", q}, nil
+	}
 	if q.AnswerSource == "inbox_agent" && q.DeliveryStatus == "uncertain" {
 		return Result{}, fmt.Errorf("%w: automatic delivery is uncertain; inspect the terminal before sending new instructions", ErrConflict)
 	}
@@ -647,6 +654,9 @@ func (s *Service) Dismiss(ctx context.Context, id string, revision int64) (Resul
 	if q.Status != "pending" {
 		return Result{"already_resolved", q}, nil
 	}
+	if q.SnoozedUntil != nil {
+		return Result{"already_snoozed", q}, nil
+	}
 	err = s.transition(ctx, id, "dismissed", q.SessionID, `UPDATE inbox_questions SET status='dismissed',updated_at=? WHERE id=?`, s.now().UnixMilli(), id)
 	if err != nil {
 		return Result{}, err
@@ -672,6 +682,9 @@ func (s *Service) Requeue(ctx context.Context, id string, revision int64) (Resul
 	}
 	if q.Status != "pending" {
 		return Result{"already_resolved", q}, nil
+	}
+	if q.SnoozedUntil != nil {
+		return Result{"already_snoozed", q}, nil
 	}
 	err = s.transition(ctx, id, "requeued", q.SessionID, `UPDATE inbox_questions SET queue_position=(SELECT MAX(queue_position)+1 FROM inbox_questions) WHERE id=?`, id)
 	return Result{"requeued", q}, err
@@ -770,9 +783,23 @@ func (s *Service) List(ctx context.Context, who *Identity, archived bool, offset
 	return s.ListWithOrder(ctx, who, archived, offset, false)
 }
 
+const visiblePending = "q.publishing=0 AND q.status='pending' AND q.hidden=0 AND q.snoozed_until IS NULL"
+
 // ListWithOrder sorts before pagination. Pending messages keep their queue
 // position when monitoring refreshes their contents.
 func (s *Service) ListWithOrder(ctx context.Context, who *Identity, archived bool, offset int, oldestFirst bool) (Page, error) {
+	view := "pending"
+	if archived {
+		view = "archived"
+	}
+	return s.list(ctx, who, view, offset, oldestFirst)
+}
+
+func (s *Service) ListSnoozed(ctx context.Context, offset int, oldestFirst bool) (Page, error) {
+	return s.list(ctx, nil, "snoozed", offset, oldestFirst)
+}
+
+func (s *Service) list(ctx context.Context, who *Identity, view string, offset int, oldestFirst bool) (Page, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	page := Page{Items: []Question{}}
@@ -784,16 +811,19 @@ func (s *Service) ListWithOrder(ctx context.Context, who *Identity, archived boo
 	if err := s.reconcile(ctx); err != nil {
 		return page, err
 	}
-	where := "WHERE q.publishing=0 AND q.status='pending' AND q.hidden=0"
+	where := "WHERE " + visiblePending
 	args := []any{}
-	if archived {
+	switch view {
+	case "snoozed":
+		where = "WHERE q.publishing=0 AND q.status='pending' AND q.snoozed_until IS NOT NULL"
+	case "archived":
 		where = "WHERE q.publishing=0 AND q.status!='pending'"
 	}
 	if who != nil {
 		where = "WHERE q.publishing=0 AND q.task_id IS NULLIF(?,0)"
 		args = append(args, who.TaskID)
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM inbox_questions WHERE publishing=0 AND status='pending' AND hidden=0`).Scan(&page.PendingCount); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM inbox_questions q WHERE `+visiblePending).Scan(&page.PendingCount); err != nil {
 		return page, err
 	}
 	pageSize := 50
@@ -805,8 +835,14 @@ func (s *Service) ListWithOrder(ctx context.Context, who *Identity, archived boo
 	if oldestFirst {
 		// rowid preserves insertion order for messages created in the same millisecond.
 		order = `q.created_at ASC,q.rowid ASC`
-		if !archived {
+		if view == "pending" {
 			order = `q.queue_position ASC,q.rowid ASC`
+		}
+	}
+	if view == "snoozed" {
+		order = "q.snoozed_until ASC,q.rowid ASC"
+		if !oldestFirst {
+			order = "q.snoozed_until DESC,q.rowid DESC"
 		}
 	}
 	rows, err := s.db.QueryContext(ctx, selectQuestion+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
@@ -842,7 +878,7 @@ func (s *Service) PendingCompletions(ctx context.Context, taskID int64) ([]Quest
 	if err := s.reconcile(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, selectQuestion+` WHERE q.task_id IS NULLIF(?,0) AND q.publishing=0 AND q.kind='completion' AND q.status='pending'`, taskID)
+	rows, err := s.db.QueryContext(ctx, selectQuestion+` WHERE q.task_id IS NULLIF(?,0) AND q.publishing=0 AND q.kind='completion' AND q.status='pending' AND q.snoozed_until IS NULL`, taskID)
 	if err != nil {
 		return nil, err
 	}

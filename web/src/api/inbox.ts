@@ -79,6 +79,7 @@ export interface FeedbackQuestion {
   created_at: number;
   updated_at: number;
   acknowledged_at: number | null;
+  snoozed_until?: number | null;
 }
 interface InboxPage {
   items: FeedbackQuestion[];
@@ -89,15 +90,17 @@ export interface FeedbackResult {
   outcome: string;
   question: FeedbackQuestion;
 }
+export type InboxView = "pending" | "snoozed" | "archived";
+
 export function useInbox(
-  view: "pending" | "archived" = "pending",
+  view: InboxView = "pending",
   offset = 0,
-  order: "newest" | "oldest" = view === "pending" ? "oldest" : "newest",
+  order: "newest" | "oldest" = view === "archived" ? "newest" : "oldest",
 ) {
   return useQuery({
     queryKey: ["inbox", view, offset, order],
-    queryFn: () =>
-      get<InboxPage>(`/api/inbox?view=${view}&offset=${offset}&order=${order}`),
+    queryFn: ({ signal }) =>
+      get<InboxPage>(`/api/inbox?view=${view}&offset=${offset}&order=${order}`, { signal }),
     refetchInterval: 3000,
     refetchIntervalInBackground: true,
   });
@@ -105,8 +108,8 @@ export function useInbox(
 export function useInboxMessage(id: string | null) {
   return useQuery({
     queryKey: ["inbox", "message", id],
-    queryFn: () =>
-      get<FeedbackQuestion>(`/api/inbox/${encodeURIComponent(id!)}`),
+    queryFn: ({ signal }) =>
+      get<FeedbackQuestion>(`/api/inbox/${encodeURIComponent(id!)}`, { signal }),
     enabled: !!id,
     refetchInterval: 3000,
   });
@@ -142,6 +145,30 @@ export function useFeedbackAction() {
     },
   });
 }
+export function useSnoozeMessage(question: FeedbackQuestion) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (until: Date | null) =>
+      post<FeedbackResult>(`/api/inbox/${encodeURIComponent(question.id)}/snooze`, {
+        revision: question.revision,
+        until: until?.toISOString() ?? null,
+      }),
+    onSuccess: async ({ outcome, question: updated }) => {
+      if (outcome !== "snoozed" && outcome !== "reactivated") return;
+      const key = ["inbox", "message", updated.id];
+      await client.cancelQueries({ queryKey: key, exact: true });
+      client.setQueryData<FeedbackQuestion>(key, (current) =>
+        current?.revision === updated.revision && current.status === "pending"
+          ? { ...current, snoozed_until: updated.snoozed_until }
+          : current,
+      );
+    },
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: ["inbox"] });
+    },
+  });
+}
+
 const completionLabels: Record<string, string> = {
   move_to_review: "Move to review and close session",
   move_to_done: "Move to done and close session",
@@ -182,6 +209,8 @@ export function feedbackOutcomeMessage(result: FeedbackResult) {
     return "Message moved to the end of the queue.";
   if (result.outcome === "stale_revision")
     return "This question was reopened. Review its current version before answering.";
+  if (result.outcome === "already_snoozed")
+    return "This message is snoozed. Reactivate it to respond.";
   if (result.outcome === "already_resolved") {
     if (result.question.status === "answered")
       return `This question was already answered: ${result.question.answer}`;
@@ -211,7 +240,7 @@ export function feedbackOutcomeMessage(result: FeedbackResult) {
 }
 
 // The server snapshots all pending completions for this task in one read.
-// Revision checks preserve messages reopened after that snapshot.
+// The server also checks the revision and snooze state when dismissing each one.
 export async function dismissTaskCompletions(
   taskId: number,
   signal: AbortSignal,

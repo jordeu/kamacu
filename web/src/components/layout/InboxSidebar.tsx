@@ -6,6 +6,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { completionActions, feedbackOutcomeMessage, feedbackTaskURL, useFeedbackAction, useInbox, type FeedbackQuestion } from "@/api/inbox";
 import { useInboxFavicon } from "@/lib/useInboxFavicon";
 
+import { SnoozeMessage } from "@/components/inbox/SnoozeMessage";
 import { NotificationProcessing } from "@/components/inbox/NotificationProcessing";
 import { useOpenCatchUp } from "@/lib/useCatchUp";
 import { InboxText, InboxTextAction } from "@/components/inbox/InboxText";
@@ -129,6 +130,7 @@ function CompactMessage({ question: q, onOpenTask, onResult }: { question: Feedb
       {completion && completionActions(q).map(option => <InboxTextAction text={option.label} key={option.id} className={`${buttonVariants({ variant: "outline", size: "sm" })} h-auto min-h-7 max-w-full whitespace-normal text-left`} disabled={action.isPending} onClick={() => submit("answer", option.id)} />)}
       <Button variant="ghost" size="sm" disabled={action.isPending} onClick={() => submit("dismiss")}>Dismiss</Button>
       <Button variant="ghost" size="sm" disabled={action.isPending} onClick={() => submit("requeue")}>Move to end</Button>
+      <SnoozeMessage question={q} disabled={action.isPending} onResult={() => onResult("Message snoozed.")} />
     </div>
     {!completion && <Link to={`/inbox?message=${encodeURIComponent(q.id)}#message-${q.id}`} className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">{q.delivery_mode === "claude_question" ? "Full context / choices" : "Full context / custom reply"}<ArrowUpRight className="size-3" /></Link>}
     {action.isPending && <p role="status" className="text-xs text-muted-foreground">Updating message…</p>}

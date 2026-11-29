@@ -1,3 +1,4 @@
+import { SnoozeMessage } from "./SnoozeMessage";
 import { AutomaticReply } from "./AutomaticReply";
 import { ActionRunDetails } from "./ActionRunDetails";
 import { RuleImprovement } from "./RuleImprovement";
@@ -47,6 +48,7 @@ export function InboxMessage({
     ? completionActions(q)
     : q.options;
   const pending = q.status === "pending";
+  const snoozed = q.snoozed_until != null;
   const uncertainAutomatic = q.answer_source === "inbox_agent" && q.delivery_status === "uncertain";
   const operational = q.reason === "operational_failure" || uncertainAutomatic;
   function navigateToTask() {
@@ -135,7 +137,7 @@ export function InboxMessage({
               size="sm"
               disabled={action.isPending}
               onClick={() =>
-                pending && (q.origin !== "observer" || completion)
+                pending && !snoozed && (q.origin !== "observer" || completion)
                   ? submit("dismiss", undefined, true)
                   : navigateToTask()
               }
@@ -302,7 +304,10 @@ export function InboxMessage({
             </div>
           </>
         )}
-        {pending && (
+        {snoozed && <div className="mt-6 border-t border-border pt-5">
+          <SnoozeMessage question={q} onResult={() => onResult("Message reactivated.")} />
+        </div>}
+        {pending && !snoozed && (
           <div className="mt-6 space-y-4 border-t border-border pt-5">
             <p className="text-sm font-medium">
               {operational
@@ -445,13 +450,12 @@ export function InboxMessage({
                 Dismiss
               </Button>
             )}
-            <Button
-              variant="ghost"
-              disabled={action.isPending}
-              onClick={() => submit("requeue")}
-            >
-              Move to end
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="ghost" disabled={action.isPending} onClick={() => submit("requeue")}>
+                Move to end
+              </Button>
+              <SnoozeMessage question={q} disabled={action.isPending} onResult={() => onResult("Message snoozed.")} />
+            </div>
             {action.isError && (
               <p role="alert" className="text-sm text-destructive">
                 {action.error.message}{" "}
@@ -508,7 +512,7 @@ export function InboxMessage({
           <time dateTime={date.toISOString()} title={date.toLocaleString()}>
             {shortDate}
           </time>
-          {pending ? (
+          {snoozed ? <span>Snoozed</span> : pending ? (
             <span className="flex items-center gap-1 text-amber-400">
               <span
                 className="size-1.5 rounded-full bg-current"
