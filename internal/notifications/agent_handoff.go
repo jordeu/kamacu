@@ -50,6 +50,10 @@ func deferIncompleteHandoffs(snapshot AgentSnapshot, turn *AgentTurn) {
 		m.Explanation = "The proposed task handoff is incomplete. You can use the source links in the details to choose the task and describe what it should do."
 		m.Question = "Which task should handle this update, and what should it do?"
 	}
+	protectDeferredSources(snapshot, turn, deferredEvents)
+}
+
+func protectDeferredSources(snapshot AgentSnapshot, turn *AgentTurn, deferredEvents map[int64]bool) {
 	if len(deferredEvents) == 0 || len(turn.SupersedeIDs) == 0 {
 		return
 	}
