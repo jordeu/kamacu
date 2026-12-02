@@ -2,12 +2,12 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { get } from "@/api/client";
 import { Button } from "@/components/ui/button";
-export function NotificationRunDetails({ id }: { id: string }) {
+export function NotificationRunDetails({ id, label = "Processing details" }: { id: string; label?: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="mt-3 text-xs">
-      <button className="underline" onClick={() => setOpen(!open)}>
-        Processing details
+      <button className="text-left underline" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {label}
       </button>
       {open && <Details id={id} />}
     </div>
@@ -37,6 +37,13 @@ function Details({ id }: { id: string }) {
         snapshot: unknown;
         result: unknown;
         reads: unknown[];
+        chunks?: {
+          id: string;
+          status: string;
+          error: string;
+          action_count: number;
+          notification_count: number;
+        }[];
       }>(`/api/notifications/batches/${id}`),
     refetchInterval: (q) =>
       ["queued", "running"].includes(q.state.data?.status ?? "") ? 5000 : false,
@@ -49,16 +56,19 @@ function Details({ id }: { id: string }) {
   });
   if (q.isPending) return <p>Loading processing details…</p>;
   if (q.error) return <p role="alert">{q.error.message}</p>;
+  const chunks = q.data.chunks ?? [];
   return (
     <div className="mt-2 space-y-2 rounded border p-3">
       <p>
         Model: {q.data.config.profile?.name ?? "Historical run"}{" "}
         {q.data.config.profile?.model}
       </p>
-      <p>
-        {q.data.reads.length} read-only lookups. Rule IDs and source references
-        are recorded with each decision.
-      </p>
+      {chunks.length === 0 && (
+        <p>
+          {q.data.reads.length} read-only lookups. Rule IDs and source references
+          are recorded with each decision.
+        </p>
+      )}
       {q.data.activity_metrics?.decision_rounds !== undefined && (
         <p>
           {q.data.activity_metrics.new_versions ?? 0} activity versions ·{" "}
@@ -71,11 +81,22 @@ function Details({ id }: { id: string }) {
           of retrieved text.
         </p>
       )}
-      <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words">
-        {JSON.stringify(q.data.result, null, 2)}
-      </pre>
+      {chunks.length > 0 ? (
+        <ul aria-label="Chunk attempts" className="space-y-2">
+          {chunks.map((chunk, index) => (
+            <li key={chunk.id}>
+              <NotificationRunDetails id={chunk.id} label={`Attempt ${index + 1} · ${chunk.status} · ${chunk.notification_count} notifications · ${chunk.action_count} Inbox actions`} />
+              {chunk.error && <p className="break-words">{chunk.error}</p>}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words">
+          {JSON.stringify(q.data.result, null, 2)}
+        </pre>
+      )}
       <details>
-        <summary>Read-only lookup trace</summary>
+        <summary>{chunks.length > 0 ? "Original batch lookup trace" : "Read-only lookup trace"}</summary>
         <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words">
           {JSON.stringify(q.data.reads, null, 2)}
         </pre>

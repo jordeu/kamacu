@@ -14,7 +14,7 @@ import (
 
 func (s *Service) processNext(ctx context.Context) error {
 	var id string
-	err := s.DB.QueryRowContext(ctx, `SELECT id FROM notification_batches WHERE status='queued' ORDER BY created_at LIMIT 1`).Scan(&id)
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM notification_batches WHERE status='queued' AND parent_batch_id IS NULL ORDER BY created_at LIMIT 1`).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -31,15 +31,18 @@ func (s *Service) processNext(ctx context.Context) error {
 	}
 	err = s.processBatch(ctx, id)
 	if err != nil {
-		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
-		defer cancel()
-		recordErr := s.journalWrite(recordCtx, "batch_failure", func(c context.Context, tx *sql.Tx) error {
-			_, e := tx.ExecContext(c, `UPDATE notification_batches SET status='failed',error=?,updated_at=? WHERE id=? AND status='running'`, err.Error(), time.Now().UnixMilli(), id)
-			return e
-		})
-		return recordErr
+		return s.failNotificationBatch(ctx, id, err)
 	}
 	return nil
+}
+
+func (s *Service) failNotificationBatch(ctx context.Context, id string, failure error) error {
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	defer cancel()
+	return s.journalWrite(recordCtx, "batch_failure", func(c context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(c, `UPDATE notification_batches SET status='failed',error=?,updated_at=? WHERE id=? AND status='running'`, failure.Error(), time.Now().UnixMilli(), id)
+		return err
+	})
 }
 func (s *Service) batchEvents(ctx context.Context, id string) ([]RawNotification, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,e.source_id,s.name,e.raw_status,e.raw_revision,e.created_at,e.payload,e.force_replay FROM notification_batch_events b JOIN notification_events e ON e.id=b.event_id JOIN notification_sources s ON s.id=e.source_id WHERE b.batch_id=? ORDER BY e.id`, id)
@@ -75,6 +78,7 @@ func (s *Service) processBatch(ctx context.Context, id string) (resultErr error)
 		return err
 	}
 	defer cancel()
+	requestCtx := ctx
 	ctx = run
 	var captured string
 	if err = s.DB.QueryRowContext(ctx, `SELECT processor_config FROM notification_batches WHERE id=?`, id).Scan(&captured); err != nil {
@@ -110,27 +114,55 @@ func (s *Service) processBatch(ctx context.Context, id string) (resultErr error)
 		return err
 	}
 
+	err = s.processSnapshot(ctx, id, events, &snapshot, config, expected)
+	if !errors.Is(err, errNotificationContextBudget) {
+		return err
+	}
+	left, right := splitNotificationSubjects(snapshot.Subjects)
+	if len(right) == 0 {
+		return fmt.Errorf("%w for a single thread", err)
+	}
+	// Honor the original request's dependencies before starting independent
+	// publications. Each chunk then captures fresh dependencies of its own.
+	chunksCtx := withNotificationModelConfig(requestCtx, config, profile)
+	if _, err := s.Inbox.NotificationBatchQuestions(chunksCtx, id); err != nil {
+		return err
+	}
+	return s.processNotificationChunks(chunksCtx, id, snapshot, config, expected, left, right)
+}
+
+func (s *Service) processSnapshot(ctx context.Context, id string, events []RawNotification, snapshot *AgentSnapshot, config Config, expected string) error {
+	var priorMetrics map[string]int64
+	if run, ok := ctx.Value(notificationRunKey{}).(*notificationRun); ok && run.batchID != id {
+		priorMetrics = run.metrics()
+	}
 	s.setProcessingStage(ctx, "building_context", 0)
 	snapshotJSON := mustJSON(snapshot)
-	if err = s.journalWrite(ctx, "batch_snapshot", func(c context.Context, tx *sql.Tx) error {
+	if err := s.journalWrite(ctx, "batch_snapshot", func(c context.Context, tx *sql.Tx) error {
 		result, e := tx.ExecContext(c, `UPDATE notification_batches SET processor_snapshot=? WHERE id=?`, snapshotJSON, id)
 		return requireBatchRow(result, e)
 	}); err != nil {
 		return fmt.Errorf("could not save notification input before model processing: %w", err)
 	}
-	turn, trace, err := s.runNotificationAgentWithUpdates(ctx, &snapshot, config, true)
+	turn, trace, err := s.runNotificationAgentWithUpdates(ctx, snapshot, config, true)
 	s.setProcessingStage(ctx, "saving", 0)
 	recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	defer recordCancel()
 	// Serialize once and retry persistence of the exact completed response. A
 	// storage retry never repeats model generation or publishes duplicate cards.
 	snapshotJSON, resultJSON, traceJSON := mustJSON(snapshot), mustJSON(turn), mustJSON(trace)
-	activityMetrics := notificationActivityMetrics(ctx, snapshot, trace)
+	activityMetrics := notificationActivityMetrics(ctx, *snapshot, trace)
+	for key, value := range priorMetrics {
+		activityMetrics[key] -= value
+	}
 	if recordErr := s.journalWrite(recordCtx, "batch_result", func(c context.Context, tx *sql.Tx) error {
 		result, e := tx.ExecContext(c, `UPDATE notification_batches SET processor_snapshot=?,processor_result=?,processor_trace=?,activity_metrics=? WHERE id=?`, snapshotJSON, resultJSON, traceJSON, mustJSON(activityMetrics), id)
 		return requireBatchRow(result, e)
 	}); recordErr != nil {
 		if err != nil {
+			if errors.Is(err, errNotificationContextBudget) {
+				return fmt.Errorf("could not save diagnostics after %v: %w", err, recordErr)
+			}
 			return errors.Join(fmt.Errorf("notification decision processing failed: %w", err), fmt.Errorf("could not save notification failure diagnostics; notifications remain pending: %w", recordErr))
 		}
 		return fmt.Errorf("could not save notification model results; notifications remain pending: %w", recordErr)
@@ -139,23 +171,15 @@ func (s *Service) processBatch(ctx context.Context, id string) (resultErr error)
 	if err != nil {
 		return err
 	}
-	actions, refs, decisions, err := s.agentActions(ctx, snapshot, turn)
+	actions, refs, decisions, err := s.agentActions(ctx, *snapshot, turn)
 	if err != nil {
 		return err
 	}
-	if err = s.checkRuleSet(ctx, rules); err != nil {
+	if err = s.checkRuleSet(ctx, snapshot.Rules); err != nil {
 		return err
 	}
-	freshConfig, err := s.Config(ctx)
-	if err != nil {
+	if err = s.checkProcessingConfig(ctx, expected); err != nil {
 		return err
-	}
-	freshProfile, err := s.notificationProfile(context.WithValue(ctx, notificationProfileKey{}, nil))
-	if err != nil {
-		return err
-	}
-	if mustJSON(freshConfig) != mustJSON(config) || freshProfile.Key() != profile.Key() {
-		return ErrRulesChanged
 	}
 	checkedSources := map[string]bool{}
 	for _, event := range events {
@@ -177,6 +201,21 @@ func (s *Service) processBatch(ctx context.Context, id string) (resultErr error)
 
 	s.setProcessingStage(ctx, "publishing", 0)
 	return s.Inbox.ApplyNotificationBatch(ctx, id, actions, refs, decisions...)
+}
+
+func (s *Service) checkProcessingConfig(ctx context.Context, expected string) error {
+	freshConfig, err := s.Config(ctx)
+	if err != nil {
+		return err
+	}
+	freshProfile, err := s.notificationProfile(context.WithValue(ctx, notificationProfileKey{}, nil))
+	if err != nil {
+		return err
+	}
+	if mustJSON(map[string]any{"settings": freshConfig, "profile": freshProfile}) != expected {
+		return ErrRulesChanged
+	}
+	return nil
 }
 
 // An UPDATE of a missing batch is not a successful durable recording.

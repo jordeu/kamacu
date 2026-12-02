@@ -30,6 +30,17 @@ type notificationRun struct {
 	github       chan struct{}
 }
 
+func (r *notificationRun) metrics() map[string]int64 {
+	return map[string]int64{
+		"github_requests": r.requests.Load(),
+		"decision_rounds": r.rounds.Load(),
+		"fetched":         r.fetched.Load(),
+		"changed":         r.changed.Load(),
+		"unchanged":       r.unchanged.Load(),
+		"fetched_bytes":   r.fetchedBytes.Load(),
+	}
+}
+
 func withNotificationRun(ctx context.Context, batchID string) context.Context {
 	return context.WithValue(ctx, notificationRunKey{}, &notificationRun{
 		batchID:  batchID,

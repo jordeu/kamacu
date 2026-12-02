@@ -125,7 +125,7 @@ func (s *Service) Recover(ctx context.Context) error {
 		return err
 	}
 
-	if _, err := s.DB.ExecContext(ctx, `UPDATE notification_batches SET status='failed',error='Processing was interrupted. Notifications remain pending; start processing again.',updated_at=? WHERE status='running'`, time.Now().UnixMilli()); err != nil {
+	if err := s.recoverNotificationBatches(ctx); err != nil {
 		return err
 	}
 	return s.recoverActionRuns(ctx, true)

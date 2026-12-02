@@ -28,6 +28,7 @@ const repairQuery = `WITH latest AS (
  JOIN notification_events e ON e.id=be.event_id JOIN notification_sources src ON src.id=e.source_id,
  json_each(b.processor_snapshot,'$.subjects') j
  WHERE b.status='completed' AND b.created_at>=? AND src.enabled=1 AND src.retired=0
+ AND NOT EXISTS(SELECT 1 FROM notification_batches chunk WHERE chunk.parent_batch_id=b.id)
  AND json_extract(j.value,'$.source.url')=json_extract(e.payload,'$.url')
  AND json_extract(e.payload,'$.subject_type') IN ('PullRequest','Issue')
 ) SELECT event_id,revision,batch_id,url,title FROM latest l

@@ -91,15 +91,23 @@ func (s *Service) notificationContext(ctx context.Context, decision bool) (conte
 	if err != nil {
 		return nil, nil, c, err
 	}
-	ctx = context.WithValue(ctx, notificationProfileKey{}, p)
-	ctx = monitor.WithGenerationOptions(ctx, monitor.GenerationOptions{OutputTokens: c.OutputTokens, Timeout: time.Duration(c.TimeoutSeconds) * time.Second})
+	ctx = withNotificationModelConfig(ctx, c, p)
 	limit := time.Duration(c.TimeoutSeconds) * time.Second
 	if decision {
-		// MaxReads+4 model turns, MaxReads lookups, and setup/freshness.
-		limit *= time.Duration(2*c.MaxReads + 6)
+		limit = c.decisionTimeout()
 	}
 	out, cancel := context.WithTimeout(ctx, limit)
 	return out, cancel, c, nil
+}
+
+func withNotificationModelConfig(ctx context.Context, c Config, p monitor.Profile) context.Context {
+	ctx = context.WithValue(ctx, notificationProfileKey{}, p)
+	return monitor.WithGenerationOptions(ctx, monitor.GenerationOptions{OutputTokens: c.OutputTokens, Timeout: time.Duration(c.TimeoutSeconds) * time.Second})
+}
+
+func (c Config) decisionTimeout() time.Duration {
+	// MaxReads+4 model turns, MaxReads lookups, and setup/freshness.
+	return time.Duration(c.TimeoutSeconds) * time.Second * time.Duration(2*c.MaxReads+6)
 }
 
 func (s *Service) TestModel(ctx context.Context) error {
