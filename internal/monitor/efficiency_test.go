@@ -29,33 +29,34 @@ func TestPromptSnapshotEvidence(t *testing.T) {
 	}
 }
 
-func TestCosmeticCandidate(t *testing.T) {
+func TestReuseRoutineDecision(t *testing.T) {
 	task := TaskContext{ID: 1, Engine: "codex"}
 	original := observation.Snapshot{Revision: 1, Screen: "Testing\n• Working (4s • esc to interrupt)"}
 	w := &watch{revision: 1, reusable: true, profile: "p", taskContext: task, evidence: original, decision: Decision{State: "working", Kind: "none", Evidence: "Testing"}}
 	next := original
 	next.Revision = 2
 	next.Screen = strings.Replace(original.Screen, "4s", "14s", 1)
-	if !cosmeticCandidate(w, next, "p", task) {
+	if !w.reuseRoutineDecision(next, "p", task) {
 		t.Fatal("recognized footer")
 	}
+	next.Revision++
 	for _, screen := range []string{"Continue?\n" + next.Screen, "Done", "Testing\n• Working (14s • esc to interrupt)\nPermission required", strings.Replace(next.Screen, "Testing", "Testing 2", 1)} {
 		s := next
 		s.Screen = screen
-		if cosmeticCandidate(w, s, "p", task) {
+		if w.reuseRoutineDecision(s, "p", task) {
 			t.Fatalf("missed substantive change: %q", screen)
 		}
 	}
 	next.Input++
-	if cosmeticCandidate(w, next, "p", task) {
+	if w.reuseRoutineDecision(next, "p", task) {
 		t.Fatal("input must invalidate")
 	}
 	next.Input--
-	if cosmeticCandidate(w, next, "other", task) || cosmeticCandidate(w, next, "p", TaskContext{ID: 2}) {
+	if w.reuseRoutineDecision(next, "other", task) || w.reuseRoutineDecision(next, "p", TaskContext{ID: 2}) {
 		t.Fatal("context must invalidate")
 	}
 	w.decision.Kind = "question"
-	if cosmeticCandidate(w, next, "p", task) {
+	if w.reuseRoutineDecision(next, "p", task) {
 		t.Fatal("attention must never be skipped")
 	}
 }
@@ -157,21 +158,22 @@ func TestPromptSnapshotPreservesRepeatedContext(t *testing.T) {
 	}
 }
 
-func TestCosmeticCandidateNewHistory(t *testing.T) {
+func TestReuseRoutineDecisionNewHistory(t *testing.T) {
 	old := observation.Snapshot{Revision: 1, Screen: "Testing\n• Working (4s • esc to interrupt)"}
 	w := &watch{revision: 1, reusable: true, evidence: old, taskContext: TaskContext{Engine: "codex"}, decision: Decision{State: "working", Kind: "none", Evidence: "Testing"}}
 	current := old
 	current.Revision = 2
 	current.History = []string{"Allow access?"}
-	if cosmeticCandidate(w, current, "", TaskContext{Engine: "codex"}) {
+	if w.reuseRoutineDecision(current, "", TaskContext{Engine: "codex"}) {
 		t.Fatal("new historical evidence must invalidate")
 	}
 	current.History = []string{old.Screen}
-	if !cosmeticCandidate(w, current, "", TaskContext{Engine: "codex"}) {
+	if !w.reuseRoutineDecision(current, "", TaskContext{Engine: "codex"}) {
 		t.Fatal("known repaint history should be covered")
 	}
+	current.Revision++
 	current.UnsupportedSize = true
-	if cosmeticCandidate(w, current, "", TaskContext{Engine: "codex"}) {
+	if w.reuseRoutineDecision(current, "", TaskContext{Engine: "codex"}) {
 		t.Fatal("unsupported geometry")
 	}
 }

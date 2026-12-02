@@ -34,6 +34,58 @@ func TestGenerationRecognitionAndNormalization(t *testing.T) {
 	}
 }
 
+func TestPiRepaintsReuseRoutineDecisionAndCheckNewEvidence(t *testing.T) {
+	now := time.Now()
+	task := TaskContext{Engine: "pi"}
+	old := observation.Snapshot{Revision: 1, Screen: "Running tests\nElapsed 11m 15s  \n  \n  \n── ⠏ Working ───────────\n  \n───────────────────────\n~/worktrees/project (branch)\n45.3%/272k (auto) model • medium"}
+	current := old
+	current.Revision++
+	current.Screen = strings.NewReplacer("11m 15s", "11m 36s", "⠏", "⠙").Replace(old.Screen)
+	current.History = []string{old.Screen}
+	if !activeGeneration(current.Screen, task.Engine) || meaningfulFingerprint(old, task.Engine) != meaningfulFingerprint(current, task.Engine) {
+		t.Fatal("Pi timer and spinner repaint should be recognized as cosmetic")
+	}
+
+	for _, evidence := range []string{"Running tests", "Elapsed 11m 15s  ", "── ⠏ Working ───────────"} {
+		d := Decision{State: "working", Kind: "none", Evidence: evidence}
+		rebased, ok := rebaseRoutineDecision(d, old, current, task.Engine)
+		if !ok || !strings.Contains(current.Screen, rebased.Evidence) {
+			t.Fatalf("Pi repaint rejected or retained stale evidence: %+v", rebased)
+		}
+	}
+	w := &watch{reusable: true, revision: old.Revision, profile: "p", taskContext: task, evidence: old,
+		decision: Decision{State: "working", Kind: "none", Evidence: "Elapsed 11m 15s"}, lastAttempt: now.Add(-time.Minute)}
+	observeScheduling(w, old, "p", task, now)
+	observeScheduling(w, current, "p", task, now.Add(time.Second))
+	if !w.reuseRoutineDecision(current, "p", task) {
+		t.Fatal("persisted Pi decision did not cover the repaint")
+	}
+	if got := inferenceSchedule(w, false, current, now.Add(time.Second)); got != "" {
+		t.Fatal("Pi cosmetic repaint spent another call:", got)
+	}
+
+	current.Revision++
+	current.Screen = strings.Replace(current.Screen, "11m 36s", "11m 37s", 1)
+	if !w.reuseRoutineDecision(current, "p", task) || w.decision.Evidence != "Elapsed 11m 37s" {
+		t.Fatal("second Pi repaint did not rebase the updated evidence:", w.decision.Evidence)
+	}
+
+	current.Revision++
+	current.History = append(current.History, "New output scrolled off screen")
+	if w.reuseRoutineDecision(current, "p", task) {
+		t.Fatal("Pi repaint hid new history")
+	}
+	if got := inferenceSchedule(w, true, current, now.Add(time.Second)); got != "fallback" {
+		t.Fatal("new evidence did not reach the fallback:", got)
+	}
+	current.Revision++
+	current.Screen = strings.Replace(current.Screen, "── ⠙ Working ───────────\n  ", "───────────────────────\nContinue?", 1)
+	observeScheduling(w, current, "p", task, now.Add(2*time.Second))
+	if got := inferenceSchedule(w, true, current, now.Add(2*time.Second)); got != "urgent" {
+		t.Fatal("Pi leaving generation did not trigger an immediate check:", got)
+	}
+}
+
 func TestGenerationSchedulingSequence(t *testing.T) {
 	now := time.Now()
 	task := TaskContext{Engine: "codex"}

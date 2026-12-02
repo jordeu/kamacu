@@ -8,12 +8,12 @@ import (
 	"time"
 
 	"kamacu/internal/observation"
+	"kamacu/internal/pi"
 )
 
 // ErrObservedChanged means no input was written: a saved action's guard failed.
 var ErrObservedChanged = errors.New("terminal changed before the action")
 var emptyAgentPrompt = regexp.MustCompile(`(?m)^[\t ]*[❯›>][\t ]*$`)
-var piContextUsage = regexp.MustCompile(`(?:^|[\t ])(?:[0-9]+(?:\.[0-9]+)?%|\?)/[1-9][0-9]*(?:\.[0-9]+)?[kKmM]?(?:[\t ]|$)`)
 
 // WaitInboxReady uses session lifecycle and terminal evidence, not an LLM. An
 // empty newborn PTY is never considered ready just because its status is idle.
@@ -113,7 +113,7 @@ func piInboxReady(obs observation.Snapshot, monitor MonitorStatus, allowWorking 
 			}
 		}
 	}
-	return !obs.UnsupportedSize && (allowWorking || !inboxScreenShowsWork(obs.Screen)) && piEmptyEditor(obs.Screen)
+	return !obs.UnsupportedSize && (allowWorking || !inboxScreenShowsWork(obs.Screen)) && pi.EmptyEditor(obs.Screen)
 }
 
 // StopForInbox serializes the input guard and shutdown with keyboard/other
@@ -138,7 +138,7 @@ func inboxInputPrompt(engine, screen string) bool {
 	case "codex":
 		return codexScreenStatus(screen) == "idle"
 	case "pi":
-		return piEmptyEditor(screen)
+		return pi.EmptyEditor(screen)
 	}
 
 	lines := strings.Split(screen, "\n")
@@ -170,25 +170,4 @@ func inboxInputPrompt(engine, screen string) bool {
 	}
 
 	return hasPrompt
-}
-
-// Pi's default editor renders a blank row between two matching horizontal
-// rules, directly above the working directory and context usage. A draft,
-// working indicator, or replacement editor changes that layout. A zero-size
-// context window is Pi's placeholder when there is no model.
-func piEmptyEditor(screen string) bool {
-	lines := strings.Split(strings.TrimRight(screen, " \t\r\n"), "\n")
-	if len(lines) < 5 {
-		return false
-	}
-	tail := lines[len(lines)-5:]
-	top, bottom := strings.TrimSpace(tail[0]), strings.TrimSpace(tail[2])
-	if top == "" || top != bottom || strings.Trim(top, "─") != "" || strings.TrimSpace(tail[1]) != "" {
-		return false
-	}
-	dir := strings.TrimSpace(tail[3])
-	if dir != "~" && !strings.HasPrefix(dir, "~/") && !strings.HasPrefix(dir, "/") {
-		return false
-	}
-	return piContextUsage.MatchString(tail[4])
 }

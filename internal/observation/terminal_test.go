@@ -44,6 +44,28 @@ func TestBoundedHistory(t *testing.T) {
 	}
 }
 
+func TestPiRepaintHistoryPreservesElapsedOutputOutsideEditor(t *testing.T) {
+	const taskTiming = "Elapsed 3s"
+	const workingRule = "── ⠏ Working ───────────"
+	v := NewForEngine(80, 16, "pi")
+	v.Feed([]byte(taskTiming + "\x1b[2;1HRunning tests\x1b[3;1HElapsed 11m 15s" +
+		"\x1b[6;1H" + workingRule + "\x1b[8;1H───────────────────────" +
+		"\x1b[9;1H~/worktrees/project (branch)\x1b[10;1H45.3%/272k (auto) model • medium"))
+	before := v.Snapshot()
+	v.Feed([]byte("\x1b[3;1HElapsed 11m 16s\x1b[K"))
+	v.Feed([]byte("\x1b[6;1H── ⠙ Working ───────────\x1b[K"))
+	after := v.Snapshot()
+	if !strings.Contains(after.Screen, "Elapsed 11m 16s") || !strings.Contains(after.Screen, "⠙ Working") ||
+		after.Revision <= before.Revision || after.ContainsEvidence("Elapsed 11m 15s") || after.ContainsEvidence(workingRule) {
+		t.Fatalf("Pi repaint did not update only visible progress: %q, history %q", after.Screen, after.History)
+	}
+
+	v.Feed([]byte("\x1b[1;1HBuild output\x1b[K"))
+	if s := v.Snapshot(); !s.EvidenceAt(taskTiming).Equal(before.EvidenceAt(taskTiming)) || !s.ContainsEvidence(taskTiming) {
+		t.Fatalf("real task timing was lost or changed: %q", s.History)
+	}
+}
+
 func TestScrollbackSurvivesRepaints(t *testing.T) {
 	v := New(100, 6)
 	const explanation = "Problem: native memory exhausted the pod.\nSolution: reduce the embedded database cap."
