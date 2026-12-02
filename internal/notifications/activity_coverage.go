@@ -258,12 +258,9 @@ func notificationActivityMetrics(ctx context.Context, snapshot AgentSnapshot, tr
 		}
 	}
 	if run, ok := ctx.Value(notificationRunKey{}).(*notificationRun); ok {
-		out["github_requests"] = run.requests.Load()
-		out["decision_rounds"] = run.rounds.Load()
-		out["fetched"] = run.fetched.Load()
-		out["changed"] = run.changed.Load()
-		out["unchanged"] = run.unchanged.Load()
-		out["fetched_bytes"] = run.fetchedBytes.Load()
+		for key, value := range run.metrics() {
+			out[key] = value
+		}
 	}
 	return out
 }

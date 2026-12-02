@@ -64,7 +64,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		return status, err
 	}
 
-	p, err := scanProcessing(s.DB.QueryRowContext(ctx, `SELECT `+processingColumns+` FROM notification_batches ORDER BY created_at DESC,rowid DESC LIMIT 1`))
+	p, err := scanProcessing(s.DB.QueryRowContext(ctx, `SELECT `+processingColumns+` FROM notification_batches WHERE parent_batch_id IS NULL ORDER BY created_at DESC,rowid DESC LIMIT 1`))
 	if errors.Is(err, sql.ErrNoRows) {
 		return status, nil
 	}
@@ -160,7 +160,7 @@ func (s *Service) RequestProcessing(ctx context.Context) (Processing, error) {
 		return Processing{}, err
 	}
 	defer tx.Rollback()
-	active, err := scanProcessing(tx.QueryRowContext(ctx, `SELECT `+processingColumns+` FROM notification_batches WHERE status IN ('queued','running')`))
+	active, err := scanProcessing(tx.QueryRowContext(ctx, `SELECT `+processingColumns+` FROM notification_batches WHERE parent_batch_id IS NULL AND status IN ('queued','running')`))
 	if err == nil {
 		return active, nil
 	}

@@ -92,7 +92,7 @@ func (g GitHub) activityScope(ctx context.Context, s Source, e Event) (*activity
 	}
 	if scope.bootstrap {
 		var gap sql.NullString
-		if err := g.DB.QueryRowContext(ctx, `SELECT min(json_extract(ev.payload,'$.version')) FROM notification_batches b JOIN notification_batch_events be ON be.batch_id=b.id JOIN notification_events ev ON ev.id=be.event_id,json_each(b.processor_snapshot,'$.subjects') j WHERE b.status='completed' AND b.created_at>=? AND ev.source_id=? AND json_extract(ev.payload,'$.url')=? AND json_extract(j.value,'$.source.url')=? AND COALESCE(json_extract(j.value,'$.source.evidence_complete'),0)=0`, time.Now().Add(-7*24*time.Hour).UnixMilli(), s.ID, e.URL, e.URL).Scan(&gap); err != nil {
+		if err := g.DB.QueryRowContext(ctx, `SELECT min(json_extract(ev.payload,'$.version')) FROM notification_batches b JOIN notification_batch_events be ON be.batch_id=b.id JOIN notification_events ev ON ev.id=be.event_id,json_each(b.processor_snapshot,'$.subjects') j WHERE b.status='completed' AND NOT EXISTS(SELECT 1 FROM notification_batches chunk WHERE chunk.parent_batch_id=b.id) AND b.created_at>=? AND ev.source_id=? AND json_extract(ev.payload,'$.url')=? AND json_extract(j.value,'$.source.url')=? AND COALESCE(json_extract(j.value,'$.source.evidence_complete'),0)=0`, time.Now().Add(-7*24*time.Hour).UnixMilli(), s.ID, e.URL, e.URL).Scan(&gap); err != nil {
 			return nil, err
 		}
 		if gap.Valid {
@@ -100,7 +100,7 @@ func (g GitHub) activityScope(ctx context.Context, s Source, e Event) (*activity
 				scope.floor = at.Add(-activityOverlap)
 			}
 		}
-		rows, err := g.DB.QueryContext(ctx, `SELECT b.id,j.value FROM notification_batches b,json_each(b.processor_snapshot,'$.subjects') j WHERE b.status='completed' AND json_extract(j.value,'$.source.url')=? AND json_extract(j.value,'$.source.evidence_complete')=1 AND EXISTS(SELECT 1 FROM notification_batch_events be JOIN notification_events ev ON ev.id=be.event_id WHERE be.batch_id=b.id AND ev.source_id=?) ORDER BY b.created_at DESC LIMIT 100`, e.URL, s.ID)
+		rows, err := g.DB.QueryContext(ctx, `SELECT b.id,j.value FROM notification_batches b,json_each(b.processor_snapshot,'$.subjects') j WHERE b.status='completed' AND NOT EXISTS(SELECT 1 FROM notification_batches chunk WHERE chunk.parent_batch_id=b.id) AND json_extract(j.value,'$.source.url')=? AND json_extract(j.value,'$.source.evidence_complete')=1 AND EXISTS(SELECT 1 FROM notification_batch_events be JOIN notification_events ev ON ev.id=be.event_id WHERE be.batch_id=b.id AND ev.source_id=?) ORDER BY b.created_at DESC LIMIT 100`, e.URL, s.ID)
 		if err != nil {
 			return nil, err
 		}

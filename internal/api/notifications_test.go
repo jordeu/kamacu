@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -174,6 +175,30 @@ func TestRawNotificationRoutesAndManualProcessingRequest(t *testing.T) {
 	cards, err := box.ListWithOrder(context.Background(), nil, false, 0, true)
 	if err != nil || len(cards.Items) != 0 {
 		t.Fatal("manual request performed inference synchronously")
+	}
+
+	if _, err := db.Exec(`INSERT INTO notification_batches(id,parent_batch_id,status,created_at,updated_at,action_count)
+		VALUES('chunk',?,'completed',0,0,1)`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO notification_batch_events(batch_id,event_id,revision)
+		SELECT 'chunk',event_id,revision FROM notification_batch_events WHERE batch_id=?`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	w = call("GET", "/api/notifications/batches/"+first.ID, "")
+	var details struct {
+		Chunks []notifications.Processing `json:"chunks"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &details); w.Code != 200 || err != nil || len(details.Chunks) != 1 {
+		t.Fatalf("batch details did not include its children: %d %s", w.Code, w.Body.String())
+	}
+	chunk := details.Chunks[0]
+	if chunk.ID != "chunk" || chunk.Status != "completed" || chunk.NotificationCount != 1 || chunk.ActionCount != 1 {
+		t.Fatalf("incorrect chunk summary: %+v", chunk)
+	}
+	w = call("GET", "/api/notifications/batches/chunk?input=1", "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"chunks":[]`) {
+		t.Fatalf("a child must have independently accessible diagnostics: %d %s", w.Code, w.Body.String())
 	}
 }
 

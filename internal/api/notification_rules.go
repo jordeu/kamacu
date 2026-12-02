@@ -113,17 +113,22 @@ func notificationRuleRoutes(mux *http.ServeMux, s *notifications.Service) {
 		writeJSON(w, 200, out)
 	})
 	mux.HandleFunc("GET /api/notifications/batches/{id}", func(w http.ResponseWriter, r *http.Request) {
-		var snapshot, result, config, trace, status, activityMetrics string
+		var snapshot, result, config, trace, status, activityMetrics, chunks string
 		input := `'{}'`
 		if r.URL.Query().Get("input") == "1" {
 			input = "processor_snapshot"
 		}
-		err := s.DB.QueryRowContext(r.Context(), `SELECT `+input+`,processor_result,processor_config,processor_trace,status,activity_metrics FROM notification_batches WHERE id=?`, r.PathValue("id")).Scan(&snapshot, &result, &config, &trace, &status, &activityMetrics)
+		err := s.DB.QueryRowContext(r.Context(), `SELECT `+input+`,processor_result,processor_config,processor_trace,status,activity_metrics,
+			(SELECT json_group_array(json_object(
+				'id',chunk.id,'status',chunk.status,'error',chunk.error,'action_count',chunk.action_count,
+				'notification_count',(SELECT count(*) FROM notification_batch_events e WHERE e.batch_id=chunk.id)
+			) ORDER BY chunk.rowid) FROM notification_batches chunk WHERE chunk.parent_batch_id=notification_batches.id)
+			FROM notification_batches WHERE id=?`, r.PathValue("id")).Scan(&snapshot, &result, &config, &trace, &status, &activityMetrics, &chunks)
 		if err != nil {
 			writeError(w, 404, "batch not found")
 			return
 		}
-		writeJSON(w, 200, map[string]any{"status": status, "snapshot": json.RawMessage(snapshot), "result": json.RawMessage(result), "config": json.RawMessage(config), "reads": json.RawMessage(trace), "activity_metrics": json.RawMessage(activityMetrics)})
+		writeJSON(w, 200, map[string]any{"status": status, "snapshot": json.RawMessage(snapshot), "result": json.RawMessage(result), "config": json.RawMessage(config), "reads": json.RawMessage(trace), "activity_metrics": json.RawMessage(activityMetrics), "chunks": json.RawMessage(chunks)})
 	})
 }
 func ruleDecode(w http.ResponseWriter, r *http.Request, target any) bool {
