@@ -81,8 +81,10 @@ func TestPiRepaintsReuseRoutineDecisionAndCheckNewEvidence(t *testing.T) {
 	current.Revision++
 	current.Screen = strings.Replace(current.Screen, "── ⠙ Working ───────────\n  ", "───────────────────────\nContinue?", 1)
 	observeScheduling(w, current, "p", task, now.Add(2*time.Second))
-	if got := inferenceSchedule(w, true, current, now.Add(2*time.Second)); got != "urgent" {
-		t.Fatal("Pi leaving generation did not trigger an immediate check:", got)
+	confirmed := now.Add(2*time.Second + terminalQuietPeriod)
+	observeScheduling(w, current, "p", task, confirmed)
+	if got := inferenceSchedule(w, true, current, confirmed); got != "urgent" {
+		t.Fatal("Pi leaving generation did not trigger a check after quiet:", got)
 	}
 }
 
@@ -115,8 +117,88 @@ func TestGenerationSchedulingSequence(t *testing.T) {
 	s.Revision++
 	s.Screen = "All done\n> "
 	observeScheduling(w, s, "p", task, now.Add(32*time.Second))
-	if got := inferenceSchedule(w, true, s, now.Add(32*time.Second)); got != "urgent" {
+	if got := inferenceSchedule(w, true, s, now.Add(32*time.Second)); got != "generation" {
+		t.Fatal("unconfirmed stop triggered a check:", got)
+	}
+	confirmed := now.Add(32*time.Second + terminalQuietPeriod)
+	observeScheduling(w, s, "p", task, confirmed)
+	if got := inferenceSchedule(w, true, s, confirmed); got != "urgent" {
 		t.Fatal("completion delayed", got)
+	}
+	s.Revision++
+	s.Screen = "Checking follow-up\n• Working (4s • esc to interrupt)"
+	observeScheduling(w, s, "p", task, confirmed.Add(time.Second))
+	if got := inferenceSchedule(w, true, s, confirmed.Add(time.Second)); got != "generation" {
+		t.Fatal("unlaunched stop check survived resumed generation:", got)
+	}
+}
+
+func TestTransientClaudeFooterLossDoesNotTriggerOrCancelInference(t *testing.T) {
+	now := time.Now()
+	task := TaskContext{Engine: "claude"}
+	current := observation.Snapshot{Revision: 1, Screen: "Fetching logs\n✢ Hatching… (5s · thinking with medium effort)"}
+	w := &watch{}
+	observeScheduling(w, current, "p", task, now)
+	w.startAttempt(now)
+	working := current.Screen
+	frames := []struct {
+		screen string
+		want   string
+	}{
+		{"Fetching logs", "generation"},
+		{"Fetching more logs", "generation"},
+		{working, "generation"},
+		{"Continue?\n1. Yes\n2. No\nPress enter to confirm or Esc to cancel", "urgent"},
+	}
+	for i, frame := range frames {
+		at := now.Add(time.Duration(i+1) * time.Second)
+		current.Revision++
+		current.Screen = frame.screen
+		observeScheduling(w, current, "p", task, at)
+		if !w.generating {
+			t.Fatal("redraw was treated as a confirmed stop")
+		}
+		if got := inferenceSchedule(w, true, current, at); got != frame.want {
+			t.Fatalf("frame %d scheduled %q, want %q", i, got, frame.want)
+		}
+	}
+}
+
+func TestRoutineStaleBackoffYieldsToQuietScreensDialogsAndConfirmedStops(t *testing.T) {
+	now := time.Now()
+	task := TaskContext{Engine: "claude"}
+	base := observation.Snapshot{Revision: 1, Screen: "Checking logs\n✢ Hatching… (5s · thinking with medium effort)"}
+	for _, tc := range []struct {
+		name, screen, want string
+		wait               time.Duration
+	}{
+		{"streaming", base.Screen, "", time.Second},
+		{"native dialog", "Continue?\n1. Yes\n2. No\nPress enter to confirm or Esc to cancel", "urgent", time.Second},
+		{"confirmed stop", "All done\n❯", "urgent", 3 * time.Second},
+		{"quiet conversational prompt", "Which result should I keep?\n❯", "settled", 3 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &watch{lastAttempt: now.Add(-time.Minute)}
+			if tc.name != "quiet conversational prompt" {
+				observeScheduling(w, base, "p", task, now)
+			}
+			for i, want := range []time.Duration{0, 15, 30, 60, 60} {
+				if got := w.noteStaleRoutineResult(now); got != want*time.Second {
+					t.Fatalf("stale result %d waits %v, want %v", i+1, got, want*time.Second)
+				}
+			}
+			current := observation.Snapshot{Revision: 2, Screen: tc.screen}
+			observeScheduling(w, current, "p", task, now.Add(time.Second))
+			observeScheduling(w, current, "p", task, now.Add(tc.wait))
+			if got := inferenceSchedule(w, true, current, now.Add(tc.wait)); got != tc.want {
+				t.Fatalf("scheduled %q, want %q", got, tc.want)
+			}
+			if tc.name == "streaming" {
+				if got := inferenceSchedule(w, true, current, now.Add(time.Minute)); got != "fallback" {
+					t.Fatal("routine fallback did not resume after cooldown:", got)
+				}
+			}
+		})
 	}
 }
 
@@ -225,8 +307,10 @@ func TestUncertainAndExistingAttentionFallbacks(t *testing.T) {
 	now := time.Now()
 	s := observation.Snapshot{Screen: "Continue?\n• Working (4s • esc to interrupt)"}
 	w := &watch{generating: true, lastAttempt: now.Add(-6 * time.Second), lastChange: now.Add(-3 * time.Second), decision: Decision{State: "waiting", Kind: "question", Evidence: "Continue?"}}
+	w.noteStaleRoutineResult(now)
+	w.noteStaleRoutineResult(now)
 	if got := inferenceSchedule(w, true, s, now); got != "settled" {
-		t.Fatal("existing dialog delayed by footer", got)
+		t.Fatal("existing dialog delayed by footer or stale cooldown", got)
 	}
 	w.generating = false
 	w.decision = Decision{State: "unknown", Kind: "none"}

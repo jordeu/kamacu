@@ -28,6 +28,10 @@ while [ ! -f repaint ]; do
   printf '\033[2J\033[HTesting\r\nerror: retrying; done=0; value?.name ?? fallback\r\n• Working (4s • esc to interrupt)'
   touch logged
  fi
+ if [ -f hide-footer ] && [ ! -f footer-hidden ]; then
+  printf '\033[2J\033[HStill receiving output'
+  touch footer-hidden
+ fi
  sleep 0.01
 done
 printf '\033[2J\033[HTesting\r\n• Working (14s • esc to interrupt)'
@@ -130,8 +134,22 @@ func TestServiceDefersGenerationSkipsCosmeticsAndHandlesDialogs(t *testing.T) {
 	advanceGeneration(t, sess, dir, "complete", "All done")
 	svc.tick(ctx)
 	svc.jobs.Wait()
+	if calls.Load() != 3 {
+		t.Fatal("unconfirmed stop triggered classification", calls.Load())
+	}
+	svc.mu.Lock()
+	w := svc.states[id]
+	w.lastChange = time.Now().Add(-terminalQuietPeriod)
+	w.generationMissingAt = w.lastChange
+	svc.mu.Unlock()
+	svc.tick(ctx)
+	svc.jobs.Wait()
 	if calls.Load() != 4 || sess.Info().AgentStatus != "idle" {
 		t.Fatal("generation stop did not classify completion", calls.Load(), sess.Info())
+	}
+	page, err = svc.Inbox.List(ctx, nil, false, 0)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Kind != "completion" {
+		t.Fatalf("confirmed stop did not reach inbox: %+v %v", page, err)
 	}
 }
 
@@ -307,6 +325,10 @@ func TestTypingCancelsImmediatelyAndDebouncesReplacement(t *testing.T) {
 	w := svc.states[sess.Info().ID]
 	reason := w.cancelReason
 	w.lastInputAt = time.Now().Add(-typingDebounce)
+	w.lastChange = time.Now().Add(-terminalQuietPeriod)
+	if !w.generationMissingAt.IsZero() {
+		w.generationMissingAt = w.lastChange
+	}
 	svc.mu.Unlock()
 	if reason != "input" {
 		t.Fatal("cancellation not attributed to input", reason)
@@ -378,5 +400,130 @@ func TestOrdinaryLogsDoNotCancelOrRestartGenerationInference(t *testing.T) {
 	got := svc.Metrics.Snapshot()[p.ID]
 	if calls.Load() != 1 || got.ObsoleteResults != 0 || got.StaleResults != 1 {
 		t.Fatal("log keywords caused urgent replacement calls", calls.Load(), got)
+	}
+}
+
+func TestRepeatedStaleRoutineResultsDelayFallbackButNotDialog(t *testing.T) {
+	var calls atomic.Int32
+	started, release := make(chan struct{}, 2), make(chan struct{})
+	svc, sess, p, dir := generationFixture(t, classifierFunc(func(ctx context.Context, _ Profile, s observation.Snapshot) (Decision, error) {
+		calls.Add(1)
+		if strings.Contains(s.Screen, "Allow access?") {
+			return Decision{State: "waiting", Kind: "permission", Evidence: "Allow access?", Question: "Allow access?", InputMode: "terminal"}, nil
+		}
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return Decision{}, ctx.Err()
+		}
+		return Decision{State: "working", Kind: "none", Evidence: "Testing", InputMode: "none"}, nil
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc.tick(ctx)
+	id := sess.Info().ID
+	for _, frame := range []struct{ file, text string }{{"noisy", "value?.name ?? fallback"}, {"repaint", "Working (14s"}} {
+		svc.mu.Lock()
+		w := svc.states[id]
+		w.observationStarted = time.Now().Add(-generationFallback)
+		if !w.lastAttempt.IsZero() {
+			w.lastAttempt = w.observationStarted
+		}
+		svc.mu.Unlock()
+		svc.tick(ctx)
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("routine fallback did not run")
+		}
+		advanceGeneration(t, sess, dir, frame.file, frame.text)
+		select {
+		case release <- struct{}{}:
+		case <-time.After(time.Second):
+			t.Fatal("routine check did not wait for fixture")
+		}
+		svc.jobs.Wait()
+	}
+	svc.mu.Lock()
+	w := svc.states[id]
+	w.lastAttempt = time.Now().Add(-generationFallback)
+	staleRetryAfter := w.staleRetryAfter
+	svc.mu.Unlock()
+	if !time.Now().Before(staleRetryAfter) {
+		t.Fatal("repeated stale results did not set a cooldown")
+	}
+	svc.tick(ctx)
+	svc.mu.Lock()
+	busy := svc.states[id].busy
+	svc.mu.Unlock()
+	if busy || calls.Load() != 2 || svc.Metrics.Snapshot()[p.ID].StaleResults != 2 {
+		t.Fatal("routine fallback ignored stale cooldown", calls.Load(), svc.Metrics.Snapshot())
+	}
+	advanceGeneration(t, sess, dir, "dialog", "Allow access?")
+	svc.tick(ctx)
+	svc.jobs.Wait()
+	page, err := svc.Inbox.List(ctx, nil, false, 0)
+	if calls.Load() != 3 || err != nil || len(page.Items) != 1 || page.Items[0].Question != "Allow access?" {
+		t.Fatalf("new dialog did not bypass stale cooldown: %d calls, %+v, %v", calls.Load(), page, err)
+	}
+}
+
+func TestGenerationStopKeepsInferenceAlreadyCheckingTheCurrentScreen(t *testing.T) {
+	var calls atomic.Int32
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	svc, sess, p, dir := generationFixture(t, classifierFunc(func(ctx context.Context, _ Profile, _ observation.Snapshot) (Decision, error) {
+		if calls.Add(1) > 1 {
+			return Decision{}, nil
+		}
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return Decision{}, ctx.Err()
+		}
+		return Decision{State: "idle", Kind: "none", Evidence: "Still receiving output", InputMode: "none"}, nil
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	id := sess.Info().ID
+	svc.tick(ctx)
+	svc.mu.Lock()
+	w := svc.states[id]
+	w.observationStarted = time.Now().Add(-generationFallback)
+	svc.mu.Unlock()
+	advanceGeneration(t, sess, dir, "hide-footer", "Still receiving output")
+	svc.tick(ctx)
+	svc.mu.Lock()
+	busy := w.busy
+	// The footer can stay absent while output is still changing. Allow the
+	// overdue fallback once that absence lasts through the confirmation window.
+	w.generationMissingAt = time.Now().Add(-terminalQuietPeriod)
+	svc.mu.Unlock()
+	if busy {
+		t.Fatal("overdue fallback ran during a potential redraw")
+	}
+	svc.tick(ctx)
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("overdue fallback stayed blocked after the redraw window")
+	}
+	svc.mu.Lock()
+	w.lastChange = time.Now().Add(-terminalQuietPeriod)
+	svc.mu.Unlock()
+	svc.tick(ctx)
+	svc.mu.Lock()
+	confirmed, cancelReason := w.generationStopped, w.cancelReason
+	svc.mu.Unlock()
+	if !confirmed || cancelReason != "" {
+		t.Fatal("confirmation preempted the check already using the current screen", confirmed, cancelReason)
+	}
+	close(release)
+	svc.jobs.Wait()
+	svc.tick(ctx)
+	svc.jobs.Wait()
+	if got := svc.Metrics.Snapshot()[p.ID]; calls.Load() != 1 || got.AcceptedDecisions != 1 || got.ObsoleteResults != 0 {
+		t.Fatalf("stop confirmation caused duplicate work: %d calls, %+v", calls.Load(), got)
 	}
 }
