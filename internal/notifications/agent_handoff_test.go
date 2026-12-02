@@ -90,6 +90,129 @@ func TestNotificationBatchPublishesPastIncompleteHandoffs(t *testing.T) {
 	}
 }
 
+func TestNotificationBatchPreservesApprovalsWithUnverifiedActionTargets(t *testing.T) {
+	for _, mode := range []string{"separate", "grouped", "wrong task role", "repository and URL disagree"} {
+		t.Run(mode, func(t *testing.T) {
+			s, model, tools, source := fixture(t)
+			ctx := context.Background()
+			grouped := mode == "grouped"
+			stack := event()
+			priorID := seed(t, s, source, stack)
+			prior := publish(t, s, priorID)
+			if _, err := s.DB.Exec(`UPDATE notification_events SET raw_status='archived' WHERE id=?`, priorID); err != nil {
+				t.Fatal(err)
+			}
+			stack.Version = "v2"
+			stack = chunkTestActivity(t, s, source, stack, 1, 200)
+			stack.Evidence[0].Kind, stack.Evidence[0].Actor, stack.Evidence[0].ReviewState = "review", "Carlos", "APPROVED"
+			stackID := seed(t, s, source, stack)
+			pipeline := event()
+			pipeline.ExternalID, pipeline.Repository, pipeline.URL = "pipeline", "acme/pipeline", "https://github.com/acme/pipeline/pull/933"
+			switch mode {
+			case "wrong task role":
+				pipeline.Repository = "acme/repo"
+				pipeline.URL = "https://github.com/acme/repo/pull/933"
+				if _, err := s.DB.Exec(`INSERT INTO tasks(id,project_id,title,source,pr_number,status,position)
+					VALUES(3,1,'Review','github_pr',933,'todo',0)`); err != nil {
+					t.Fatal(err)
+				}
+			case "repository and URL disagree":
+				pipeline.Repository = "acme/repo"
+			}
+			pipeline = chunkTestActivity(t, s, source, pipeline, 2, 200)
+			pipeline.Evidence[0].Kind, pipeline.Evidence[0].Actor, pipeline.Evidence[0].ReviewState = "review", "Carlos", "APPROVED"
+			pipelineID := seed(t, s, source, pipeline)
+			other := event()
+			other.ExternalID, other.URL = "unrelated", "https://github.com/acme/repo/pull/9"
+			otherID := seed(t, s, source, other)
+
+			model.respond = func(prompt string) (any, error) {
+				snap := inputSnapshot(t, prompt)
+				out := finalResponse(snap, false)
+				messages := map[int64]AgentMessage{}
+				for i, sub := range snap.Subjects {
+					out.Decisions[i].Outcome = "message"
+					if sub.Event.ActivityDelta != nil {
+						out.Decisions[i].ActivityRefs = []string{sub.Event.ActivityDelta.Activities[0].Ref}
+					}
+					messages[sub.EventIDs[0]] = finalResponse(AgentSnapshot{Subjects: []AgentSubject{sub}}, true).Messages[0]
+				}
+				approval := func(m AgentMessage, title string, prs []int64) AgentMessage {
+					m.Summary = title
+					m.Explanation = "Carlos approved the metadata fix."
+					m.Plan = AgentPlan{Workflow: "route_implementation", ProjectID: 1, TaskID: 1, WorkKind: "implementation", PRNumbers: prs}
+					m.Options = []AgentOption{{ID: "merge", Label: "Check merge prerequisites", Mode: "action", Actions: []inboxaction.Action{
+						{ID: "continue", Kind: "continue_task", ProjectID: 1, TaskID: 1, PRNumbers: prs, Instructions: "Check whether the approved changes can merge."},
+					}}}
+					return m
+				}
+				stackApproval := approval(messages[stackID], "Carlos approved the stack PR", []int64{7})
+				if grouped {
+					stackApproval = approval(stackApproval, "Carlos approved both metadata PRs", []int64{7, 933})
+					stackApproval.EventIDs = append(stackApproval.EventIDs, pipelineID)
+					stackApproval.EvidenceRefs = append(stackApproval.EvidenceRefs, messages[pipelineID].EvidenceRefs...)
+					out.SupersedeIDs = []string{prior.ID}
+				} else {
+					pipelineApproval := approval(messages[pipelineID], "Carlos approved the pipeline PR", []int64{933})
+					if mode == "wrong task role" {
+						pipelineApproval.Plan.TaskID = 3
+						pipelineApproval.Options[0].Actions[0].TaskID = 3
+					}
+					out.Messages = append(out.Messages, pipelineApproval)
+				}
+				out.Messages = append(out.Messages, stackApproval, messages[otherID])
+				return out, nil
+			}
+
+			p := processAgent(t, s)
+			wantCards := 3
+			if grouped {
+				wantCards = 2
+			}
+			if p.Status != "completed" || p.ActionCount != wantCards || len(model.prompts) != 1 || len(tools.calls) != 0 {
+				t.Fatalf("expected unaffected cards and the approval in a single pass: %+v", p)
+			}
+			cards, err := s.Inbox.ListWithOrder(ctx, nil, false, 0, true)
+			if err != nil || len(cards.Items) != wantCards+1 {
+				t.Fatalf("incorrect Inbox list: %+v, %v", cards, err)
+			}
+			for _, card := range cards.Items {
+				var wantAction string
+				switch {
+				case card.ID == prior.ID:
+					if card.Status != "pending" {
+						t.Fatalf("fallback invalidated the previous request: %+v", card)
+					}
+					continue
+				case card.SourceURL == other.URL:
+					wantAction = "create_investigation"
+				case card.SourceURL == stack.URL && !grouped:
+					wantAction = "continue_task"
+				default:
+					wantAction = "ignore"
+					if !strings.Contains(card.Question, "could not verify") || !strings.Contains(card.Explanation, "Carlos approved") ||
+						!strings.Contains(card.Context, pipeline.URL) || len(card.Options) != 1 {
+						t.Fatalf("fallback lost the approval or exposed the rejected action: %+v", card)
+					}
+					if grouped {
+						ids, err := s.Inbox.RelatedNotificationIDs(ctx, card.ID)
+						if err != nil || len(ids) != 2 || ids[0] != stackID || ids[1] != pipelineID {
+							t.Fatalf("fallback lost a source notification: %v, %v", ids, err)
+						}
+					}
+				}
+				if len(card.Options) == 0 || card.Options[0].Action == nil || card.Options[0].Action.Actions[0].Kind != wantAction {
+					t.Fatalf("expected action %s on card: %+v", wantAction, card)
+				}
+			}
+			var processed int
+			if err := s.DB.QueryRow(`SELECT count(*) FROM notification_activity_versions WHERE processed_batch_id=?`, p.ID).Scan(&processed); err != nil || processed != 2 {
+				t.Fatalf("approval activity was not committed with its Inbox cards: %d, %v", processed, err)
+			}
+		})
+	}
+}
+
 func TestCompactSnapshotLimitsRecurringCandidatesToBudget(t *testing.T) {
 	snapshot := AgentSnapshot{
 		Subjects: []AgentSubject{{ProjectID: 1, ID: "S1", Event: Event{Evidence: []SubjectEvidence{{ID: "S1/E1"}}}}},

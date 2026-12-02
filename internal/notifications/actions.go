@@ -39,10 +39,26 @@ type AgentOption struct {
 	Actions []inboxaction.Action `json:"actions"`
 }
 
+// A target chosen by the model could not be bound. Keep this distinct from
+// database, session, and freshness failures that must stop publication.
+type notificationActionTargetError string
+
+func (e notificationActionTargetError) Error() string { return string(e) }
+
+const (
+	errNotificationPRTarget      = notificationActionTargetError("action PR target must belong to a registered source project; register this repository as a project or link to an existing task")
+	errNotificationProjectTarget = notificationActionTargetError("action requires a registered project; register this repository as a project or link to an existing task")
+)
+
+func sourcePRNumber(event Event) (int64, bool) {
+	repo, number, err := store.PRIdentity(event.URL, 0)
+	return number, err == nil && strings.EqualFold(repo, event.Repository)
+}
+
 func (s *Service) prepareSequence(ctx context.Context, seq inboxaction.Sequence, rules string, sources map[string]Source, subjects map[string]Event, sourceScoped bool) (inboxaction.Sequence, error) {
 	for _, a := range seq.Actions {
 		if (a.Kind == "start_reviews" || a.Kind == "create_investigation") && a.ProjectID <= 0 {
-			return seq, errors.New("action requires a registered project; register this repository as a project or link to an existing task")
+			return seq, errNotificationProjectTarget
 		}
 	}
 	if err := seq.Validate(); err != nil {
@@ -69,7 +85,7 @@ func (s *Service) prepareSequence(ctx context.Context, seq inboxaction.Sequence,
 			continue
 		}
 		sourceProjects[project] = true
-		if _, pr, err := store.PRIdentity(e.URL, 0); err == nil {
+		if pr, ok := sourcePRNumber(e); ok {
 			targets[inboxaction.Target{ProjectID: project, PRNumber: pr}] = true
 		}
 	}
@@ -83,35 +99,41 @@ func (s *Service) prepareSequence(ctx context.Context, seq inboxaction.Sequence,
 		var repo string
 		if err := s.DB.QueryRowContext(ctx, `SELECT COALESCE(github_repo,'') FROM projects WHERE id=?`, a.ProjectID).Scan(&repo); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				return seq, errors.New("action requires a registered project; register this repository as a project or link to an existing task")
+				if len(a.PRNumbers) > 0 {
+					return seq, fmt.Errorf("project %d: %w", a.ProjectID, errNotificationPRTarget)
+				}
+				return seq, fmt.Errorf("project %d: %w", a.ProjectID, errNotificationProjectTarget)
 			}
 			return seq, err
 		}
 		seq.Guards.Projects[a.ProjectID] = repo
 		if a.TaskRef != "" && refs[a.TaskRef] != a.ProjectID {
-			return seq, errors.New("task reference belongs to another project")
+			return seq, notificationActionTargetError("task reference belongs to another project")
 		}
 		if a.Kind == "create_investigation" && sourceScoped && !sourceProjects[a.ProjectID] {
-			return seq, errors.New("new investigation requires a registered source project; register this repository as a project or link to an existing task")
+			return seq, notificationActionTargetError("new investigation requires a registered source project; register this repository as a project or link to an existing task")
 		}
 		if a.TaskID > 0 {
 			var project int64
 			var source, status string
 			var recurring bool
 			if err := s.DB.QueryRowContext(ctx, `SELECT project_id,source,status,recurrent FROM tasks WHERE id=?`, a.TaskID).Scan(&project, &source, &status, &recurring); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return seq, fmt.Errorf("task %d: %w", a.TaskID, notificationActionTargetError("action task no longer exists"))
+				}
 				return seq, err
 			}
 			if project != a.ProjectID {
-				return seq, errors.New("action task belongs to another project")
+				return seq, notificationActionTargetError("action task belongs to another project")
 			}
 			if a.Kind == "run_recurring_task" && !recurring {
-				return seq, errors.New("action requires an existing recurring task")
+				return seq, notificationActionTargetError("action requires an existing recurring task")
 			}
 			if a.Kind == "continue_task" && source == "github_pr" {
-				return seq, errors.New("PR reviews must use start_reviews and the registered review workflow")
+				return seq, notificationActionTargetError("PR reviews must use start_reviews and the registered review workflow")
 			}
 			if a.Kind == "complete_task" && source != "manual" {
-				return seq, errors.New("board completion requires a manual task")
+				return seq, notificationActionTargetError("board completion requires a manual task")
 			}
 			seq.Guards.TaskStatus[a.TaskID] = status
 			if a.Kind == "continue_task" {
@@ -133,7 +155,7 @@ func (s *Service) prepareSequence(ctx context.Context, seq inboxaction.Sequence,
 				return seq, err
 			}
 			if sess.TaskID != a.TaskID || a.TaskRef != "" {
-				return seq, errors.New("action session does not belong to its explicit task")
+				return seq, notificationActionTargetError("action session does not belong to its explicit task")
 			}
 			seq.Guards.Sessions[a.SessionID] = inboxaction.SessionGuard{TaskID: a.TaskID, Input: sess.Input}
 		}
@@ -142,11 +164,11 @@ func (s *Service) prepareSequence(ctx context.Context, seq inboxaction.Sequence,
 		}
 		if len(a.PRNumbers) > 0 {
 			if repo == "" {
-				return seq, errors.New("PR action requires a registered repository")
+				return seq, fmt.Errorf("project %d: %w", a.ProjectID, errNotificationPRTarget)
 			}
 			for _, n := range a.PRNumbers {
 				if sourceScoped && !targets[inboxaction.Target{ProjectID: a.ProjectID, PRNumber: n}] {
-					return seq, errors.New("action PR target must belong to a registered source project; register this repository as a project or link to an existing task")
+					return seq, fmt.Errorf("project %d, PR %d: %w", a.ProjectID, n, errNotificationPRTarget)
 				}
 			}
 		}

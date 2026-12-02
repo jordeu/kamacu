@@ -26,6 +26,7 @@ Return one JSON turn: action=read with reads [{tool_name,arguments (JSON string)
 ` + inbox.HeadlineInstructions + "\n" + inbox.ExplanationInstructions + `
 Only a later Inbox reply can authorize actions.
 For route_recurring, use the existing task's ID in both the plan and run_recurring_task action. Look in recurring_tasks in the compact batch for active recurring tasks in the source projects. For run_recurring_task and continue_task, instructions must contain the work to perform on this batch, even when the task already has a description. If the target or work cannot be established, use clarify with no action options.
+Every PR number in an action must come from a source in that action's project. For related approvals across repositories, use separate cards when necessary to offer safe actions. If no action can be scoped to a card's source, use clarify and still report the evidenced approval.
 Each actionable option must contain a distinct saved sequence: {id,label,mode:"action",actions:[...]}. An operation has busy_policy,id,kind,project_id,task_id,task_ref,session_id,pr_numbers,task_name,instructions,status,title,description,link_role; unused values are 0, "", or []. Supported kinds: start_reviews, run_recurring_task, continue_task, create_investigation, send_to_session, close_session, complete_task, update_task, associate_pr, ignore, open_task. No arbitrary tools, shell commands, or loops. busy_policy defaults to ""/wait_idle. An explicit alternative can use send_now to submit while a task is working; Kamacu labels it accordingly. Permission/choice dialogs are never automatically answered. Task_ref refers to an earlier task-producing operation's id instead of task_id. Write the complete handoff instructions now, using full source URLs, so buttons need no extra model call. start_reviews uses the configured application review prompt; its optional instructions are follow-up context, never a replacement initial prompt. Reviews cannot use continue_task/create_investigation. Different options such as Review all, Review only one, or Ignore must have different operation targets. Ignore/open_task must be standalone. complete_task uses status done/in_review, the known task and explicit live session_id when present. Closing/moving a task is only offered when the source evidence supports completion. For clarification-only choices use mode:"reply",actions:[]; all other buttons use mode:"action". Always allow free-text replies. Kamacu validates/snapshots targets, sessions and prompts, then performs startup, readiness, paste+Enter and progress without further model decisions.`
 
 type AgentSubject struct {
@@ -519,7 +520,7 @@ func (s *Service) runNotificationAgentWithUpdates(ctx context.Context, current *
 				return err
 			}
 			deferIncompleteHandoffs(snapshot, &turn)
-			_, _, _, err := s.agentActions(callCtx, snapshot, turn)
+			_, _, _, err := s.buildAgentActions(callCtx, snapshot, &turn, true)
 			return err
 		})
 		if callCtx.Err() != nil {
@@ -908,6 +909,10 @@ func validateAgentResponse(snapshot AgentSnapshot, t AgentTurn, evidence map[str
 }
 
 func (s *Service) agentActions(ctx context.Context, snapshot AgentSnapshot, t AgentTurn) ([]inbox.NotificationBatchAction, []inbox.NotificationQuestionRef, []inbox.NotificationDecision, error) {
+	return s.buildAgentActions(ctx, snapshot, &t, false)
+}
+
+func (s *Service) buildAgentActions(ctx context.Context, snapshot AgentSnapshot, t *AgentTurn, recoverActionTargets bool) ([]inbox.NotificationBatchAction, []inbox.NotificationQuestionRef, []inbox.NotificationDecision, error) {
 	actions := []inbox.NotificationBatchAction{}
 	refs := []inbox.NotificationQuestionRef{}
 	decisions := []inbox.NotificationDecision{}
@@ -917,149 +922,28 @@ func (s *Service) agentActions(ctx context.Context, snapshot AgentSnapshot, t Ag
 			subjects[id] = sub
 		}
 	}
-	for _, m := range t.Messages {
-		p := ActionPlan{RuleSetID: snapshot.Rules.ID, Workflow: m.Plan.Workflow, ProjectID: m.Plan.ProjectID, TaskID: m.Plan.TaskID, TaskName: m.Plan.TaskName, WorkKind: m.Plan.WorkKind, RuleIDs: m.RuleIDs, Activities: []string{}}
-		validProject := false
-		for _, project := range snapshot.Projects {
-			validProject = validProject || project.ID == p.ProjectID
-		}
-		if !validProject && p.Workflow != "clarify" {
-			return nil, nil, nil, errors.New("action requires a registered project; register this repository as a project or link to an existing task")
-		}
-		related := map[ReviewTarget]bool{}
-		for _, id := range m.EventIDs {
-			sub := subjects[id]
-			_, pr, err := store.PRIdentity(sub.Event.URL, 0)
-			if err == nil && sub.ProjectID > 0 {
-				target := ReviewTarget{sub.ProjectID, pr}
-				related[target] = true
-				if p.Workflow != "route_review" && !slices.Contains(p.Targets, target) {
-					p.Targets = append(p.Targets, target)
-				}
-			}
-			p.Activities = append(p.Activities, fmt.Sprintf("notification:%d", id))
-		}
-		if p.Workflow == "route_investigation" && p.TaskID == 0 {
-			matchesSource := false
+	deferredEvents := map[int64]bool{}
+	for i, m := range t.Messages {
+		card, err := s.buildAgentCard(ctx, snapshot, m, subjects)
+		var targetErr notificationActionTargetError
+		if recoverActionTargets && errors.As(err, &targetErr) {
+			// A rejected action cannot invalidate an evidenced update. Keep
+			// its explanation and source links, with no proposed work.
+			m.Plan = AgentPlan{Workflow: "clarify", WorkKind: m.Plan.WorkKind}
+			m.Options = []AgentOption{}
+			m.Question = "Kamacu could not verify the target of the proposed action. What should happen next?"
+			t.Messages[i] = m
 			for _, id := range m.EventIDs {
-				matchesSource = matchesSource || subjects[id].ProjectID == p.ProjectID
+				deferredEvents[id] = true
 			}
-			if !matchesSource {
-				return nil, nil, nil, errors.New("new task requires a registered source project; register this repository as a project or link to an existing task")
-			}
+			card, err = s.buildAgentCard(ctx, snapshot, m, subjects)
 		}
-		if p.Workflow == "route_review" {
-			if len(m.Plan.PRNumbers) == 0 {
-				return nil, nil, nil, errors.New("review requires explicit source PR targets")
-			}
-			for _, pr := range m.Plan.PRNumbers {
-				target := ReviewTarget{p.ProjectID, pr}
-				if !related[target] {
-					return nil, nil, nil, errors.New("review target must belong to a registered source project; register this repository as a project or link to an existing task")
-				}
-				p.Targets = append(p.Targets, target)
-			}
-		}
-		if (p.Workflow == "route_implementation" || p.Workflow == "route_recurring") && p.TaskID == 0 {
-			return nil, nil, nil, errors.New("existing task workflow requires a task")
-		}
-		role := map[string]string{"route_review": "review", "route_recurring": "recurring", "route_implementation": "implementation", "route_investigation": "investigation"}[p.Workflow]
-		if p.TaskID > 0 {
-			if p.Workflow == "route_review" {
-				var pr int64
-				if err := s.DB.QueryRowContext(ctx, `SELECT COALESCE(pr_number,0) FROM tasks WHERE id=?`, p.TaskID).Scan(&pr); err != nil {
-					return nil, nil, nil, err
-				}
-				if !slices.Contains(p.Targets, ReviewTarget{p.ProjectID, pr}) {
-					return nil, nil, nil, errors.New("selected review task belongs to another PR")
-				}
-			}
-			if p.Workflow == "clarify" {
-				// Clarification can already have a known owner, even when its
-				// action/project remains unresolved. Preserve it for navigation.
-				var source string
-				var recurring bool
-				if err := s.DB.QueryRowContext(ctx, `SELECT source,recurrent FROM tasks WHERE id=?`, p.TaskID).Scan(&source, &recurring); err != nil {
-					return nil, nil, nil, err
-				}
-				role = "implementation"
-				if recurring {
-					role = "recurring"
-				}
-				if source == "github_pr" {
-					role = "review"
-				}
-				if err := s.addSourceBinding(ctx, &p, p.TaskID, role, "notification_agent", m.Why); err != nil {
-					return nil, nil, nil, err
-				}
-			} else if err := s.addPlanBinding(ctx, &p, p.TaskID, role, "notification_agent", m.Why); err != nil {
-				return nil, nil, nil, err
-			}
-		}
-		for _, id := range m.LinkedTaskIDs {
-			var source string
-			if err := s.DB.QueryRowContext(ctx, `SELECT source FROM tasks WHERE id=?`, id).Scan(&source); err != nil {
-				return nil, nil, nil, err
-			}
-			linkRole := "implementation"
-			if source == "github_pr" {
-				linkRole = "review"
-			}
-			if err := s.addSourceBinding(ctx, &p, id, linkRole, "notification_agent", m.Why); err != nil {
-				return nil, nil, nil, err
-			}
-		}
-		if err := s.validateOwnerAssociation(ctx, p); err != nil {
+		if err != nil {
 			return nil, nil, nil, err
 		}
-		s.setPlanSession(&p)
-		options := []inbox.Option{}
-		for _, o := range m.Options {
-			option, err := s.optionSequence(ctx, snapshot, m, o)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			options = append(options, option)
-			if option.Action != nil {
-				links, err := actionLinks(ctx, s, *option.Action)
-				if err != nil {
-					return nil, nil, nil, err
-				}
-				for _, l := range links {
-					if !slices.ContainsFunc(p.Bindings, func(b inbox.TaskLink) bool { return b.TaskID == l.TaskID }) {
-						p.Bindings = append(p.Bindings, l)
-					}
-				}
-			}
-		}
-		ignore := inboxaction.Sequence{Version: inboxaction.Version, Actions: []inboxaction.Action{{ID: "ignore", Kind: "ignore"}}}
-		if !slices.ContainsFunc(options, func(o inbox.Option) bool {
-			return o.Action != nil && len(o.Action.Actions) == 1 && o.Action.Actions[0].Kind == "ignore"
-		}) {
-			options = append(options, inbox.Option{ID: "triage_noop", Label: "Leave these updates alone", Action: &ignore, ActionSummary: ignore.Summary()})
-		}
-		source := subjects[m.EventIDs[0]]
-		context := m.Context + "\n\nWhy this appeared: " + m.Why
-		if len(m.RuleIDs) > 0 {
-			context += "\nRules: " + strings.Join(m.RuleIDs, ", ")
-		}
-		urls := []string{}
-		for _, id := range m.EventIDs {
-			u := subjects[id].Event.URL
-			if !slices.Contains(urls, u) {
-				urls = append(urls, u)
-				context += "\n" + u
-			}
-		}
-		if len(context) > 32000 {
-			return nil, nil, nil, errors.New("Inbox message exceeds its size limit")
-		}
-		abstract := []rune(m.Summary)
-		if len(abstract) > 480 {
-			abstract = abstract[:480]
-		}
-		actions = append(actions, inbox.NotificationBatchAction{Links: p.Bindings, EventIDs: m.EventIDs, SourceName: source.SourceName, SourceURL: source.Event.URL, Plan: mustJSON(p), Request: inbox.Create{Abstract: string(abstract), Summary: m.Summary, Context: context, Explanation: m.Explanation, Question: m.Question, Options: options}})
+		actions = append(actions, card)
 	}
+	protectDeferredSources(snapshot, t, deferredEvents)
 	for _, id := range t.SupersedeIDs {
 		for _, q := range snapshot.History {
 			if q.ID == id {
@@ -1075,6 +959,155 @@ func (s *Service) agentActions(ctx context.Context, snapshot AgentSnapshot, t Ag
 		decisions = append(decisions, inbox.NotificationDecision{ActivityID: fmt.Sprintf("decision:%d", i+1), EventIDs: mustJSON(d.EventIDs), Outcome: outcome, Reason: d.Reason, RuleIDs: mustJSON(d.RuleIDs), EvidenceRefs: mustJSON(d.EvidenceRefs), Evaluations: "[]", Facts: mustJSON(map[string]RuleFact{"subject.url": {Known: true, Value: subjects[d.EventIDs[0]].Event.URL}}), Semantic: "[]"})
 	}
 	return actions, refs, decisions, nil
+}
+
+func (s *Service) buildAgentCard(ctx context.Context, snapshot AgentSnapshot, m AgentMessage, subjects map[int64]AgentSubject) (inbox.NotificationBatchAction, error) {
+	p := ActionPlan{RuleSetID: snapshot.Rules.ID, Workflow: m.Plan.Workflow, ProjectID: m.Plan.ProjectID, TaskID: m.Plan.TaskID, TaskName: m.Plan.TaskName, WorkKind: m.Plan.WorkKind, RuleIDs: m.RuleIDs, Activities: []string{}}
+	validProject := false
+	for _, project := range snapshot.Projects {
+		validProject = validProject || project.ID == p.ProjectID
+	}
+	if !validProject && p.Workflow != "clarify" {
+		if p.Workflow == "route_review" {
+			return inbox.NotificationBatchAction{}, fmt.Errorf("project %d: %w", p.ProjectID, errNotificationPRTarget)
+		}
+		return inbox.NotificationBatchAction{}, errNotificationProjectTarget
+	}
+	related := map[ReviewTarget]bool{}
+	for _, id := range m.EventIDs {
+		sub := subjects[id]
+		if pr, ok := sourcePRNumber(sub.Event); ok && sub.ProjectID > 0 {
+			target := ReviewTarget{sub.ProjectID, pr}
+			related[target] = true
+			if p.Workflow != "route_review" && !slices.Contains(p.Targets, target) {
+				p.Targets = append(p.Targets, target)
+			}
+		}
+		p.Activities = append(p.Activities, fmt.Sprintf("notification:%d", id))
+	}
+	if p.Workflow == "route_investigation" && p.TaskID == 0 {
+		matchesSource := false
+		for _, id := range m.EventIDs {
+			matchesSource = matchesSource || subjects[id].ProjectID == p.ProjectID
+		}
+		if !matchesSource {
+			return inbox.NotificationBatchAction{}, notificationActionTargetError("new task requires a registered source project; register this repository as a project or link to an existing task")
+		}
+	}
+	if p.Workflow == "route_review" {
+		if len(m.Plan.PRNumbers) == 0 {
+			return inbox.NotificationBatchAction{}, notificationActionTargetError("review requires explicit source PR targets")
+		}
+		for _, pr := range m.Plan.PRNumbers {
+			target := ReviewTarget{p.ProjectID, pr}
+			if !related[target] {
+				return inbox.NotificationBatchAction{}, fmt.Errorf("project %d, PR %d: %w", p.ProjectID, pr, errNotificationPRTarget)
+			}
+			p.Targets = append(p.Targets, target)
+		}
+	}
+	if (p.Workflow == "route_implementation" || p.Workflow == "route_recurring") && p.TaskID == 0 {
+		return inbox.NotificationBatchAction{}, errors.New("existing task workflow requires a task")
+	}
+	role := map[string]string{"route_review": "review", "route_recurring": "recurring", "route_implementation": "implementation", "route_investigation": "investigation"}[p.Workflow]
+	if p.TaskID > 0 {
+		if p.Workflow == "route_review" {
+			var pr int64
+			if err := s.DB.QueryRowContext(ctx, `SELECT COALESCE(pr_number,0) FROM tasks WHERE id=?`, p.TaskID).Scan(&pr); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return inbox.NotificationBatchAction{}, fmt.Errorf("task %d: %w", p.TaskID, notificationActionTargetError("review task no longer exists"))
+				}
+				return inbox.NotificationBatchAction{}, err
+			}
+			if !slices.Contains(p.Targets, ReviewTarget{p.ProjectID, pr}) {
+				return inbox.NotificationBatchAction{}, notificationActionTargetError("selected review task belongs to another PR")
+			}
+		}
+		if p.Workflow == "clarify" {
+			// Clarification can already have a known owner, even when its
+			// action/project remains unresolved. Preserve it for navigation.
+			var source string
+			var recurring bool
+			if err := s.DB.QueryRowContext(ctx, `SELECT source,recurrent FROM tasks WHERE id=?`, p.TaskID).Scan(&source, &recurring); err != nil {
+				return inbox.NotificationBatchAction{}, err
+			}
+			role = "implementation"
+			if recurring {
+				role = "recurring"
+			}
+			if source == "github_pr" {
+				role = "review"
+			}
+			if err := s.addSourceBinding(ctx, &p, p.TaskID, role, "notification_agent", m.Why); err != nil {
+				return inbox.NotificationBatchAction{}, err
+			}
+		} else if err := s.addPlanBinding(ctx, &p, p.TaskID, role, "notification_agent", m.Why); err != nil {
+			return inbox.NotificationBatchAction{}, err
+		}
+	}
+	for _, id := range m.LinkedTaskIDs {
+		var source string
+		if err := s.DB.QueryRowContext(ctx, `SELECT source FROM tasks WHERE id=?`, id).Scan(&source); err != nil {
+			return inbox.NotificationBatchAction{}, err
+		}
+		linkRole := "implementation"
+		if source == "github_pr" {
+			linkRole = "review"
+		}
+		if err := s.addSourceBinding(ctx, &p, id, linkRole, "notification_agent", m.Why); err != nil {
+			return inbox.NotificationBatchAction{}, err
+		}
+	}
+	if err := s.validateOwnerAssociation(ctx, p); err != nil {
+		return inbox.NotificationBatchAction{}, err
+	}
+	s.setPlanSession(&p)
+	options := []inbox.Option{}
+	for _, o := range m.Options {
+		option, err := s.optionSequence(ctx, snapshot, m, o)
+		if err != nil {
+			return inbox.NotificationBatchAction{}, err
+		}
+		options = append(options, option)
+		if option.Action != nil {
+			links, err := actionLinks(ctx, s, *option.Action)
+			if err != nil {
+				return inbox.NotificationBatchAction{}, err
+			}
+			for _, l := range links {
+				if !slices.ContainsFunc(p.Bindings, func(b inbox.TaskLink) bool { return b.TaskID == l.TaskID }) {
+					p.Bindings = append(p.Bindings, l)
+				}
+			}
+		}
+	}
+	ignore := inboxaction.Sequence{Version: inboxaction.Version, Actions: []inboxaction.Action{{ID: "ignore", Kind: "ignore"}}}
+	if !slices.ContainsFunc(options, func(o inbox.Option) bool {
+		return o.Action != nil && len(o.Action.Actions) == 1 && o.Action.Actions[0].Kind == "ignore"
+	}) {
+		options = append(options, inbox.Option{ID: "triage_noop", Label: "Leave these updates alone", Action: &ignore, ActionSummary: ignore.Summary()})
+	}
+	source := subjects[m.EventIDs[0]]
+	context := m.Context + "\n\nWhy this appeared: " + m.Why
+	if len(m.RuleIDs) > 0 {
+		context += "\nRules: " + strings.Join(m.RuleIDs, ", ")
+	}
+	urls := []string{}
+	for _, id := range m.EventIDs {
+		u := subjects[id].Event.URL
+		if !slices.Contains(urls, u) {
+			urls = append(urls, u)
+			context += "\n" + u
+		}
+	}
+	if len(context) > 32000 {
+		return inbox.NotificationBatchAction{}, errors.New("Inbox message exceeds its size limit")
+	}
+	abstract := []rune(m.Summary)
+	if len(abstract) > 480 {
+		abstract = abstract[:480]
+	}
+	return inbox.NotificationBatchAction{Links: p.Bindings, EventIDs: m.EventIDs, SourceName: source.SourceName, SourceURL: source.Event.URL, Plan: mustJSON(p), Request: inbox.Create{Abstract: string(abstract), Summary: m.Summary, Context: context, Explanation: m.Explanation, Question: m.Question, Options: options}}, nil
 }
 
 // One direct response schema works across CLI and HTTP providers. Action plans

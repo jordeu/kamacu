@@ -2,6 +2,7 @@ package notifications
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"kamacu/internal/inbox"
@@ -20,19 +21,22 @@ func (s *Service) addPlanBinding(ctx context.Context, plan *ActionPlan, id int64
 	var taskSource string
 	var recurrent bool
 	if err := s.DB.QueryRowContext(ctx, `SELECT project_id,title,status,source,recurrent FROM tasks WHERE id=?`, id).Scan(&b.ProjectID, &b.Title, &b.Status, &taskSource, &recurrent); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("task %d: %w", id, notificationActionTargetError("task binding no longer exists"))
+		}
 		return err
 	}
 	if role == "review" && taskSource != "github_pr" {
-		return errors.New("review requires a PR review task, not an implementation task")
+		return notificationActionTargetError("review requires a PR review task, not an implementation task")
 	}
 	if (role == "implementation" || role == "investigation") && taskSource == "github_pr" {
-		return errors.New("implementation ownership cannot use a PR review task")
+		return notificationActionTargetError("implementation ownership cannot use a PR review task")
 	}
 	if role == "recurring" && !recurrent {
-		return errors.New("recurring workflow requires a recurring task")
+		return notificationActionTargetError("recurring workflow requires a recurring task")
 	}
 	if b.ProjectID != plan.ProjectID {
-		return errors.New("task binding belongs to another project")
+		return notificationActionTargetError("task binding belongs to another project")
 	}
 	for i, old := range plan.Bindings {
 		if old.TaskID == id {
@@ -114,7 +118,7 @@ func (s *Service) validateOwnerAssociation(ctx context.Context, plan ActionPlan)
 			return err
 		}
 		if rejected > 0 {
-			return errors.New("task ownership changed; clarify the task before continuing")
+			return notificationActionTargetError("task ownership changed; clarify the task before continuing")
 		}
 	}
 	return nil
