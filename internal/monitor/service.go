@@ -213,9 +213,7 @@ func (s *Service) tick(ctx context.Context) {
 		if !stale && w.active && w.decision.Kind != "none" && w.decision.State != "unknown" && !viewed && !w.seen {
 			s.publish(ctx, info, w)
 		}
-		if !w.busy && !w.urgent && !now.Before(w.retryAfter) && now.Sub(w.lastAttempt) < generationFallback && cosmeticCandidate(w, obs, p.Key(), task) {
-			w.decision, _ = rebaseRoutineDecision(w.decision, w.evidence, obs, task.Engine)
-			w.revision = obs.Revision
+		if !w.busy && !w.urgent && !now.Before(w.retryAfter) && (task.Engine == "pi" || now.Sub(w.lastAttempt) < generationFallback) && w.reuseRoutineDecision(obs, p.Key(), task) {
 			stale = false
 			s.Metrics.monitorEvent(p.ID, "cosmetic_reuse", 1)
 			slog.Debug("terminal routine decision reused after cosmetic repaint", "session", info.ID, "revision", obs.Revision)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"kamacu/internal/observation"
+	"kamacu/internal/pi"
 )
 
 // Only the complete, recognized Codex progress footer is normalized. Numbers,
@@ -22,6 +23,9 @@ var claudeGeneration = regexp.MustCompile(`^([✻✽✶✳✢·]) ([\p{L}]+)… 
 // lines may be quoted examples or command output and must remain meaningful.
 func generationLine(screen, engine string) int {
 	lines := strings.Split(screen, "\n")
+	if engine == "pi" {
+		return pi.WorkingLine(lines)
+	}
 	last := -1
 	fenced := false
 	for i, line := range lines {
@@ -47,10 +51,18 @@ func normalizedScreen(screen, engine string) string {
 	}
 	lines := strings.Split(screen, "\n")
 	line := lines[index]
-	if engine == "codex" {
+	switch engine {
+	case "pi":
+		lines[index] = "── <spinner> Working ──"
+		if timer := pi.ElapsedLine(lines, index); timer >= 0 {
+			lines[timer] = "Elapsed <elapsed>"
+		}
+	case "codex":
 		lines[index] = generationFooter.ReplaceAllString(line, "${1}<elapsed>${2}")
-	} else if m := claudeGeneration.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
-		lines[index] = "<spinner> " + m[2] + "… (<progress>" + m[4] + ")"
+	case "claude":
+		if m := claudeGeneration.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			lines[index] = "<spinner> " + m[2] + "… (<progress>" + m[4] + ")"
+		}
 	}
 	return strings.Join(lines, "\n")
 }
@@ -153,6 +165,11 @@ func inferenceSchedule(w *watch, stale bool, s observation.Snapshot, now time.Ti
 	if w.urgent {
 		return "urgent"
 	}
+	// A persisted routine decision already covers this Pi frame, including
+	// recognized repaints. Use the fallback for new or uncertain evidence.
+	if w.observedTask.Engine == "pi" && !stale && w.reusable {
+		return ""
+	}
 	elapsed := now.Sub(w.lastAttempt)
 	// Existing attention evidence keeps the ordinary retry cadence even if a
 	// generation footer remains visible beside the dialog.
@@ -232,12 +249,16 @@ func promptSnapshot(s observation.Snapshot) observation.Snapshot {
 
 // Cosmetic reuse is limited to successfully persisted routine decisions. Only
 // recognized progress evidence may be rebased onto an actual current line.
-func cosmeticCandidate(w *watch, s observation.Snapshot, profile string, task TaskContext) bool {
+func (w *watch) reuseRoutineDecision(s observation.Snapshot, profile string, task TaskContext) bool {
 	if s.UnsupportedSize || w.revision == 0 || w.revision == s.Revision || !w.reusable || w.input != s.Input || w.profile != profile || w.taskContext != task {
 		return false
 	}
-	_, reusable := rebaseRoutineDecision(w.decision, w.evidence, s, task.Engine)
-	return reusable
+	decision, reusable := rebaseRoutineDecision(w.decision, w.evidence, s, task.Engine)
+	if !reusable {
+		return false
+	}
+	w.decision, w.evidence, w.revision = decision, s, s.Revision
+	return true
 }
 
 func rebaseRoutineDecision(d Decision, old, current observation.Snapshot, engine string) (Decision, bool) {
@@ -256,12 +277,18 @@ func rebaseRoutineDecision(d Decision, old, current observation.Snapshot, engine
 	// Rebase only the actual selected UI line in both snapshots. An earlier
 	// quoted status must never become the replacement detection evidence.
 	oldIndex, currentIndex := generationLine(old.Screen, engine), generationLine(current.Screen, engine)
-	if oldIndex >= 0 && currentIndex >= 0 && d.Evidence == strings.Split(old.Screen, "\n")[oldIndex] {
-		line := strings.Split(current.Screen, "\n")[currentIndex]
-		if normalizedScreen(line, engine) == normalizedScreen(d.Evidence, engine) {
-			d.Evidence = line
-			return d, true
-		}
+	if oldIndex < 0 || currentIndex < 0 {
+		return d, false
+	}
+	oldLines, currentLines := strings.Split(old.Screen, "\n"), strings.Split(current.Screen, "\n")
+	evidence := strings.TrimSpace(d.Evidence)
+	if engine == "pi" && evidence != strings.TrimSpace(oldLines[oldIndex]) {
+		oldIndex = pi.ElapsedLine(oldLines, oldIndex)
+		currentIndex = pi.ElapsedLine(currentLines, currentIndex)
+	}
+	if oldIndex >= 0 && currentIndex >= 0 && evidence == strings.TrimSpace(oldLines[oldIndex]) {
+		d.Evidence = strings.TrimSpace(currentLines[currentIndex])
+		return d, true
 	}
 	return d, false
 }
@@ -269,12 +296,18 @@ func rebaseRoutineDecision(d Decision, old, current observation.Snapshot, engine
 // A transient question/error may scroll away between observations even when
 // the visible screen returns to the same content. New history is substantive.
 func historyCovered(old, current observation.Snapshot, engine string) bool {
+	if len(current.History) == 0 {
+		return true
+	}
 	sources := append([]string{old.Screen}, old.History...)
+	for i, source := range sources {
+		sources[i] = normalizedScreen(source, engine)
+	}
 	for _, h := range current.History {
 		normalized := normalizedScreen(h, engine)
 		covered := false
 		for _, source := range sources {
-			if strings.Contains(normalizedScreen(source, engine), normalized) {
+			if strings.Contains(source, normalized) {
 				covered = true
 				break
 			}

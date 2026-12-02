@@ -493,7 +493,7 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 		termGrace:       5 * time.Second, // D-14
 	}
 	if kind == KindAgent {
-		s.observer = observation.New(int(initial.Cols), int(initial.Rows))
+		s.observer = observation.NewForEngine(int(initial.Cols), int(initial.Rows), s.engine)
 		s.monitor = MonitorStatus{State: "unknown", Health: "unavailable", Detail: "Waiting for first terminal observation"}
 		s.lastActivity = time.Now() // spawn -> working: startup output flows immediately
 	}

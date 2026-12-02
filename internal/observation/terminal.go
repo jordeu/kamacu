@@ -11,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/hinshun/vt10x"
+
+	"kamacu/internal/pi"
 )
 
 type Snapshot struct {
@@ -32,13 +34,18 @@ type Terminal struct {
 	cols, rows int
 	mu         sync.Mutex
 	vt         vt10x.Terminal
+	piEditor   bool
 	tail       []byte
 	snap       Snapshot
 }
 
 func New(cols, rows int) *Terminal {
+	return NewForEngine(cols, rows, "")
+}
+
+func NewForEngine(cols, rows int, engine string) *Terminal {
 	c, r := size(cols, rows)
-	return &Terminal{cols: cols, rows: rows, snap: Snapshot{UnsupportedSize: c != cols || r != rows}, vt: vt10x.New(vt10x.WithSize(c, r), vt10x.WithWriter(io.Discard))}
+	return &Terminal{cols: cols, rows: rows, piEditor: engine == "pi", snap: Snapshot{UnsupportedSize: c != cols || r != rows}, vt: vt10x.New(vt10x.WithSize(c, r), vt10x.WithWriter(io.Discard))}
 }
 func size(cols, rows int) (int, int) { return max(1, min(cols, 300)), max(1, min(rows, 100)) }
 func (t *Terminal) Feed(p []byte) {
@@ -151,6 +158,14 @@ func (t *Terminal) retainDisappearingLines(screen string) {
 				end = len(old) - overlap
 				break
 			}
+		}
+	}
+	// A lone replaced Pi timer or spinner is transient UI. Check its location
+	// on the source screen before keeping it as a standalone history fragment.
+	if t.piEditor && end-start == 1 {
+		working := pi.WorkingLine(old)
+		if working >= 0 && (start == working || start == pi.ElapsedLine(old, working)) {
+			return
 		}
 	}
 	text := strings.Join(old[start:end], "\n")
