@@ -87,11 +87,13 @@ func attentionFingerprint(s observation.Snapshot, engine string) attentionEviden
 const typingDebounce = time.Second
 
 const generationFallback = 30 * time.Second
+const terminalQuietPeriod = 2 * time.Second
 
 // observeScheduling runs even while inference is busy, retaining urgent changes
 // until a worker actually starts. Meaningful quiet time ignores known UI clocks.
 func observeScheduling(w *watch, s observation.Snapshot, profile string, task TaskContext, now time.Time) {
 	if w.observedRevision != 0 && w.observedRevision == s.Revision && w.observedInput == s.Input && w.observedProfile == profile && w.observedTask == task {
+		w.confirmGenerationStop(s, now)
 		return
 	}
 	content := meaningfulFingerprint(s, task.Engine)
@@ -111,12 +113,14 @@ func observeScheduling(w *watch, s observation.Snapshot, profile string, task Ta
 		if s.Input != w.observedInput {
 			noteTyping(w, s, now)
 			w.retryAfter = time.Time{}
+			w.resetStaleBackoff()
 		}
 		if profile != w.observedProfile || task != w.observedTask {
 			w.urgent = true
 			w.retryAfter = time.Time{}
+			w.resetStaleBackoff()
 		}
-		if (w.generating && !active) || newAttention(w.observedSignals, signals) {
+		if newAttention(w.observedSignals, signals) {
 			w.urgent = true
 		}
 	}
@@ -125,7 +129,43 @@ func observeScheduling(w *watch, s observation.Snapshot, profile string, task Ta
 	}
 	w.observedRevision = s.Revision
 	w.observedInput, w.observedProfile, w.observedTask = s.Input, profile, task
-	w.observedContent, w.observedSignals, w.generating = content, signals, active
+	w.observedContent, w.observedSignals = content, signals
+	if active {
+		w.generating = true
+		w.generationMissingAt = time.Time{}
+		w.generationStopped = false
+	} else if w.generating {
+		if w.generationMissingAt.IsZero() {
+			w.generationMissingAt = now
+		}
+		w.confirmGenerationStop(s, now)
+	}
+}
+
+// A TUI can erase its working footer halfway through a redraw. Keep the
+// generation cadence until the footer stays absent on a quiet, nonempty screen.
+func (w *watch) confirmGenerationStop(s observation.Snapshot, now time.Time) {
+	if !w.generationMissingAt.IsZero() && s.Screen != "" &&
+		now.Sub(w.generationMissingAt) >= terminalQuietPeriod && now.Sub(w.lastChange) >= terminalQuietPeriod {
+		w.generating = false
+		w.generationMissingAt = time.Time{}
+		w.generationStopped = true
+	}
+}
+
+func (w *watch) noteStaleRoutineResult(now time.Time) time.Duration {
+	w.staleRoutineResults = min(w.staleRoutineResults+1, 4)
+	if w.staleRoutineResults < 2 {
+		return 0
+	}
+	delay := (15 * time.Second) << (w.staleRoutineResults - 2)
+	w.staleRetryAfter = now.Add(delay)
+	return delay
+}
+
+func (w *watch) resetStaleBackoff() {
+	w.staleRoutineResults = 0
+	w.staleRetryAfter = time.Time{}
 }
 
 func noteTyping(w *watch, s observation.Snapshot, now time.Time) {
@@ -141,6 +181,7 @@ func noteTyping(w *watch, s observation.Snapshot, now time.Time) {
 func (w *watch) startAttempt(now time.Time) {
 	w.reusable = false
 	w.urgent = false
+	w.generationStopped = false
 	w.deferred = false
 	w.inputPending = false
 	w.freshDialog = false
@@ -153,16 +194,29 @@ func inferenceSchedule(w *watch, stale bool, s observation.Snapshot, now time.Ti
 	if w.busy || s.UnsupportedSize || s.Screen == "" || now.Before(w.retryAfter) {
 		return ""
 	}
-	if (stale || w.inputPending || w.urgent) && !w.lastInputAt.IsZero() && now.Sub(w.lastInputAt) < typingDebounce && !(w.freshDialog && w.observedSignals.present()) {
+	urgent := w.urgent || w.generationStopped
+	if (stale || w.inputPending || urgent) && !w.lastInputAt.IsZero() && now.Sub(w.lastInputAt) < typingDebounce && !(w.freshDialog && w.observedSignals.present()) {
 		return "typing"
 	}
 	if w.urgent && w.freshDialog {
 		return "urgent"
 	}
-	if w.inputPending {
+	attention := false
+	if !urgent {
+		if !w.generationMissingAt.IsZero() && now.Sub(w.generationMissingAt) < terminalQuietPeriod {
+			return "generation"
+		}
+		attention = stale && w.hasVisibleAttention(s)
+		// Continue checking existing attention and quiet, non-generating screens
+		// that may contain a conversational prompt.
+		if !attention && now.Before(w.staleRetryAfter) && (w.generating || now.Sub(w.lastChange) < terminalQuietPeriod) {
+			return ""
+		}
+	}
+	if w.inputPending && w.generationMissingAt.IsZero() {
 		return "input_settled"
 	}
-	if w.urgent {
+	if urgent {
 		return "urgent"
 	}
 	// A persisted routine decision already covers this Pi frame, including
@@ -170,17 +224,7 @@ func inferenceSchedule(w *watch, stale bool, s observation.Snapshot, now time.Ti
 	if w.observedTask.Engine == "pi" && !stale && w.reusable {
 		return ""
 	}
-	elapsed := now.Sub(w.lastAttempt)
-	// Existing attention evidence keeps the ordinary retry cadence even if a
-	// generation footer remains visible beside the dialog.
-	attentionKind := w.decision.Kind == "question" || w.decision.Kind == "permission" || w.decision.Kind == "error"
-	// Keep an unread completion responsive to a cosmetic repaint, but do not
-	// let a retained old completion force calls throughout new generation.
-	if w.decision.Kind == "completion" && meaningfulFingerprint(w.evidence, w.observedTask.Engine) == meaningfulFingerprint(s, w.observedTask.Engine) {
-		attentionKind = true
-	}
-	attention := attentionKind && w.input == s.Input && w.profile == w.observedProfile && w.taskContext == w.observedTask && strings.TrimSpace(w.decision.Evidence) != "" && strings.Contains(s.Screen, w.decision.Evidence)
-	if w.generating && !(stale && attention) {
+	if w.generating && !attention {
 		baseline := w.lastAttempt
 		if baseline.IsZero() {
 			baseline = w.observationStarted
@@ -190,16 +234,34 @@ func inferenceSchedule(w *watch, stale bool, s observation.Snapshot, now time.Ti
 		}
 		return "generation"
 	}
+	elapsed := now.Sub(w.lastAttempt)
 	if !stale {
 		if w.decision.State == "unknown" && elapsed >= generationFallback {
 			return "fallback"
 		}
 		return ""
 	}
-	if elapsed > 5*time.Second && (now.Sub(w.lastChange) > 2*time.Second || elapsed > 10*time.Second) {
+	if elapsed > 5*time.Second && (now.Sub(w.lastChange) >= terminalQuietPeriod || elapsed > 10*time.Second) {
 		return "settled"
 	}
 	return ""
+}
+
+// Existing attention keeps the normal retry cadence even alongside generation.
+func (w *watch) hasVisibleAttention(s observation.Snapshot) bool {
+	if w.input != s.Input || w.profile != w.observedProfile || w.taskContext != w.observedTask ||
+		strings.TrimSpace(w.decision.Evidence) == "" || !strings.Contains(s.Screen, w.decision.Evidence) {
+		return false
+	}
+	switch w.decision.Kind {
+	case "question", "permission", "error":
+		return true
+	case "completion":
+		// A retained old completion must not drive checks during new generation.
+		return meaningfulFingerprint(w.evidence, w.observedTask.Engine) == meaningfulFingerprint(s, w.observedTask.Engine)
+	default:
+		return false
+	}
 }
 
 func meaningfulFingerprint(s observation.Snapshot, engine string) string {

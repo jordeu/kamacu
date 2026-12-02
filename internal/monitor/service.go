@@ -41,6 +41,8 @@ type watch struct {
 	profile              string
 	lastAttempt          time.Time
 	retryAfter           time.Time
+	staleRetryAfter      time.Time
+	staleRoutineResults  int
 	reusable             bool
 	lastChange           time.Time
 	lastInputAt          time.Time
@@ -56,6 +58,8 @@ type watch struct {
 	observedTask         TaskContext
 	observationStarted   time.Time
 	generating           bool
+	generationMissingAt  time.Time
+	generationStopped    bool // confirmed stop that still needs a check
 	urgent               bool
 	deferred             bool
 	inflightSignals      attentionEvidence
@@ -213,7 +217,8 @@ func (s *Service) tick(ctx context.Context) {
 		if !stale && w.active && w.decision.Kind != "none" && w.decision.State != "unknown" && !viewed && !w.seen {
 			s.publish(ctx, info, w)
 		}
-		if !w.busy && !w.urgent && !now.Before(w.retryAfter) && (task.Engine == "pi" || now.Sub(w.lastAttempt) < generationFallback) && w.reuseRoutineDecision(obs, p.Key(), task) {
+		if !w.busy && !w.urgent && !w.generationStopped && !now.Before(w.retryAfter) &&
+			(task.Engine == "pi" || now.Sub(w.lastAttempt) < generationFallback) && w.reuseRoutineDecision(obs, p.Key(), task) {
 			stale = false
 			s.Metrics.monitorEvent(p.ID, "cosmetic_reuse", 1)
 			slog.Debug("terminal routine decision reused after cosmetic repaint", "session", info.ID, "revision", obs.Revision)
@@ -236,7 +241,8 @@ func (s *Service) tick(ctx context.Context) {
 			case s.workers <- struct{}{}:
 				w.busy = true
 				w.startAttempt(now)
-				w.inflightSignals, w.inflightGenerating = w.observedSignals, w.generating
+				w.inflightSignals = w.observedSignals
+				w.inflightGenerating = w.generating && w.generationMissingAt.IsZero()
 				if reason == "input_settled" {
 					s.Metrics.monitorEvent(p.ID, "input_settled", 1)
 				}
@@ -343,6 +349,11 @@ func (s *Service) classify(parent context.Context, sess *session.Session, p Prof
 		var reusable bool
 		d, reusable = rebaseRoutineDecision(d, obs, current, task.Engine)
 		if !reusable {
+			if d.Kind == "none" {
+				if delay := w.noteStaleRoutineResult(time.Now()); delay > 0 {
+					slog.Debug("terminal routine classification backed off", "session", info.ID, "backoff_seconds", delay.Seconds())
+				}
+			}
 			// A dialog can repaint while its first classification is running.
 			// Recheck valid, still-visible attention immediately rather than
 			// falling back to the generation delay of the previous decision.
@@ -412,6 +423,10 @@ func (s *Service) classify(parent context.Context, sess *session.Session, p Prof
 	}
 	sess.SetMonitorStatus(session.MonitorStatus{State: d.State, Health: "ready", ObservedAt: observedAt})
 	recordAccepted := func() {
+		if w.generationStopped && w.observedRevision == obs.Revision && current.Revision == obs.Revision {
+			w.generationStopped = false
+		}
+		w.resetStaleBackoff()
 		slog.Debug("terminal classified", "session", info.ID, "state", d.State, "latency_ms", time.Since(start).Milliseconds(), "evidence_age_ms", max(int64(0), time.Since(obs.EvidenceAt(d.Evidence)).Milliseconds()))
 		s.Metrics.monitorEvent(p.ID, "accepted", 1)
 	}
@@ -551,6 +566,9 @@ func (s *Service) publish(ctx context.Context, info session.Info, w *watch) {
 		return err
 	})
 	if err == nil && published.Question.ID != "" {
+		if published.Outcome == "created" {
+			slog.Debug("terminal item queued in inbox", "session", info.ID, "kind", d.Kind, "evidence_age_ms", max(int64(0), time.Since(w.evidence.At).Milliseconds()))
+		}
 		// publish can run under the monitor scheduler lock. The Inbox model must
 		// not block monitoring or presence updates for other sessions.
 		s.jobs.Add(1)
