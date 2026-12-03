@@ -1,0 +1,8 @@
+fragment KamacuPRCheck on StatusCheckRollupContext {
+  __typename
+  ... on CheckRun {
+    name databaseId status conclusion startedAt completedAt
+    checkSuite { app { slug } workflowRun { workflow { id } event runNumber runAttempt } }
+  }
+  ... on StatusContext { context state createdAt }
+}

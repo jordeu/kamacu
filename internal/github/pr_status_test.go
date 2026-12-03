@@ -285,6 +285,80 @@ func TestPRStatusReconcilesLaterWorkflowAttempt(t *testing.T) {
 	}
 }
 
+func TestPRStatusUsesWorkflowOrderWhenOlderJobsHaveHigherIDs(t *testing.T) {
+	for _, tt := range []struct {
+		name, olderConclusion, newerConclusion, want string
+	}{
+		{"older cancellation", "CANCELLED", "SKIPPED", "pass"},
+		{"current cancellation", "SUCCESS", "CANCELLED", "fail"},
+		{"current failure", "SUCCESS", "FAILURE", "fail"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := statusRerunFixture(t)
+			checks := p.Commits.Nodes[0].Commit.Rollup.Contexts.Nodes
+			checks[0].DatabaseID, checks[1].DatabaseID = checks[1].DatabaseID, checks[0].DatabaseID
+			checks[0].Conclusion, checks[1].Conclusion = tt.olderConclusion, tt.newerConclusion
+			for i := range checks {
+				checks[i].CheckSuite.WorkflowRun.Event = "pull_request"
+			}
+			got := reducePRStatus(p, statusComplete()).CI
+			if got.State != tt.want || len(got.Jobs) != 1 || got.Jobs[0].State != tt.want {
+				t.Fatalf("CI = %+v, want %s with one %s job", got, tt.want, tt.want)
+			}
+		})
+	}
+}
+
+func TestPRStatusReconcilesSupersededChecksWithinWorkflowEvent(t *testing.T) {
+	for _, tt := range []struct {
+		name, pushConclusion, prConclusion, want string
+	}{
+		{"superseded cancellation", "SKIPPED", "SKIPPED", "pass"},
+		{"latest pull request run cancelled", "SKIPPED", "CANCELLED", "fail"},
+		{"latest pull request run failed", "SKIPPED", "FAILURE", "fail"},
+		{"push run failed independently", "FAILURE", "SKIPPED", "fail"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := statusFixture(t)
+			p.Head = "2dcef267"
+			p.Commits.Nodes[0].Commit.OID = p.Head
+			rollup := p.Commits.Nodes[0].Commit.Rollup
+			rollup.State = "FAILURE"
+			rollup.Contexts.Nodes = nil
+			// The skipped push jobs were created after the replacement pull request jobs.
+			raw := fmt.Sprintf(`[
+				{"__typename":"CheckRun","name":"Unit tests","databaseId":144128247187,"status":"COMPLETED","conclusion":"SUCCESS","checkSuite":{"workflowRun":{"event":"push","workflow":{"id":"sched-ci"},"runNumber":10558,"runAttempt":1}}},
+				{"__typename":"CheckRun","name":"Build","databaseId":144132217979,"status":"COMPLETED","conclusion":%q,"startedAt":"2026-12-03T08:59:33Z","checkSuite":{"workflowRun":{"event":"push","workflow":{"id":"sched-ci"},"runNumber":10558,"runAttempt":1}}},
+				{"__typename":"CheckRun","name":"Build","databaseId":144128228514,"status":"COMPLETED","conclusion":"CANCELLED","checkSuite":{"workflowRun":{"event":"pull_request","workflow":{"id":"sched-ci"},"runNumber":10559,"runAttempt":1}}},
+				{"__typename":"CheckRun","name":"Detect config-only release","databaseId":144128218391,"status":"COMPLETED","conclusion":"CANCELLED","checkSuite":{"workflowRun":{"event":"pull_request","workflow":{"id":"sched-ci"},"runNumber":10559,"runAttempt":1}}},
+				{"__typename":"CheckRun","name":"Detect config-only release","databaseId":144128231352,"status":"COMPLETED","conclusion":"SUCCESS","checkSuite":{"workflowRun":{"event":"pull_request","workflow":{"id":"sched-ci"},"runNumber":10560,"runAttempt":1}}},
+				{"__typename":"CheckRun","name":"Build","databaseId":144128285582,"status":"COMPLETED","conclusion":%q,"checkSuite":{"workflowRun":{"event":"pull_request","workflow":{"id":"sched-ci"},"runNumber":10560,"runAttempt":1}}}
+			]`, tt.pushConclusion, tt.prConclusion)
+			if err := json.Unmarshal([]byte(raw), &rollup.Contexts.Nodes); err != nil {
+				t.Fatal(err)
+			}
+			got := reducePRStatus(p, statusComplete()).CI
+			if got.State != tt.want || len(got.Jobs) != 4 {
+				t.Fatalf("CI = %+v, want %s with 4 jobs", got, tt.want)
+			}
+			hasFailedJob := false
+			for _, job := range got.Jobs {
+				hasFailedJob = hasFailedJob || job.State == "fail"
+			}
+			if hasFailedJob != (tt.want == "fail") {
+				t.Fatalf("CI jobs = %+v, want to match CI state %q", got.Jobs, tt.want)
+			}
+			queuePR := prRaw{HeadRefOid: p.Head}
+			for _, check := range rollup.Contexts.Nodes {
+				queuePR.StatusCheckRollup = append(queuePR.StatusCheckRollup, check.checkEntry)
+			}
+			if got := queuePR.checks(p.Commits.Nodes[0].Commit); got != tt.want {
+				t.Fatalf("review queue CI = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
 func statusEnvelope(t *testing.T, p statusPRRaw) []byte {
 	t.Helper()
 	raw, err := json.Marshal(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": p}}})

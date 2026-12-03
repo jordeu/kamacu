@@ -3,6 +3,7 @@ package github
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -10,6 +11,9 @@ import (
 	"sort"
 	"strings"
 )
+
+//go:embed pr_list_checks.graphql
+var prListChecksQuery string
 
 // PRSummary is the per-PR wire shape returned (via Service.Get) to the
 // /api/projects/{id}/pull-requests endpoint. The JSON tags ARE the contract:
@@ -40,15 +44,8 @@ type PRSummary struct {
 // e.g. Prow tide / EasyCLA — uses state, no conclusion). Both decode into this
 // one struct; reduceChecks branches on Typename.
 //
-// The rollup contains EVERY historical run of a check — original runs,
-// re-runs, AND concurrency-cancelled attempts — so identity (Name/Context) and
-// run timestamps (StartedAt/CompletedAt/CreatedAt) are decoded too. GitHub's
-// own rollup state keeps only the LATEST run per check name; latestPerCheck
-// reproduces that before reduceChecks tallies, so a stale superseded
-// FAILURE/CANCELLED entry does not paint the dot red. No change to the
-// `gh … --json statusCheckRollup` flags is needed: these sub-fields already
-// ride along (CheckRun carries name/startedAt/completedAt; StatusContext
-// carries context/createdAt).
+// The CLI also supplies names and timestamps for historical runs. Workflow
+// events and run numbers come from a supplemental query when names repeat.
 type checkEntry struct {
 	Typename    string `json:"__typename"`
 	Status      string `json:"status"`      // CheckRun
@@ -61,9 +58,7 @@ type checkEntry struct {
 	CreatedAt   string `json:"createdAt"`   // StatusContext run time
 }
 
-// identity collapses re-runs: gh returns every historical run of a check, but
-// GitHub's rollup state keeps only the latest run per name. CheckRun keys on
-// name, StatusContext on context (kept in separate namespaces).
+// identity keys CheckRun by name and StatusContext by context.
 func (c checkEntry) identity() string {
 	if c.Typename == "StatusContext" {
 		return "ctx:" + c.Context
@@ -71,8 +66,7 @@ func (c checkEntry) identity() string {
 	return "run:" + c.Name
 }
 
-// ranAt is the run's ordering timestamp (ISO 8601 sorts lexically == chrono).
-// A later run supersedes earlier ones of the same identity.
+// ranAt orders checks when workflow execution metadata is unavailable.
 func (c checkEntry) ranAt() string {
 	if c.StartedAt != "" {
 		return c.StartedAt
@@ -83,16 +77,8 @@ func (c checkEntry) ranAt() string {
 	return c.CreatedAt // StatusContext
 }
 
-// latestPerCheck keeps only the most recent run of each check identity. Without
-// it a stale superseded FAILURE/CANCELLED entry (from a re-run or a
-// concurrency-cancelled attempt) paints the dot red even though CI is green —
-// e.g. seqeralabs/fusion #1461 (old "Unit tests" FAILURE + re-run SUCCESS) and
-// #1459 (every job CANCELLED by concurrency + a SUCCESS re-run) are both green
-// on GitHub but reduced to "fail" before this fix.
-//
-// The returned slice order is nondeterministic (map iteration); that is fine
-// because reduceChecks only ORs booleans over it — do NOT add anything that
-// depends on the order here.
+// latestPerCheck keeps the most recent entry per name or context. The review
+// queue uses workflow metadata instead when multiple CheckRuns share a name.
 func latestPerCheck(rollup []checkEntry) []checkEntry {
 	latest := make(map[string]checkEntry, len(rollup))
 	for _, c := range rollup {
@@ -113,6 +99,7 @@ func latestPerCheck(rollup []checkEntry) []checkEntry {
 // belt-and-suspenders server-side draft filter on top of the draft:false
 // search term.
 type prRaw struct {
+	ID     string `json:"id"`
 	Number int    `json:"number"`
 	Title  string `json:"title"`
 	Author struct {
@@ -135,17 +122,14 @@ type prRaw struct {
 // (Pitfall 1): SKIPPED/NEUTRAL/STALE map to NON-failing — real PRs are full
 // of them, and treating them as failures would paint nearly every dot red.
 // Aggregate precedence is fail > pending > pass.
-//
-// Before tallying, latestPerCheck collapses superseded re-runs: gh returns
-// every historical run of a check (original, re-run, concurrency-cancelled),
-// and GitHub's own rollup state keeps only the latest run per name. Skipping
-// this dedup lets one stale superseded FAILURE/CANCELLED entry paint the dot
-// red even when CI is green (seqeralabs/fusion #1461, #1459).
 func reduceChecks(rollup []checkEntry) string {
+	return reduceCheckEntries(latestPerCheck(rollup))
+}
+
+func reduceCheckEntries(rollup []checkEntry) string {
 	if len(rollup) == 0 {
 		return "none" // render nothing (D-04)
 	}
-	rollup = latestPerCheck(rollup) // collapse superseded re-runs (latest run per name wins)
 	anyFail, anyPending := false, false
 	for _, c := range rollup {
 		var sig string // "ok" | "pending" | "fail"
@@ -189,6 +173,71 @@ func reduceChecks(rollup []checkEntry) string {
 	}
 }
 
+func duplicateCheckRuns(checks []checkEntry) bool {
+	names := make(map[string]bool)
+	for _, check := range checks {
+		if check.Typename != "CheckRun" || check.Name == "" {
+			continue
+		}
+		if names[check.Name] {
+			return true
+		}
+		names[check.Name] = true
+	}
+	return false
+}
+
+// reviewQueueChecks batches CI lookups for PRs whose CLI rollups lack the
+// workflow metadata needed to distinguish same-named jobs.
+func reviewQueueChecks(ctx context.Context, repoDir string, raws []prRaw) map[string]statusCommit {
+	var ids []string
+	for _, pr := range raws {
+		if !pr.IsDraft && pr.ID != "" && duplicateCheckRuns(pr.StatusCheckRollup) {
+			ids = append(ids, pr.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	raw, err := queryPRGraphQL(ctx, repoDir, prListChecksQuery+prCheckFields, map[string]any{"ids": ids})
+	if err != nil {
+		return nil
+	}
+	var response struct {
+		Data struct {
+			Nodes []struct {
+				ID      string
+				Commits statusConnection[struct{ Commit statusCommit }]
+			}
+		}
+		Errors []json.RawMessage
+	}
+	if json.Unmarshal(raw, &response) != nil || len(response.Errors) != 0 {
+		return nil
+	}
+	commits := make(map[string]statusCommit, len(response.Data.Nodes))
+	for _, node := range response.Data.Nodes {
+		if len(node.Commits.Nodes) == 1 {
+			commits[node.ID] = node.Commits.Nodes[0].Commit
+		}
+	}
+	return commits
+}
+
+func (pr prRaw) checks(commit statusCommit) string {
+	if !duplicateCheckRuns(pr.StatusCheckRollup) {
+		return reduceChecks(pr.StatusCheckRollup)
+	}
+	rollup := commit.Rollup
+	if commit.OID != "" && commit.OID == pr.HeadRefOid && rollup != nil && !rollup.Contexts.Page.HasNext {
+		if state := prCIState(rollup, true, latestPRChecks(rollup)); state != "unknown" {
+			return state
+		}
+	}
+	// With incomplete metadata, keep failures visible until supersession can be verified.
+	return reduceCheckEntries(pr.StatusCheckRollup)
+}
+
 // The two review-queue searches that drive the column's two sections (D-12).
 // Both ride ONE cached Service cycle via fetchLists; the only thing that
 // differs between them is this --search argument.
@@ -218,7 +267,7 @@ func listPRs(ctx context.Context, repo, repoDir, search string) (prs []PRSummary
 		"-R", repo,
 		"--search", search,
 		"--state", "open",
-		"--json", "number,title,author,updatedAt,url,isDraft,statusCheckRollup,headRefName,headRefOid,baseRefName,isCrossRepository,additions,deletions",
+		"--json", "id,number,title,author,updatedAt,url,isDraft,statusCheckRollup,headRefName,headRefOid,baseRefName,isCrossRepository,additions,deletions",
 	)
 	cmd.Dir = repoDir // D-00b / Pitfall 6: selects the right gh host/account
 	var stdout, stderr bytes.Buffer
@@ -239,6 +288,7 @@ func listPRs(ctx context.Context, repo, repoDir, search string) (prs []PRSummary
 		return nil, "error", nil
 	}
 
+	checkCommits := reviewQueueChecks(ctx, repoDir, raws)
 	out := make([]PRSummary, 0, len(raws))
 	for _, r := range raws {
 		if r.IsDraft {
@@ -250,7 +300,7 @@ func listPRs(ctx context.Context, repo, repoDir, search string) (prs []PRSummary
 			Author:            r.Author.Login,
 			UpdatedAt:         r.UpdatedAt,
 			URL:               r.URL,
-			Checks:            reduceChecks(r.StatusCheckRollup),
+			Checks:            r.checks(checkCommits[r.ID]),
 			HeadRefName:       r.HeadRefName,
 			HeadRefOid:        r.HeadRefOid,
 			BaseRefName:       r.BaseRefName,

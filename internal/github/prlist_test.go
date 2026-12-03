@@ -2,8 +2,11 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"testing"
 )
@@ -148,6 +151,72 @@ func TestReduceChecksSkippedHeavy(t *testing.T) {
 	}
 	if got := reduceChecks(rollup); got != "pass" {
 		t.Errorf("skipped-heavy rollup reduceChecks = %q, want pass (SKIPPED must never paint red)", got)
+	}
+}
+
+func TestReviewQueueKeepsFailureWhenWorkflowEvidenceIsIncomplete(t *testing.T) {
+	p := statusRerunFixture(t)
+	commit := p.Commits.Nodes[0].Commit
+	pr := prRaw{HeadRefOid: p.Head}
+	for _, check := range commit.Rollup.Contexts.Nodes {
+		pr.StatusCheckRollup = append(pr.StatusCheckRollup, check.checkEntry)
+	}
+	if got := pr.checks(commit); got != "pass" {
+		t.Fatalf("review queue CI = %s, want pass for verified rerun", got)
+	}
+	if got := pr.checks(statusCommit{}); got != "fail" {
+		t.Fatalf("review queue CI = %s, want fail with missing evidence", got)
+	}
+	commit.OID = "different-head"
+	if got := pr.checks(commit); got != "fail" {
+		t.Fatalf("review queue CI = %s, want fail for mismatched head", got)
+	}
+	commit.OID = pr.HeadRefOid
+	commit.Rollup.Contexts.Page.HasNext = true
+	if got := pr.checks(commit); got != "fail" {
+		t.Fatalf("review queue CI = %s, want fail for partial rollup", got)
+	}
+}
+
+func TestListPRsLooksUpWorkflowMetadataForDuplicateChecks(t *testing.T) {
+	dir := t.TempDir()
+	p := statusRerunFixture(t)
+	pr := prRaw{ID: "duplicate", Number: 1, HeadRefOid: p.Head}
+	for _, check := range p.Commits.Nodes[0].Commit.Rollup.Contexts.Nodes {
+		pr.StatusCheckRollup = append(pr.StatusCheckRollup, check.checkEntry)
+	}
+	single := prRaw{ID: "single", Number: 2, StatusCheckRollup: pr.StatusCheckRollup[1:]}
+	list, err := json.Marshal([]prRaw{pr, single})
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := json.Marshal(map[string]any{"data": map[string]any{"nodes": []any{
+		map[string]any{"id": pr.ID, "commits": p.Commits},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KAMACU_TEST_PR_LIST", string(list))
+	t.Setenv("KAMACU_TEST_CHECK_METADATA", string(metadata))
+	script := `#!/bin/sh
+case "$1 $2" in
+  "pr list") printf '%s\n' "$KAMACU_TEST_PR_LIST" ;;
+  "api graphql")
+    IFS= read -r body || :
+    case "$body" in
+      *'"ids":["duplicate"]'*) printf '%s\n' "$KAMACU_TEST_CHECK_METADATA" ;;
+      *) exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	prs, state, err := listPRs(t.Context(), "acme/repo", dir, searchAwaiting)
+	if err != nil || state != "ok" || len(prs) != 2 || prs[0].Checks != "pass" || prs[1].Checks != "pass" {
+		t.Fatalf("listPRs = %v, %s, %v; want two passing PRs", prs, state, err)
 	}
 }
 

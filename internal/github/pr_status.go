@@ -2,6 +2,7 @@ package github
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -17,6 +18,9 @@ import (
 
 //go:embed pr_status.graphql
 var statusQuery string
+
+//go:embed pr_check_fields.graphql
+var prCheckFields string
 
 type StatusReviewer struct {
 	Login    string `json:"login"`
@@ -106,6 +110,7 @@ type statusCheckRaw struct {
 		App         struct{ Slug string }
 		WorkflowRun struct {
 			Workflow              struct{ ID string }
+			Event                 string
 			RunNumber, RunAttempt int
 		}
 	}
@@ -157,11 +162,16 @@ type StatusFetcher struct {
 }
 
 func queryStatus(ctx context.Context, variables map[string]any) ([]byte, error) {
-	body, err := json.Marshal(map[string]any{"query": statusQuery, "variables": variables})
+	return queryPRGraphQL(ctx, "", statusQuery+prCheckFields, variables)
+}
+
+func queryPRGraphQL(ctx context.Context, dir, query string, variables map[string]any) ([]byte, error) {
+	body, err := json.Marshal(map[string]any{"query": query, "variables": variables})
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, "gh", "api", "graphql", "--input", "-")
+	cmd.Dir = dir
 	cmd.Stdin = bytes.NewReader(body)
 	out, err := cmd.Output()
 	if err != nil && !json.Valid(out) {
@@ -503,10 +513,12 @@ func reducePRStatus(p statusPRRaw, complete map[string]bool) PRStatus {
 	return out
 }
 
-type prCheckKey struct{ identity, app, workflow string }
+type prCheckKey struct{ identity, app, workflow, event string }
 
 func (c statusCheckRaw) key() prCheckKey {
-	return prCheckKey{c.identity(), c.CheckSuite.App.Slug, c.CheckSuite.WorkflowRun.Workflow.ID}
+	run := c.CheckSuite.WorkflowRun
+	// A workflow can run independently for multiple events on the same commit.
+	return prCheckKey{c.identity(), c.CheckSuite.App.Slug, run.Workflow.ID, run.Event}
 }
 
 func latestPRChecks(rollup *statusRollup) map[prCheckKey]statusCheckRaw {
@@ -576,23 +588,31 @@ func reconcilePRCheckFailure(checks []statusCheckRaw, latest map[prCheckKey]stat
 }
 
 func laterWorkflowRun(current, previous statusCheckRaw) bool {
-	if previous.DatabaseID <= 0 || current.DatabaseID <= previous.DatabaseID {
-		return false
-	}
-	a, b := current.CheckSuite.WorkflowRun, previous.CheckSuite.WorkflowRun
-	if b.RunNumber <= 0 {
-		return false
-	}
-	if a.RunNumber != b.RunNumber {
-		return a.RunNumber > b.RunNumber
-	}
-	return b.RunAttempt > 0 && a.RunAttempt > b.RunAttempt
+	return current.DatabaseID > 0 && previous.DatabaseID > 0 &&
+		current.DatabaseID != previous.DatabaseID && compareWorkflowRuns(current, previous) > 0
 }
 
-// CheckRun has no creation timestamp. Its run ID distinguishes a new queued
-// rerun (which has no startedAt yet) from the completed run it supersedes.
+func compareWorkflowRuns(current, previous statusCheckRaw) int {
+	a, b := current.CheckSuite.WorkflowRun, previous.CheckSuite.WorkflowRun
+	if a.Workflow.ID == "" || a.RunNumber <= 0 || b.RunNumber <= 0 {
+		return 0
+	}
+	if a.RunNumber != b.RunNumber {
+		return cmp.Compare(a.RunNumber, b.RunNumber)
+	}
+	if a.RunAttempt <= 0 || b.RunAttempt <= 0 {
+		return 0
+	}
+	return cmp.Compare(a.RunAttempt, b.RunAttempt)
+}
+
+// Prefer workflow order because older executions can create jobs late.
+// The check ID breaks ties and also orders queued jobs without timestamps.
 func newerPRCheck(current, previous statusCheckRaw) bool {
 	if current.Typename == "CheckRun" && current.DatabaseID > 0 && previous.DatabaseID > 0 && current.DatabaseID != previous.DatabaseID {
+		if order := compareWorkflowRuns(current, previous); order != 0 {
+			return order > 0
+		}
 		return current.DatabaseID > previous.DatabaseID
 	}
 	return current.ranAt() > previous.ranAt()
