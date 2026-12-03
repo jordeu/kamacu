@@ -114,9 +114,10 @@ func validate(d Decision, c Config, q inbox.Question, evidence string) error {
 
 // Search decoded text as well as JSON so multiline/quoted evidence remains citable.
 func containsQuote(raw, quote string) bool {
-	if strings.Contains(raw, quote) {
-		return true
-	}
+	return strings.Contains(raw, quote) || containsQuotedText(raw, quote)
+}
+
+func containsQuotedText(raw, quote string) bool {
 	var value any
 	if json.Unmarshal([]byte(raw), &value) != nil {
 		return false

@@ -23,10 +23,17 @@ has an independent model selection. Notification source connections remain under
 
 The Inbox agent is the final step of monitoring and notification processing,
 before a new message becomes visible. It has its own editable, numbered text
-rules and model limits. It is off until a model and at least one enabled rule
-are saved. There is no periodic or manual Inbox processing, and saving rules
-does not process the existing backlog. Content refreshes to an already published
-pending message do not replay the Inbox agent or hide the card for reassessment.
+rules and model limits. Automatic replies require a model and at least one
+enabled rule. Saving rules does not process the existing backlog. Content refreshes
+to an already published pending message do not replay the Inbox agent.
+
+When a snooze ends or you choose **Reactivate**, the configured Inbox model checks
+the message against current source evidence and related work. The message stays
+in Snoozed during the check. The Inbox agent archives it only when the evidence
+shows the whole request has already been handled or no longer applies. Archived
+messages show the reason. If the check fails, the evidence is uncertain, or an
+Inbox model is unavailable, the message returns to Pending. This check can only
+archive a message. Reply rules and actions remain part of the publication flow.
 
 A rule must clearly authorize both the case and the response. Specify the exact
 repository/project, author, relevant evidence and permitted response or action.

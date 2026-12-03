@@ -108,6 +108,8 @@ type Question struct {
 	HeartbeatAt          int64       `json:"heartbeat_at"`
 	AcknowledgedAt       *int64      `json:"acknowledged_at"`
 	SnoozedUntil         *int64      `json:"snoozed_until,omitempty"`
+	ReviewingSnooze      bool        `json:"reviewing_snooze,omitempty"`
+	SnoozeArchiveReason  string      `json:"snooze_archive_reason,omitempty"`
 }
 type Create struct {
 	staged                            bool
@@ -135,6 +137,8 @@ type Page struct {
 type Service struct {
 	finalizing      map[string]bool
 	beforePublish   func(context.Context, Question) error
+	reviewSnooze    func(context.Context, Question) (string, error)
+	snoozeInFlight  map[string]bool
 	moveCompletion  func(context.Context, *sql.Tx, int64, string) (func(), error)
 	terminalManaged bool
 	db              *sql.DB
@@ -153,6 +157,15 @@ func New(db *sql.DB, lookup Lookup) *Service {
 }
 func (s *Service) Close() { s.cancel() }
 func (s *Service) Run(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	var reviews sync.WaitGroup
+	defer func() {
+		cancel()
+		reviews.Wait()
+	}()
+	for range 2 {
+		reviews.Go(func() { s.runSnoozeReviews(ctx) })
+	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -180,12 +193,12 @@ func (s *Service) valid(who Identity) error {
 	return nil
 }
 
-const selectQuestion = `SELECT q.id,COALESCE(q.task_id,0),COALESCE(t.project_id,0),COALESCE(t.title,'Scratchpad'),COALESCE(p.name,''),q.session_id,q.summary,q.context,q.explanation,q.question,q.options,q.status,q.reason,q.answer,q.answer_source,q.revision,q.created_at,q.updated_at,q.heartbeat_at,q.acknowledged_at,q.kind,q.abstract,q.origin,q.hidden,q.delivery_mode,q.delivery_status,q.evidence_revision,q.input_generation,q.completion_task_status,COALESCE(q.notification_id,0),q.source_name,q.source_url,q.execution_result,COALESCE((SELECT json_group_array(json_object('task_id',lt.id,'project_id',lt.project_id,'title',lt.title,'status',lt.status,'role',link.role,'source',link.source,'evidence',link.evidence)) FROM notification_task_links link JOIN tasks lt ON lt.id=link.task_id WHERE link.question_id=q.id),'[]'),COALESCE((SELECT r.id FROM notification_runs r WHERE r.attention_question_id=q.id),''),q.automation,q.snoozed_until FROM inbox_questions q LEFT JOIN tasks t ON t.id=q.task_id LEFT JOIN projects p ON p.id=t.project_id `
+const selectQuestion = `SELECT q.id,COALESCE(q.task_id,0),COALESCE(t.project_id,0),COALESCE(t.title,'Scratchpad'),COALESCE(p.name,''),q.session_id,q.summary,q.context,q.explanation,q.question,q.options,q.status,q.reason,q.answer,q.answer_source,q.revision,q.created_at,q.updated_at,q.heartbeat_at,q.acknowledged_at,q.kind,q.abstract,q.origin,q.hidden,q.delivery_mode,q.delivery_status,q.evidence_revision,q.input_generation,q.completion_task_status,COALESCE(q.notification_id,0),q.source_name,q.source_url,q.execution_result,COALESCE((SELECT json_group_array(json_object('task_id',lt.id,'project_id',lt.project_id,'title',lt.title,'status',lt.status,'role',link.role,'source',link.source,'evidence',link.evidence)) FROM notification_task_links link JOIN tasks lt ON lt.id=link.task_id WHERE link.question_id=q.id),'[]'),COALESCE((SELECT r.id FROM notification_runs r WHERE r.attention_question_id=q.id),''),q.automation,q.snoozed_until,q.snooze_archive_reason FROM inbox_questions q LEFT JOIN tasks t ON t.id=q.task_id LEFT JOIN projects p ON p.id=t.project_id `
 
 func scan(row interface{ Scan(...any) error }) (Question, error) {
 	var q Question
 	var opts, links, automation string
-	err := row.Scan(&q.ID, &q.TaskID, &q.ProjectID, &q.TaskTitle, &q.ProjectName, &q.SessionID, &q.Summary, &q.Context, &q.Explanation, &q.Question, &opts, &q.Status, &q.Reason, &q.Answer, &q.AnswerSource, &q.Revision, &q.CreatedAt, &q.UpdatedAt, &q.HeartbeatAt, &q.AcknowledgedAt, &q.Kind, &q.Abstract, &q.Origin, &q.Hidden, &q.DeliveryMode, &q.DeliveryStatus, &q.EvidenceRevision, &q.InputGeneration, &q.CompletionTaskStatus, &q.NotificationID, &q.SourceName, &q.SourceURL, &q.ExecutionResult, &links, &q.AttentionSourceID, &automation, &q.SnoozedUntil)
+	err := row.Scan(&q.ID, &q.TaskID, &q.ProjectID, &q.TaskTitle, &q.ProjectName, &q.SessionID, &q.Summary, &q.Context, &q.Explanation, &q.Question, &opts, &q.Status, &q.Reason, &q.Answer, &q.AnswerSource, &q.Revision, &q.CreatedAt, &q.UpdatedAt, &q.HeartbeatAt, &q.AcknowledgedAt, &q.Kind, &q.Abstract, &q.Origin, &q.Hidden, &q.DeliveryMode, &q.DeliveryStatus, &q.EvidenceRevision, &q.InputGeneration, &q.CompletionTaskStatus, &q.NotificationID, &q.SourceName, &q.SourceURL, &q.ExecutionResult, &links, &q.AttentionSourceID, &automation, &q.SnoozedUntil, &q.SnoozeArchiveReason)
 	if err == nil && automation != "{}" {
 		err = json.Unmarshal([]byte(automation), &q.Automation)
 	}
@@ -202,7 +215,9 @@ func scan(row interface{ Scan(...any) error }) (Question, error) {
 	return q, err
 }
 func (s *Service) get(ctx context.Context, id string) (Question, error) {
-	return scan(s.db.QueryRowContext(ctx, selectQuestion+`WHERE q.id=?`, id))
+	q, err := scan(s.db.QueryRowContext(ctx, selectQuestion+`WHERE q.id=?`, id))
+	q.ReviewingSnooze = s.snoozeDue(q)
+	return q, err
 }
 func outcome(q Question) string {
 	if q.Status == "unanswered" {
@@ -270,9 +285,9 @@ func (s *Service) reconcile(ctx context.Context) error {
 			return err
 		}
 	}
-	// Check message validity before releasing snoozes. The normal monitor and
-	// notification lifecycle also continues to resolve snoozed messages.
-	_, err = s.db.ExecContext(ctx, `UPDATE inbox_questions SET snoozed_until=NULL WHERE snoozed_until<=?`, s.now().UnixMilli())
+	if s.reviewSnooze == nil {
+		_, err = s.db.ExecContext(ctx, `UPDATE inbox_questions SET snoozed_until=NULL WHERE snoozed_until<=?`, s.now().UnixMilli())
+	}
 	return err
 }
 func (s *Service) Reconcile(ctx context.Context) error {
@@ -726,7 +741,7 @@ func (s *Service) Reopen(ctx context.Context, who Identity, id string, revision 
 		return Result{}, fmt.Errorf("%w: resolve the session's existing pending question first", ErrConflict)
 	}
 	now := s.now().UnixMilli()
-	err = s.transition(ctx, id, "reopened", who.SessionID, `UPDATE inbox_questions SET session_id=?,status='pending',reason='',revision=revision+1,updated_at=?,heartbeat_at=?,acknowledged_at=NULL WHERE id=?`, who.SessionID, now, now, id)
+	err = s.transition(ctx, id, "reopened", who.SessionID, `UPDATE inbox_questions SET session_id=?,status='pending',reason='',snooze_archive_reason='',revision=revision+1,updated_at=?,heartbeat_at=?,acknowledged_at=NULL WHERE id=?`, who.SessionID, now, now, id)
 	if err != nil {
 		return Result{}, err
 	}
@@ -855,6 +870,7 @@ func (s *Service) list(ctx context.Context, who *Identity, view string, offset i
 		if err != nil {
 			return page, err
 		}
+		q.ReviewingSnooze = s.snoozeDue(q)
 		page.Items = append(page.Items, q)
 	}
 	if err = rows.Err(); err != nil {
