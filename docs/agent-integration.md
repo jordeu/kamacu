@@ -67,62 +67,43 @@ conversations within the terminal. Kamacu keeps saved Pi transcripts in a
 private directory alongside its database and offers Resume after Pi has
 written the conversation there.
 
-## Project instructions and skills
+## Task memories and skills
 
-Kamacu creates a context folder with a `skills/` directory for each project on
-creation and fills in missing folders at server startup. Find the project ID in
-its Kamacu URL. This example shows project 12 on the default database.
+Each task has a folder of links to its selected guidance. Edit the source files
+in the following locations under `~/.kamacu/` when using the default database.
 
-```text
-~/.kamacu/projects/12/context/
-├── instructions.md
-└── skills/
-    └── review-migration/
-        ├── SKILL.md
-        └── references/checklist.md
-```
+| Scope | Optional memory | Skill directories |
+| --- | --- | --- |
+| Global | `memory.md` | `skills/<name>/` |
+| Workspace | `workspaces/<id>/context/memory.md` | `workspaces/<id>/context/skills/<name>/` |
+| Project | `projects/<id>/context/memory.md` | `projects/<id>/context/skills/<name>/` |
 
-Write standing project guidance in `instructions.md`. Give each skill a
-`SKILL.md` with a name and a description of when to use it:
+Give each skill a `SKILL.md` with a name and a description of when to use it.
+Supporting files can sit alongside it. Use a Markdown heading to describe a memory.
 
-```markdown
----
-name: review-migration
-description: Use when reviewing SQLite schema changes.
----
-Read references/checklist.md and verify the upgrade from the previous release.
-```
+Call `list_project_context(project_id)` to discover the selectable IDs. Pass
+the desired IDs to `create_task` in the `context` array. Selecting `[]`
+creates an empty task folder. Omitting the field selects every available memory
+and one version of each skill, preferring project, then workspace, then global.
+The board, issue imports, and new PR reviews use these defaults. A recurring
+task inherits its predecessor’s selection even after a project transfer.
 
-On server startup, Kamacu installs two bundled skills as ordinary files under
-`~/.kamacu/skills/`, even before the first project exists.
+Start and Resume pass the task folder to opted-in agents in
+`KAMACU_PROJECT_CONTEXT`. The agent reads selected files in `memory/` in
+global, workspace, project order. More specific guidance takes precedence.
+It discovers linked skills under `skills/`. Edits to selected sources are live.
+Adding a source changes the catalog for future tasks. Start and Resume repair
+links from the saved selection. If a source disappears or provisioning fails,
+the task exposes a `context_error`. Restore the source or correct the filesystem
+problem and start the same task again. Scratchpad, shell tabs and custom agents
+receive no context variable.
 
-- `find-project` identifies projects using Kamacu’s project list.
-- `new-task` checks the project board for duplicates and creates a task when requested.
-
-Both skills ship in the Kamacu binary and work without a separate checkout or
-download. On upgrade, startup replaces the old directory links to
-`kamacu-director/.claude/skills/{find-project,new-task}` with the bundled
-files. The director checkout keeps its original files. Subsequent starts fill
-in missing files and preserve local edits. To restore a bundled version, remove its shared `SKILL.md` and restart
-the server. Place additional skill directories in the same library to make
-them available across projects.
-
-Kamacu links each library entry containing a regular `SKILL.md` into the
-project’s `context/skills/`. Editing the original updates every linked project
-immediately. Startup and agent Start or Resume pick up newly shared skills and
-remove links to retired entries. A file, directory or custom link with the
-same name in a project takes precedence. To customize a shared skill for just
-one project, replace its project link with a local skill directory. Custom
-database instances share the same library on the host.
-
-On Start and Resume, an enabled agent receives the absolute directory in
-`KAMACU_PROJECT_CONTEXT`. Its global instruction tells it to read the current
-guidance, discover the skills, and read a matching skill when needed. Changes
-are visible the next time the agent reads a file. Project instructions and local
-skills are optional. Skills are read through the agent’s ordinary file tools.
-An agent that requests permission for directories outside its worktree may
-prompt for read access to the context folder and shared skill sources.
-Scratchpad, shell tabs and custom agents do not receive the variable.
+Startup installs the bundled `find-project` and `new-task` skills in the global
+library. An unchanged `new-task` upgrades to use the catalog. Local edits and
+custom skill links are preserved. Existing tasks receive defaults once during
+upgrade. Project `instructions.md` becomes `memory.md`, with the old name
+available to running agents. If both files exist, startup reports the conflict
+and keeps both. The task catalog uses `memory.md`.
 
 The integration installs its block in Claude’s user `CLAUDE.md`, Codex’s
 `AGENTS.md` (or active `AGENTS.override.md`), OpenCode’s global `AGENTS.md`,
@@ -133,15 +114,14 @@ If OpenCode uses Claude’s global file as a fallback, the integrations share
 the block. Repair preserves edits to the block and surrounding guidance.
 Disable removes unchanged managed instructions when the last owner releases them.
 
-Deleting the project archives its context at
-`~/.kamacu/archive/projects/<id>/<archive-id>/context/`. Archived shared skills remain
-links to their source. Copy files back manually to restore them. If deletion is interrupted and you have already
-recreated the live folder, recovery keeps your current files there and places
-the previous copy in the archive. Removing a task or its worktree leaves project context
-in place. Custom databases use `~/.kamacu/instances/<hash>/` as the base
-for both directories. The hash is the lowercase SHA-256 of the absolute
-symlink-resolved database path, without a trailing newline. If you relocate
-a custom database, move its context and archive directories to its new base.
+Deleting a project or workspace archives its authored context under
+`archive/projects/<id>/<generation>/context/` or
+`archive/workspaces/<id>/<generation>/context/`. Existing tasks in a transferred
+project continue to read their original workspace sources, including after
+archival. Deleting a task removes its generated folder. Custom databases use
+`~/.kamacu/instances/<hash>/` for workspace, project, task, and archive folders.
+The hash is the lowercase SHA-256 of the absolute, symlink-resolved database
+path. All instances share the host-global library.
 
 ## Updates, repair, and removal
 

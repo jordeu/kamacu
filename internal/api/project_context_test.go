@@ -1,11 +1,13 @@
 package api
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"kamacu/internal/projectcontext"
@@ -36,14 +38,21 @@ func TestProjectContextOnStartAndResume(t *testing.T) {
 	if err := folders.PrepareExisting(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
-	dir := folders.Directory(projectID)
+	memory := filepath.Join(folders.Directory(projectID), "memory.md")
+	if err := os.WriteFile(memory, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := folders.PrepareTask(t.Context(), db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
 	stub := filepath.Join(base, "test-agent")
 	const script = `#!/bin/sh
 set -eu
 for skill in find-project new-task; do
 	test -s "$KAMACU_PROJECT_CONTEXT/skills/$skill/SKILL.md"
 done
-cat "$KAMACU_PROJECT_CONTEXT/instructions.md" > "$FAKE_CLAUDE_ARGS_FILE"
+cat "$KAMACU_PROJECT_CONTEXT/memory/project.md" > "$FAKE_CLAUDE_ARGS_FILE"
 exec sleep 60
 `
 	if err := os.WriteFile(stub, []byte(script), 0700); err != nil {
@@ -53,7 +62,7 @@ exec sleep 60
 		if engine != "claude" {
 			return "", fmt.Errorf("unexpected engine %s", engine)
 		}
-		return folders.PrepareForLaunch(t.Context(), db, id)
+		return folders.PrepareTask(t.Context(), db, id)
 	}})
 	t.Setenv("KAMACU_PROJECT_CONTEXT", "wrong inherited directory")
 	for i, want := range []string{"original", "edited"} {
@@ -61,7 +70,7 @@ exec sleep 60
 		if err := os.Remove(filepath.Join(dir, "skills", "find-project")); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "instructions.md"), []byte(want), 0600); err != nil {
+		if err := os.WriteFile(memory, []byte(want), 0600); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(record, nil, 0600); err != nil {
@@ -111,7 +120,7 @@ func TestProjectDeletionArchivesContextBeforeIDReuse(t *testing.T) {
 	}
 	id := createProject(t, srv, repo)
 	dir := folders.Directory(id)
-	if _, err := os.Stat(filepath.Join(dir, "skills", "shared", "SKILL.md")); err != nil {
+	if err := os.Symlink(filepath.Dir(source), filepath.Join(dir, "skills", "shared")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "instructions.md"), []byte("original"), 0600); err != nil {
@@ -163,7 +172,7 @@ func TestProjectDeletionArchivesContextBeforeIDReuse(t *testing.T) {
 	if err != nil || len(archives) != 1 {
 		t.Fatal(archives, err)
 	}
-	for _, contextDir := range []string{dir, filepath.Dir(archives[0])} {
+	for _, contextDir := range []string{filepath.Dir(archives[0])} {
 		link := filepath.Join(contextDir, "skills", "shared")
 		if got, err := os.Readlink(link); err != nil || got != filepath.Dir(source) {
 			t.Fatalf("skill link %s = %q, %v", link, got, err)
@@ -179,7 +188,7 @@ func TestArchiveFailurePreservesManagedWorktreeAndAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	mgr := session.NewManager()
-	mgr.SetAgentConfig(session.AgentConfig{ClaudeBin: testdataFakeClaude(t), ProjectContext: func(id int64, engine string) (string, error) { return folders.Directory(id), nil }})
+	mgr.SetAgentConfig(session.AgentConfig{ClaudeBin: testdataFakeClaude(t), ProjectContext: func(id int64, engine string) (string, error) { return folders.PrepareTask(t.Context(), db, id) }})
 	mux := http.NewServeMux()
 	RoutesWithProjectContext(mux, db, worktree.NewService(t.TempDir()), mgr, tmux.Client{}, folders)
 	srv := httptest.NewServer(mux)
@@ -210,5 +219,262 @@ func TestArchiveFailurePreservesManagedWorktreeAndAgent(t *testing.T) {
 	}
 	if agent.Info().Status != session.StatusRunning {
 		t.Fatal("agent stopped before archiving")
+	}
+}
+
+func contextServer(t *testing.T) (*httptest.Server, *sql.DB, *projectcontext.Folders, string) {
+	t.Helper()
+	_, db, path := newTestServer(t)
+	home := t.TempDir()
+	folders, err := projectcontext.New(home, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := folders.PrepareExisting(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	RoutesWithProjectContext(mux, db, worktree.NewService(t.TempDir()), session.NewManager(), tmux.Client{}, folders)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv, db, folders, home
+}
+func putGuidance(t *testing.T, path, contents string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+func readGuidance(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != want {
+		t.Fatalf("%s: got %q (%v), want %q", path, got, err, want)
+	}
+}
+func taskFolder(t *testing.T, db *sql.DB, f *projectcontext.Folders, id int64) string {
+	t.Helper()
+	var key string
+	if err := db.QueryRow("SELECT context_key FROM tasks WHERE id=?", id).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	instance := filepath.Dir(filepath.Dir(filepath.Dir(f.Directory(1))))
+	return filepath.Join(instance, "tasks", fmt.Sprint(id), key, "context")
+}
+
+func TestContextSelectionTransferArchiveAndRecurrence(t *testing.T) {
+	srv, db, f, home := contextServer(t)
+	pid := createProject(t, srv, gitRepoWithCommit(t))
+	workspaceCreate := func(name string) {
+		t.Helper()
+		code, body := doJSON(t, "POST", srv.URL+"/api/workspaces", map[string]string{"name": name})
+		if code != 201 || body["id"] != float64(2) {
+			t.Fatal(code, body)
+		}
+	}
+	workspaceCreate("Original")
+	if code, body := doJSON(t, "PATCH", fmt.Sprintf("%s/api/projects/%d", srv.URL, pid), map[string]any{"workspace_id": 2}); code != 200 {
+		t.Fatal(code, body)
+	}
+	project := f.Directory(pid)
+	root := filepath.Dir(filepath.Dir(filepath.Dir(project)))
+	workspace := filepath.Join(root, "workspaces", "2", "context")
+	skill := func(scope string) string { return "---\nname: review\ndescription: " + scope + " review\n---\n" }
+	for scope, path := range map[string]string{"project": project, "workspace": workspace, "global": home} {
+		putGuidance(t, filepath.Join(path, "skills", "review", "SKILL.md"), skill(scope))
+		putGuidance(t, filepath.Join(path, "memory.md"), "# "+scope)
+	}
+	base := fmt.Sprintf("%s/api/projects/%d", srv.URL, pid)
+	status, entries := doJSONList(t, base+"/context")
+	if status != 200 {
+		t.Fatal(status)
+	}
+	ids := map[string]string{}
+	for _, e := range entries {
+		scope := e["scope"].(string)
+		if e["kind"] == "skill" && e["name"] == "review" {
+			if e["default"] != (scope == "project") || e["description"] != scope+" review" {
+				t.Fatal(e)
+			}
+			ids[scope] = e["id"].(string)
+		} else if e["kind"] == "memory" {
+			if e["description"] != scope {
+				t.Fatal(e)
+			}
+			ids[scope+" memory"] = e["id"].(string)
+		}
+	}
+	if len(ids) != 6 {
+		t.Fatal(ids)
+	}
+	create := func(title string, context []string, want int) int64 {
+		t.Helper()
+		req := map[string]any{"title": title}
+		if context != nil {
+			req["context"] = context
+		}
+		code, body := doJSON(t, "POST", base+"/tasks", req)
+		if code != want || body["context_error"] != nil {
+			t.Fatal(code, body)
+		}
+		if code != 201 {
+			return 0
+		}
+		return taskID(t, body)
+	}
+	create("conflict", []string{ids["workspace"], ids["global"]}, 400)
+	create("unknown", []string{"bogus"}, 400)
+	other := createProject(t, srv, gitRepoWithCommit(t))
+	otherBase := fmt.Sprintf("%s/api/projects/%d/tasks", srv.URL, other)
+	if code, body := doJSON(t, "POST", otherBase, map[string]any{"title": "foreign", "context": []string{ids["project"]}}); code != 400 {
+		t.Fatal(code, body)
+	}
+	taskCount(t, db, other, 0)
+	taskCount(t, db, pid, 0)
+	defaults := create("default", nil, 201)
+	dir := taskFolder(t, db, f, defaults)
+	readGuidance(t, filepath.Join(dir, "skills", "review", "SKILL.md"), skill("project"))
+	for _, scope := range []string{"global", "workspace", "project"} {
+		readGuidance(t, filepath.Join(dir, "memory", scope+".md"), "# "+scope)
+	}
+	override := create("override", []string{ids["global"], ids["workspace memory"]}, 201)
+	overrideDir := taskFolder(t, db, f, override)
+	readGuidance(t, filepath.Join(overrideDir, "skills", "review", "SKILL.md"), skill("global"))
+	empty := create("empty", []string{}, 201)
+	emptyDir := taskFolder(t, db, f, empty)
+	for _, part := range []string{"skills", "memory"} {
+		entries, err := os.ReadDir(filepath.Join(emptyDir, part))
+		if err != nil || len(entries) != 0 {
+			t.Fatal(entries, err)
+		}
+	}
+	if code, body := doJSON(t, "PATCH", base, map[string]any{"workspace_id": 1}); code != 200 {
+		t.Fatal(code, body)
+	}
+	create("stale", []string{ids["workspace"]}, 400)
+	if code, body := doJSON(t, "DELETE", srv.URL+"/api/workspaces/2", nil); code != 204 {
+		t.Fatal(code, body)
+	}
+	workspaceCreate("Replacement")
+	putGuidance(t, filepath.Join(workspace, "memory.md"), "replacement data")
+	readGuidance(t, filepath.Join(overrideDir, "memory", "workspace.md"), "# workspace")
+	workspaceTarget, err := os.Readlink(filepath.Join(overrideDir, "memory", "workspace.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Dir(workspaceTarget)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(workspace, filepath.Dir(workspaceTarget)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.PrepareTask(t.Context(), db, override); err != nil {
+		t.Fatal(err)
+	}
+	readGuidance(t, filepath.Join(overrideDir, "memory", "workspace.md"), "# workspace")
+	newer := create("after transfer", nil, 201)
+	if _, err := os.Lstat(filepath.Join(taskFolder(t, db, f, newer), "memory", "workspace.md")); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	setRecurrent(t, srv, override, true)
+	recurrentMove(t, srv, override, "done")
+	var successor int64
+	if err := db.QueryRow("SELECT max(id) FROM tasks").Scan(&successor); err != nil {
+		t.Fatal(err)
+	}
+	nextDir := taskFolder(t, db, f, successor)
+	readGuidance(t, filepath.Join(nextDir, "memory", "workspace.md"), "# workspace")
+	readGuidance(t, filepath.Join(nextDir, "skills", "review", "SKILL.md"), skill("global"))
+	if code, body := doJSON(t, "DELETE", fmt.Sprintf("%s/api/tasks/%d", srv.URL, successor), nil); code != 204 {
+		t.Fatal(code, body)
+	}
+	if _, err := os.Stat(nextDir); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if reused := create("replacement", []string{}, 201); reused != successor || taskFolder(t, db, f, reused) == nextDir {
+		t.Fatal(reused, nextDir)
+	}
+	if code, body := doJSON(t, "DELETE", base, nil); code != 204 {
+		t.Fatal(code, body)
+	}
+	for _, gone := range []string{dir, overrideDir, emptyDir} {
+		if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			t.Fatal(gone, err)
+		}
+	}
+	readGuidance(t, filepath.Join(home, "skills", "review", "SKILL.md"), skill("global"))
+}
+
+func TestContextProvisionRetryAndMissingSource(t *testing.T) {
+	srv, db, f, home := contextServer(t)
+	pid := createProject(t, srv, gitRepoWithCommit(t))
+	root := filepath.Dir(filepath.Dir(filepath.Dir(f.Directory(pid))))
+	blocked := filepath.Join(root, "tasks")
+	putGuidance(t, blocked, "obstruction")
+	memory := filepath.Join(home, "memory.md")
+	putGuidance(t, memory, "original")
+	task := createTask(t, srv, pid, "retry context")
+	id := taskID(t, task)
+	if task["context_error"] == nil {
+		t.Fatal(task)
+	}
+	if err := os.Remove(blocked); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := f.PrepareTask(t.Context(), db, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readGuidance(t, filepath.Join(dir, "memory", "global.md"), "original")
+	if err := os.Remove(memory); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.PrepareTask(t.Context(), db, id); err == nil || !strings.Contains(err.Error(), "global") {
+		t.Fatal(err)
+	}
+	putGuidance(t, memory, "restored")
+	putGuidance(t, filepath.Join(home, "skills", "late", "SKILL.md"), "late")
+	if err := f.Backfill(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	var message sql.NullString
+	if err := db.QueryRow("SELECT context_error FROM tasks WHERE id=?", id).Scan(&message); err != nil || message.Valid {
+		t.Fatal(message, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "skills", "late")); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	readGuidance(t, filepath.Join(dir, "memory", "global.md"), "restored")
+	taskCount(t, db, pid, 1)
+}
+
+func TestExplicitEmptyContextWithBrokenCatalog(t *testing.T) {
+	srv, db, f, _ := contextServer(t)
+	pid := createProject(t, srv, gitRepoWithCommit(t))
+	// A regular file where a library directory should be prevents enumeration.
+	skills := filepath.Join(f.Directory(pid), "skills")
+	if err := os.Remove(skills); err != nil {
+		t.Fatal(err)
+	}
+	putGuidance(t, skills, "broken library")
+	url := fmt.Sprintf("%s/api/projects/%d/tasks", srv.URL, pid)
+	code, body := doJSON(t, "POST", url, map[string]any{"title": "null", "context": nil})
+	if code != http.StatusBadRequest {
+		t.Fatal(code, body)
+	}
+	taskCount(t, db, pid, 0)
+	code, body = doJSON(t, "POST", url, map[string]any{"title": "empty", "context": []string{}})
+	if code != http.StatusCreated || body["context_error"] != nil {
+		t.Fatal(code, body)
+	}
+	dir := taskFolder(t, db, f, taskID(t, body))
+	for _, part := range []string{"skills", "memory"} {
+		entries, err := os.ReadDir(filepath.Join(dir, part))
+		if err != nil || len(entries) != 0 {
+			t.Fatal(part, entries, err)
+		}
 	}
 }

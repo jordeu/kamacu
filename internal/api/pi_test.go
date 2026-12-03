@@ -76,8 +76,8 @@ exec /bin/cat
 		Token:        "test-token",
 		PiMCPEnabled: func() (bool, error) { return true, nil },
 		ProjectContext: func(id int64, engine string) (string, error) {
-			if id != pid || engine != "pi" {
-				t.Errorf("context resolved for project %d, engine %q", id, engine)
+			if id != taskID || engine != "pi" {
+				t.Errorf("context resolved for task %d, engine %q", id, engine)
 			}
 			return contextDir, nil
 		},

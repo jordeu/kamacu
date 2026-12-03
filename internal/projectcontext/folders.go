@@ -77,10 +77,18 @@ func lockDirectory(path string) (func(), error) {
 	return func() { dir.Close() }, nil
 }
 
-// StageArchive runs under LockArchive before any project teardown.
+// StageProjectArchive runs under LockArchive before any project teardown.
 // The pending directory is also the journal: recovery can tell whether the
 // matching project survived and restore the files after a rollback or crash.
-func (f *Folders) StageArchive(id int64, repo, created string) (string, error) {
+func (f *Folders) StageProjectArchive(ctx context.Context, db *sql.DB, id int64) (string, error) {
+	var generation string
+	if err := db.QueryRowContext(ctx, "SELECT generation FROM project_context_owners WHERE owner_id=?", id).Scan(&generation); err != nil {
+		return "", err
+	}
+	return f.stageArchive(id, "owner-"+generation)
+}
+
+func (f *Folders) stageArchive(id int64, key string) (string, error) {
 	source := f.Directory(id)
 	if _, err := os.Lstat(source); errors.Is(err, os.ErrNotExist) {
 		return "", nil
@@ -91,9 +99,12 @@ func (f *Folders) StageArchive(id int64, repo, created string) (string, error) {
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return "", err
 	}
-	pending := filepath.Join(parent, uuid.NewString()+".pending-"+identity(repo, created))
+	pending := filepath.Join(parent, uuid.NewString()+".pending-"+key)
 	if err := os.Mkdir(pending, 0700); err != nil {
 		return "", err
+	}
+	if err := prepareArchiveLinks(source); err != nil {
+		return "", errors.Join(err, os.Remove(pending))
 	}
 	if err := os.Rename(source, filepath.Join(pending, "context")); err != nil {
 		return "", errors.Join(err, os.Remove(pending))
@@ -129,12 +140,18 @@ func (f *Folders) Reconcile(ctx context.Context, db projectReader, pending strin
 	if err != nil {
 		return err
 	}
-	var repo, created string
-	err = db.QueryRowContext(ctx, "SELECT repo_path, created_at FROM projects WHERE id=?", id).Scan(&repo, &created)
+	var actual string
+	if strings.HasPrefix(key, "owner-") {
+		err = db.QueryRowContext(ctx, "SELECT 'owner-' || generation FROM project_context_owners WHERE owner_id=?", id).Scan(&actual)
+	} else {
+		var repo, created string
+		err = db.QueryRowContext(ctx, "SELECT repo_path,created_at FROM projects WHERE id=?", id).Scan(&repo, &created)
+		actual = identity(repo, created)
+	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	sameProject := err == nil && identity(repo, created) == key
+	sameProject := err == nil && actual == key
 	staged := filepath.Join(pending, "context")
 	if _, err := os.Lstat(staged); errors.Is(err, os.ErrNotExist) {
 		return os.Remove(pending)
@@ -172,6 +189,9 @@ func (f *Folders) Recover(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := f.recoverWorkspaces(ctx, tx); err != nil {
+		return err
+	}
 	// Use a consistent view of project identity while settling interrupted archives.
 	entries, err := os.ReadDir(filepath.Join(f.root, "archive", "projects"))
 	if errors.Is(err, os.ErrNotExist) {

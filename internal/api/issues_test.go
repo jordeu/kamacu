@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -15,7 +17,8 @@ import (
 )
 
 func TestIssueImportLifecycle(t *testing.T) {
-	srv, db, _ := newTestServer(t)
+	srv, db, folders, home := contextServer(t)
+	putGuidance(t, filepath.Join(home, "memory.md"), "issue memory")
 	repo := gitRepoWithCommit(t)
 	pid := createProject(t, srv, repo)
 	if _, err := db.Exec("UPDATE projects SET github_repo='owner/repo' WHERE id=?", pid); err != nil {
@@ -38,12 +41,18 @@ func TestIssueImportLifecycle(t *testing.T) {
 	}
 	task := body["task"].(map[string]any)
 	id := task["id"]
+	dir := taskFolder(t, db, folders, int64(id.(float64)))
+	readGuidance(t, filepath.Join(dir, "memory", "global.md"), "issue memory")
+	putGuidance(t, filepath.Join(home, "skills", "later", "SKILL.md"), "later")
 	if task["title"] != "Fix issue" || task["status"] != "todo" || task["source"] != "manual" || task["worktree_path"] == nil || task["issue_number"] != float64(42) || !strings.Contains(task["description"].(string), "**Markdown**\n\nImported from GitHub:") {
 		t.Fatalf("task=%v", task)
 	}
 	status, body = doJSON(t, "POST", endpoint+"/42/import", nil)
 	if status != 200 || body["already_imported"] != true || body["task"].(map[string]any)["id"] != id || reads != 1 {
 		t.Fatalf("duplicate=%v reads=%d", body, reads)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "skills", "later")); !os.IsNotExist(err) {
+		t.Fatal(err)
 	}
 	searchIssues = func(_ context.Context, ghRepo, dir, q string, closed, assigned bool, page int) (github.IssuePage, error) {
 		if ghRepo != "owner/repo" || dir != repo || q != "hello" || !closed || !assigned || page != 2 {

@@ -1,0 +1,252 @@
+package projectcontext
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+
+	"github.com/google/uuid"
+)
+
+// Save resolves membership inside the same transaction that inserted the task.
+func (f *Folders) Save(ctx context.Context, tx *sql.Tx, task, project int64, ids []string) error {
+	selection := []Source{}
+	if ids == nil || len(ids) > 0 {
+		entries, err := f.Catalog(ctx, tx, project)
+		if err != nil {
+			return err
+		}
+		selection, err = Resolve(entries, ids)
+		if err != nil {
+			return err
+		}
+	}
+	data, err := json.Marshal(selection)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE tasks SET context_selection=?,context_key=?,context_error='Context provisioning pending' WHERE id=?", string(data), uuid.NewString(), task)
+	return err
+}
+
+func (f *Folders) taskDir(id int64, key string) string {
+	return filepath.Join(f.root, "tasks", fmt.Sprint(id), key, "context")
+}
+
+// PrepareTask reconstructs only the saved links. The write transaction serializes
+// repair with deletion and the durable cleanup queue.
+func (f *Folders) PrepareTask(ctx context.Context, db *sql.DB, id int64) (string, error) {
+	unlock, err := f.LockArchive()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var project int64
+	var key, selection sql.NullString
+	if err := tx.QueryRowContext(ctx, "SELECT project_id,context_key,context_selection FROM tasks WHERE id=?", id).Scan(&project, &key, &selection); err != nil {
+		return "", err
+	}
+	if !selection.Valid {
+		if err := f.Save(ctx, tx, id, project, nil); err != nil {
+			return "", err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT context_key,context_selection FROM tasks WHERE id=?", id).Scan(&key, &selection); err != nil {
+			return "", err
+		}
+	}
+	var sources []Source
+	if err := json.Unmarshal([]byte(selection.String), &sources); err != nil {
+		return "", err
+	}
+	if _, err := uuid.Parse(key.String); err != nil {
+		return "", fmt.Errorf("invalid task context generation: %w", err)
+	}
+	dir := f.taskDir(id, key.String)
+	provisionErr := f.repair(ctx, tx, dir, sources)
+	var message any
+	if provisionErr != nil {
+		message = provisionErr.Error()
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET context_error=? WHERE id=?", message, id); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return dir, provisionErr
+}
+
+func (f *Folders) repair(ctx context.Context, tx *sql.Tx, dir string, sources []Source) error {
+	if err := f.generatedDirectory(dir, true); err != nil {
+		return err
+	}
+	desired := map[string]map[string]string{"skills": {}, "memory": {}}
+	var missing []error
+	checked := map[string]bool{}
+	for _, s := range sources {
+		if s.Scope != "global" && !checked[s.Generation] {
+			checked[s.Generation] = true
+			if err := f.repairOwner(ctx, tx, s); err != nil {
+				return err
+			}
+		}
+		target := f.target(s)
+		path := target
+		if s.Kind == "skill" {
+			desired["skills"][s.Name] = target
+			path = filepath.Join(target, "SKILL.md")
+		} else {
+			desired["memory"][s.Scope+".md"] = target
+		}
+		info, err := os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			missing = append(missing, fmt.Errorf("unavailable %s %d %s %q at %s", s.Scope, s.Owner, s.Kind, s.Name, path))
+		}
+	}
+	for _, part := range []string{"skills", "memory"} {
+		sub := filepath.Join(dir, part)
+		if err := os.MkdirAll(sub, 0700); err != nil {
+			return err
+		}
+		info, err := os.Lstat(sub)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("expected a directory at %s", sub)
+		}
+		entries, err := os.ReadDir(sub)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			path := filepath.Join(sub, e.Name())
+			want, keep := desired[part][e.Name()]
+			if got, err := os.Readlink(path); keep && err == nil && got == want {
+				continue
+			}
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+		}
+		for name, target := range desired[part] {
+			if err := ensureLink(target, filepath.Join(sub, name)); err != nil {
+				return err
+			}
+		}
+	}
+	return errors.Join(missing...)
+}
+
+// Backfill runs before serving requests. Each transaction has its own completion
+// marker (NULL versus a saved list, including []). A failed launch retries repair.
+func (f *Folders) Backfill(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, "SELECT id FROM tasks WHERE context_selection IS NULL OR context_error IS NOT NULL")
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err := f.PrepareTask(ctx, db, id); err != nil {
+			var saved bool
+			check := db.QueryRowContext(ctx, "SELECT context_selection IS NOT NULL FROM tasks WHERE id=?", id).Scan(&saved)
+			if errors.Is(check, sql.ErrNoRows) {
+				continue
+			}
+			if check != nil || !saved {
+				return fmt.Errorf("backfill task %d: %w", id, errors.Join(err, check))
+			}
+			slog.Warn("backfilling task context", "task", id, "error", err)
+		}
+	}
+	return f.Sweep(ctx, db)
+}
+
+func (f *Folders) Sweep(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, "SELECT task_id,generation FROM discarded_task_contexts")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var key string
+		if err := rows.Scan(&id, &key); err != nil {
+			return err
+		}
+		if _, err := uuid.Parse(key); err != nil {
+			return fmt.Errorf("invalid discarded task context generation: %w", err)
+		}
+		generation := filepath.Dir(f.taskDir(id, key))
+		if err := f.generatedDirectory(filepath.Dir(generation), false); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if err := os.RemoveAll(generation); err != nil {
+			return err
+		}
+		// The numeric parent may already hold a newer generation.
+		_ = os.Remove(filepath.Dir(generation))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM discarded_task_contexts"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Never traverse links in the generated part of the tree, including a replaced
+// numeric parent. Authored targets are only followed when checking readability.
+func (f *Folders) generatedDirectory(dir string, create bool) error {
+	if dir == f.root {
+		return nil
+	}
+	if err := f.generatedDirectory(filepath.Dir(dir), create); err != nil {
+		return err
+	}
+	if create {
+		if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("expected a directory at %s", dir)
+	}
+	return nil
+}

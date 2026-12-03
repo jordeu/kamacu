@@ -267,6 +267,9 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	if err == nil {
 		err = folders.PrepareExisting(ctx, db)
 	}
+	if err == nil {
+		err = folders.Backfill(ctx, db)
+	}
 	if err != nil {
 		slog.Error("initialize project context folders", "error", err)
 		return subcommands.ExitFailure
@@ -289,7 +292,7 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 			if err != nil || !enabled {
 				return "", err
 			}
-			return folders.PrepareForLaunch(ctx, db, id)
+			return folders.PrepareTask(ctx, db, id)
 		},
 		// Optional MCP tools run on the server host. hookBaseURL
 		// normalizes a wildcard --addr host (0.0.0.0 / :: / empty) to
@@ -348,7 +351,7 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 		obs := sess.Observation()
 		return inbox.Session{Revision: obs.Revision, Input: obs.Input, TaskID: info.TaskID, Global: info.Global, Live: info.Kind == session.KindAgent && info.Status == session.StatusRunning && !info.StopRequested, Done: sess.Done()}
 	})
-	api.ConfigureInboxTaskMoves(inboxService, db, wtSvc)
+	api.ConfigureInboxTaskMoves(inboxService, db, wtSvc, folders)
 	inboxService.UseTerminalMonitoring()
 	if err := inboxService.RecoverDeliveries(ctx); err != nil {
 		slog.Error("recovering inbox delivery", "error", err)
@@ -377,7 +380,7 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	notificationBackend := monitor.Backend{Metrics: notificationMetrics, Transcripts: transcripts}
 	notificationService := notifications.New(db, inboxService, notificationBackend, notificationMCP)
 	notificationService.Metrics = notificationMetrics
-	api.ConfigureNotificationActions(notificationService, db, mgr, wtSvc)
+	api.ConfigureNotificationActions(notificationService, db, mgr, wtSvc, folders)
 	notificationService.TaskSession = func(taskID int64) string {
 		for _, info := range mgr.ListByTask(taskID) {
 			if info.Kind == session.KindAgent && info.Status == session.StatusRunning && !info.StopRequested {
@@ -449,7 +452,7 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	defer func() { cancelQuota(); <-quotaDone }()
 	api.UsageRoutes(mux, quotaSvc)
 	ghSvc := github.New(github.Config{})
-	api.PullRequestRoutes(mux, db, ghSvc, wtSvc)
+	api.PullRequestRoutes(mux, db, ghSvc, wtSvc, folders)
 	api.ActivityRoutes(mux, db, ghSvc)
 	// Worktree-cleanup panel (WTREE-01..04): the 3rd caller of CleanupWorktreeGated.
 	// ghSvc is the SAME *github.Service the reaper + PR routes use (PRStateGetter) —
@@ -511,7 +514,7 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	// is the correct process-lifetime scope. *session.Manager satisfies the
 	// reaper's SessionStopper; *github.Service satisfies its PRStateGetter via PRState.
 	go api.RunTaskSnoozer(ctx, db)
-	go reaper.NewWithPR(db, mgr, wtSvc, tmuxClient, ghSvc).Run(context.Background())
+	go reaper.NewWithPR(db, mgr, wtSvc, tmuxClient, ghSvc, folders).Run(context.Background())
 	slog.Info("session reaper started (Done-TTL + PR reconcile)")
 
 	slog.Info("kamacu listening", "url", "http://"+c.addr)

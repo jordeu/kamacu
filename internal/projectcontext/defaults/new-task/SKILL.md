@@ -16,7 +16,11 @@ description: Create a task on the correct Kamacu project when the user explicitl
    use without this conversation. Include the problem, relevant files or
    links, and observable completion criteria. Include scope limits the user
    gave.
-4. Call `create_task` with `project_id`, `title` and `description`. Report
+4. Call `list_project_context` for the project. Select the skills and memories
+   relevant to the task from their descriptions and scopes. Honor explicit user
+   choices. Choose at most one version of each skill. Pass the selected IDs
+   as `context`, including `[]` for none. Omit it when the user requests defaults.
+5. Call `create_task` with the selection, `project_id`, `title` and `description`. Report
    the task ID, title, project and the returned `worktree_path` or
-   `worktree_error`. If the creation result is uncertain, check the board
+   `worktree_error`. Include any `context_error` so provisioning can be retried on the same task. If the creation result is uncertain, check the board
    before retrying. Start the agent only when the user also requests it.

@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"database/sql"
+	"log/slog"
 	"net/http"
 
 	"kamacu/internal/projectcontext"
@@ -22,9 +24,16 @@ func Routes(mux *http.ServeMux, db *sql.DB, wt *worktree.Service, mgr *session.M
 
 // RoutesWithProjectContext wires archival into both project deletion paths.
 func RoutesWithProjectContext(mux *http.ServeMux, db *sql.DB, wt *worktree.Service, mgr *session.Manager, tmuxClient tmux.Client, folders *projectcontext.Folders, afterDelete ...func()) {
+	if folders != nil {
+		afterDelete = append(afterDelete, func() {
+			if err := folders.Sweep(context.Background(), db); err != nil {
+				slog.Warn("cleaning discarded task folders", "error", err)
+			}
+		})
+	}
 	p := &projectHandlers{folders: folders, db: db, wt: wt, mgr: mgr, tmuxClient: tmuxClient}
-	t := &taskHandlers{db: db, wt: wt, mgr: mgr, tmuxClient: tmuxClient}
-	wh := &workspaceHandlers{db: db}
+	t := &taskHandlers{folders: folders, db: db, wt: wt, mgr: mgr, tmuxClient: tmuxClient}
+	wh := &workspaceHandlers{folders: folders, db: db}
 	mux.HandleFunc("GET /api/workspaces", wh.list)
 	mux.HandleFunc("POST /api/workspaces", wh.create)
 	mux.HandleFunc("PATCH /api/workspaces/{id}", wh.update)
@@ -46,6 +55,7 @@ func RoutesWithProjectContext(mux *http.ServeMux, db *sql.DB, wt *worktree.Servi
 	mux.HandleFunc("GET /api/projects/{id}/issues", t.listIssues)
 	mux.HandleFunc("GET /api/projects/{id}/issues/{number}", t.getIssue)
 	mux.HandleFunc("POST /api/projects/{id}/issues/{number}/import", t.importIssue)
+	mux.HandleFunc("GET /api/projects/{id}/context", t.listContext)
 	mux.HandleFunc("GET /api/tasks", t.list)
 	mux.HandleFunc("GET /api/projects/{id}/tasks", t.listByProject)
 	mux.HandleFunc("POST /api/projects/{id}/tasks", t.create)

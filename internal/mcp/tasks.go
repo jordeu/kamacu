@@ -10,7 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// registerTaskTools registers the six task resource MCP tools (D-07
+// registerTaskTools registers context discovery and the six task resource MCP tools (D-07
 // per-resource split): list_tasks, get_task, create_task, update_task,
 // move_task, delete_task. Each tool is a thin HTTP-bridge handler that
 // builds a path and optional body, then delegates the response-handling
@@ -27,6 +27,23 @@ import (
 // InputSchema — NOT the typed generic mcp.AddTool[In, Out] helper (Phase
 // 06 lock; SDK v1.6.1's Tool.InputSchema field is `any`).
 func registerTaskTools(s *mcp.Server, b *bridge) {
+	s.AddTool(&mcp.Tool{
+		Name:        "list_project_context",
+		Description: "List selectable skills and memories for a project, including overridden versions and default inclusion.",
+		InputSchema: map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"project_id": map[string]any{"type": "integer"}},
+			"required":   []string{"project_id"},
+		},
+	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var args struct {
+			ProjectID int64 `json:"project_id"`
+		}
+		if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
+			return nil, err
+		}
+		return b.call(ctx, http.MethodGet, fmt.Sprintf("/api/projects/%d/context", args.ProjectID), nil)
+	})
 	// 1. list_tasks (MCPTASK-01).
 	s.AddTool(
 		&mcp.Tool{
@@ -76,6 +93,7 @@ func registerTaskTools(s *mcp.Server, b *bridge) {
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"context":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "IDs from list_project_context. Omit for defaults or pass [] for no context."},
 					"agent_id": map[string]any{"type": "integer", "description": "Optional agent override. Uses the project's configured default when omitted."},
 					"model":    map[string]any{"type": "string", "description": "Optional model ID from the selected agent configured list; empty uses the agent default."},
 					"project_id": map[string]any{
@@ -219,16 +237,20 @@ func (b *bridge) getTask(ctx context.Context, req *mcp.CallToolRequest) (*mcp.Ca
 // blocking creation.
 func (b *bridge) createTask(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var args struct {
-		AgentID     *int64 `json:"agent_id"`
-		Model       string `json:"model"`
-		ProjectID   int64  `json:"project_id"`
-		Title       string `json:"title"`
-		Description string `json:"description"`
+		Context     json.RawMessage `json:"context"`
+		AgentID     *int64          `json:"agent_id"`
+		Model       string          `json:"model"`
+		ProjectID   int64           `json:"project_id"`
+		Title       string          `json:"title"`
+		Description string          `json:"description"`
 	}
 	if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
 		return nil, fmt.Errorf("create_task: invalid arguments: %w", err)
 	}
 	payload := map[string]any{"title": args.Title, "description": args.Description}
+	if args.Context != nil {
+		payload["context"] = args.Context
+	}
 	if args.AgentID != nil {
 		payload["agent_id"] = *args.AgentID
 	}
