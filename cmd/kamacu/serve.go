@@ -364,11 +364,6 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 			slog.Warn("hide viewed inbox messages", "error", err)
 		}
 	})
-	if err := inboxService.Reconcile(ctx); err != nil {
-		slog.Error("recovering inbox", "error", err)
-		return subcommands.ExitFailure
-	}
-	go inboxService.Run(ctx)
 	monitorMetrics := &monitor.Metrics{}
 	classifier := monitor.Backend{Metrics: monitorMetrics, Transcripts: transcripts}
 	api.MonitorRoutes(mux, db, classifier, monitorMetrics)
@@ -423,6 +418,12 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	inboxMetrics := &monitor.Metrics{}
 	inboxAgent := &inboxagent.Service{DB: db, Inbox: inboxService, Model: monitor.Backend{Metrics: inboxMetrics, Transcripts: transcripts}, Metrics: inboxMetrics, Respond: inboxResponder, Evidence: notificationService.InboxEvidence}
 	inboxService.SetBeforePublish(inboxAgent.Process)
+	inboxService.SetSnoozeReviewer(inboxAgent.ReviewSnooze)
+	if err := inboxService.Reconcile(ctx); err != nil {
+		slog.Error("recovering inbox", "error", err)
+		return subcommands.ExitFailure
+	}
+	go inboxService.Run(ctx)
 	go terminalMonitor.Run(ctx)
 	api.InboxAgentRoutes(mux, inboxAgent)
 	if integrationErr != nil {

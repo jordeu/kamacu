@@ -80,6 +80,8 @@ export interface FeedbackQuestion {
   updated_at: number;
   acknowledged_at: number | null;
   snoozed_until?: number | null;
+  snooze_archive_reason?: string;
+  reviewing_snooze?: boolean;
 }
 interface InboxPage {
   items: FeedbackQuestion[];
@@ -154,12 +156,12 @@ export function useSnoozeMessage(question: FeedbackQuestion) {
         until: until?.toISOString() ?? null,
       }),
     onSuccess: async ({ outcome, question: updated }) => {
-      if (outcome !== "snoozed" && outcome !== "reactivated") return;
+      if (outcome !== "snoozed" && outcome !== "reactivated" && outcome !== "reviewing_snooze") return;
       const key = ["inbox", "message", updated.id];
       await client.cancelQueries({ queryKey: key, exact: true });
       client.setQueryData<FeedbackQuestion>(key, (current) =>
         current?.revision === updated.revision && current.status === "pending"
-          ? { ...current, snoozed_until: updated.snoozed_until }
+          ? { ...current, snoozed_until: updated.snoozed_until, reviewing_snooze: updated.reviewing_snooze }
           : current,
       );
     },

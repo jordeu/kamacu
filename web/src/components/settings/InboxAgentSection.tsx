@@ -24,7 +24,7 @@ export function InboxAgentSection() {
         {profiles.data.profiles.map(p => <option key={p.id} value={p.id}>{p.name} · {p.model || p.backend}</option>)}
       </select>
     </label>
-    <p className="text-xs text-muted-foreground">Independent of monitoring and notification model selections. A model and at least one enabled rule are required.</p>
+    <p className="text-xs text-muted-foreground">Independent of monitoring and notification model selections. The model also checks snoozed messages before they return to Pending. Automatic replies require at least one enabled rule.</p>
     <Button size="sm" variant="outline" disabled={!query.data?.profile_id || !!draft || test.isPending} onClick={() => test.mutate()}>{test.isPending ? "Testing…" : "Test inbox model"}</Button>
     {test.data && <p role="status" className="text-xs">Inbox response contract verified.</p>}
     <div className="space-y-3 rounded border p-3">

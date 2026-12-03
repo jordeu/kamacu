@@ -116,3 +116,141 @@ func TestInboxSnoozeProtectsCompletionFromStaleBrowserActions(t *testing.T) {
 		t.Fatalf("terminal resolution: %+v, %v", out, err)
 	}
 }
+
+func TestSnoozeReviewHoldsMessageAndPreservesCurrentState(t *testing.T) {
+	for _, name := range []string{"archive", "keep", "failed", "resnoozed", "revised", "canceled"} {
+		t.Run(name, func(t *testing.T) {
+			s, who := fixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			now := time.Unix(1000, 0)
+			s.now = func() time.Time { return now }
+			q := create(t, s, who, "review")
+			calls := 0
+			const explanation = "The requested review was already posted."
+			s.SetSnoozeReviewer(func(ctx context.Context, selected Question) (string, error) {
+				calls++
+				if selected.ID != q.ID {
+					t.Fatalf("reviewed %s, want %s", selected.ID, q.ID)
+				}
+				page, err := s.List(ctx, nil, false, 0)
+				if err != nil || page.PendingCount != 0 || len(page.Items) != 0 {
+					t.Fatalf("message became visible before review: %+v, %v", page, err)
+				}
+				switch name {
+				case "keep":
+					return "", nil
+				case "failed":
+					return explanation, errors.New("unavailable source")
+				case "resnoozed":
+					later := now.Add(time.Hour)
+					if out, err := s.SetSnooze(ctx, q.ID, q.Revision, &later); err != nil || out.Outcome != "snoozed" {
+						t.Fatalf("resnooze: %+v, %v", out, err)
+					}
+				case "revised":
+					if _, err := s.db.ExecContext(ctx, `UPDATE inbox_questions SET revision=revision+1 WHERE id=?`, q.ID); err != nil {
+						t.Fatal(err)
+					}
+				case "canceled":
+					cancel()
+				}
+				return explanation, nil
+			})
+			until := now.Add(time.Minute)
+			if out, err := s.SetSnooze(ctx, q.ID, q.Revision, &until); err != nil || out.Outcome != "snoozed" {
+				t.Fatalf("snooze: %+v, %v", out, err)
+			}
+			if err := s.reviewNextSnooze(ctx); err != nil || calls != 0 {
+				t.Fatalf("review before the deadline: calls=%d, %v", calls, err)
+			}
+			if name == "archive" {
+				// Manual reactivation must wait for the same check as timer expiry.
+				if out, err := s.SetSnooze(ctx, q.ID, q.Revision, nil); err != nil || out.Outcome != "reviewing_snooze" || out.Question.SnoozedUntil == nil {
+					t.Fatalf("reactivate: %+v, %v", out, err)
+				}
+			} else {
+				now = until
+			}
+			if err := s.reviewNextSnooze(ctx); (err != nil) != (name == "failed" || name == "canceled") || calls != 1 {
+				t.Fatalf("review outcome: calls=%d, %v", calls, err)
+			}
+			got, err := s.Get(context.Background(), q.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch name {
+			case "archive":
+				if got.Status != "unanswered" || got.Reason != "snooze_outdated" || got.SnoozeArchiveReason != explanation || got.SnoozedUntil != nil {
+					t.Fatalf("archive: %+v", got)
+				}
+			case "resnoozed", "canceled":
+				if got.Status != "pending" || got.SnoozedUntil == nil {
+					t.Fatalf("review overrode a newer snooze or canceled check: %+v", got)
+				}
+			default:
+				if got.Status != "pending" || got.SnoozedUntil != nil {
+					t.Fatalf("message did not return to Pending: %+v", got)
+				}
+			}
+		})
+	}
+}
+
+func TestConcurrentSnoozeReviewsPickDifferentMessages(t *testing.T) {
+	s, who := fixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	now := time.Unix(1000, 0)
+	s.now = func() time.Time { return now }
+	first := create(t, s, who, "slow")
+	second := create(t, s, Identity{1, "two"}, "fast")
+	until := now.Add(time.Minute)
+	for _, q := range []Question{first, second} {
+		if _, err := s.SetSnooze(ctx, q.ID, q.Revision, &until); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now = until
+	started := make(chan string, 2)
+	release := make(chan struct{})
+	s.SetSnoozeReviewer(func(ctx context.Context, q Question) (string, error) {
+		started <- q.ID
+		if q.ID == first.ID {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+		}
+		return "The original request was already handled.", nil
+	})
+	firstDone := make(chan error, 1)
+	go func() { firstDone <- s.reviewNextSnooze(ctx) }()
+	select {
+	case id := <-started:
+		if id != first.ID {
+			t.Fatalf("first worker picked %s", id)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := s.reviewNextSnooze(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-started:
+		if id != second.ID {
+			t.Fatalf("second worker picked %s", id)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	q, err := s.Get(ctx, second.ID)
+	if err != nil || q.Reason != "snooze_outdated" {
+		t.Fatalf("second message was held behind the first: %+v, %v", q, err)
+	}
+	close(release)
+	if err := <-firstDone; err != nil {
+		t.Fatal(err)
+	}
+}

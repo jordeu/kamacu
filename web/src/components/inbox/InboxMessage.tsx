@@ -89,11 +89,13 @@ export function InboxMessage({
         ? "Work in progress"
         : q.reason === "notification_superseded"
           ? "Superseded"
-          : q.status === "unanswered"
-            ? "Unanswered"
-            : q.status === "dismissed"
-              ? "Dismissed"
-              : "Answered";
+          : q.reason === "snooze_outdated"
+            ? "Archived as outdated"
+            : q.status === "unanswered"
+              ? "Unanswered"
+              : q.status === "dismissed"
+                ? "Dismissed"
+                : "Answered";
   const timestamp = pending ? q.created_at : q.updated_at;
   const date = new Date(timestamp);
   const shortDate =
@@ -250,6 +252,11 @@ export function InboxMessage({
               {q.reason === "heartbeat_expired" && " · Agent stopped polling"}
               {q.reason === "session_stopped" && " · Agent session stopped"}
             </p>
+            {q.snooze_archive_reason && (
+              <div className="mt-2 whitespace-pre-wrap break-words text-sm">
+                <InboxText text={q.snooze_archive_reason} />
+              </div>
+            )}
             {q.status === "answered" && (
               <div className="mt-2 whitespace-pre-wrap break-words text-sm">
                 <InboxText text={q.answer} />
@@ -305,7 +312,9 @@ export function InboxMessage({
           </>
         )}
         {snoozed && <div className="mt-6 border-t border-border pt-5">
-          <SnoozeMessage question={q} onResult={() => onResult("Message reactivated.")} />
+          <SnoozeMessage question={q} onResult={(outcome) => onResult(
+            outcome === "reviewing_snooze" ? "Message queued for an Inbox check." : "Message reactivated."
+          )} />
         </div>}
         {pending && !snoozed && (
           <div className="mt-6 space-y-4 border-t border-border pt-5">
