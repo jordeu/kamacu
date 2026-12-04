@@ -44,11 +44,16 @@ func TestProjectContextOnStartAndResume(t *testing.T) {
 	}
 	skill := filepath.Join(base, "skills", "selected", "SKILL.md")
 	putGuidance(t, skill, "global skill")
+	globalMemory := filepath.Join(base, "memory.md")
+	putGuidance(t, globalMemory, "global memory")
 	dir, err := folders.PrepareTask(t.Context(), db, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(skill); err != nil {
+	if err := os.RemoveAll(filepath.Dir(skill)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(globalMemory); err != nil {
 		t.Fatal(err)
 	}
 	putGuidance(t, filepath.Join(folders.Directory(projectID), "skills", "selected", "SKILL.md"), "project skill")
@@ -71,10 +76,8 @@ exec sleep 60
 		return folders.PrepareTask(t.Context(), db, id)
 	}})
 	t.Setenv("KAMACU_PROJECT_CONTEXT", "wrong inherited directory")
-	for i, want := range []string{"original", "edited", "edited again"} {
-		if i == 2 {
-			putGuidance(t, skill, "restored global skill")
-		}
+	launch := func(resume bool, want string) sql.NullString {
+		t.Helper()
 		// Exercise per-launch provisioning, including a link removed between sessions.
 		if err := os.Remove(filepath.Join(dir, "skills", "find-project")); err != nil {
 			t.Fatal(err)
@@ -85,34 +88,49 @@ exec sleep 60
 		if err := os.WriteFile(record, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		status, body := doJSON(t, "POST", srv.URL+"/api/sessions", map[string]any{"task_id": id, "kind": "agent", "resume": i > 0})
+		status, body := doJSON(t, "POST", srv.URL+"/api/sessions", map[string]any{"task_id": id, "kind": "agent", "resume": resume})
 		if status != 201 {
 			t.Fatal(status, body)
 		}
 		if got := readArgv(t, record); len(got) != 1 || got[0] != want {
 			t.Fatalf("read %q, want %s", got, want)
 		}
-		link := filepath.Join(dir, "skills", "selected")
 		var warning sql.NullString
 		if err := db.QueryRow("SELECT context_error FROM tasks WHERE id=?", id).Scan(&warning); err != nil {
 			t.Fatal(err)
 		}
-		if i < 2 {
-			if _, err := os.Lstat(link); !os.IsNotExist(err) {
-				t.Fatalf("missing skill still linked at %s: %v", link, err)
-			}
-			if want := fmt.Sprintf("unavailable global 0 skill %q at %s", "selected", skill); warning.String != want {
-				t.Fatalf("context_error = %q, want %q", warning.String, want)
-			}
-		} else {
-			readGuidance(t, filepath.Join(link, "SKILL.md"), "restored global skill")
-			if warning.Valid {
-				t.Fatalf("warning after restore: %q", warning.String)
-			}
-		}
 		mgr.StopAllForTask(id)
 		seedTranscript(t, transcripts, claudeSessionIDFor(t, db, id).String)
+		return warning
 	}
+
+	skillLink := filepath.Join(dir, "skills", "selected")
+	memoryLink := filepath.Join(dir, "memory", "global.md")
+	skillWarning := fmt.Sprintf("unavailable global 0 skill %q at %s", "selected", skill)
+	memoryWarning := fmt.Sprintf("unavailable global 0 memory %q at %s", "memory.md", globalMemory)
+	if got := launch(false, "original"); got.String != memoryWarning+"\n"+skillWarning {
+		t.Fatalf("Start reported %q, want both missing sources", got.String)
+	}
+	for _, path := range []string{skillLink, memoryLink} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("missing source still linked at %s: %v", path, err)
+		}
+	}
+
+	putGuidance(t, globalMemory, "restored global memory")
+	if got := launch(true, "edited"); got.String != skillWarning {
+		t.Fatalf("Resume reported %q, want %q", got.String, skillWarning)
+	}
+	readGuidance(t, memoryLink, "restored global memory")
+	if _, err := os.Lstat(skillLink); !os.IsNotExist(err) {
+		t.Fatalf("missing skill still linked on Resume: %v", err)
+	}
+
+	putGuidance(t, skill, "restored global skill")
+	if got := launch(true, "edited again"); got.Valid {
+		t.Fatalf("warning after restore: %q", got.String)
+	}
+	readGuidance(t, filepath.Join(skillLink, "SKILL.md"), "restored global skill")
 }
 
 func TestProjectDeletionArchivesContextBeforeIDReuse(t *testing.T) {
@@ -511,7 +529,27 @@ func TestMissingSourceDoesNotMaskProvisioningFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireFailure("write failed")
-	if _, err := db.Exec("UPDATE tasks SET context_key='invalid' WHERE id=?", id); err != nil {
+	if _, err := db.Exec("DROP TRIGGER reject_warning"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A malformed owner generation cannot identify an archived workspace.
+	selection := `[{"scope":"workspace","owner":1,"generation":"invalid","kind":"memory","name":"memory.md"}]`
+	if _, err := db.Exec("UPDATE tasks SET context_selection=? WHERE id=?", selection, id); err != nil {
+		t.Fatal(err)
+	}
+	requireFailure("invalid workspace context generation")
+	// A corrupt live owner row must not redirect a valid selection to the archive.
+	if _, err := db.Exec(`UPDATE tasks SET context_selection=json_set(context_selection, '$[0].generation',
+		(SELECT generation FROM workspace_context_owners WHERE owner_id=1)) WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE workspace_context_owners SET generation='invalid' WHERE owner_id=1"); err != nil {
+		t.Fatal(err)
+	}
+	requireFailure("invalid workspace context generation")
+
+	if _, err := db.Exec("UPDATE tasks SET context_key='(' || context_key || ')', context_selection='[]' WHERE id=?", id); err != nil {
 		t.Fatal(err)
 	}
 	requireFailure("invalid task context generation")

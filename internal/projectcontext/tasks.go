@@ -75,7 +75,7 @@ func (f *Folders) PrepareTaskWithWarning(ctx context.Context, db *sql.DB, id int
 	if err := json.Unmarshal([]byte(selection.String), &sources); err != nil {
 		return "", nil, err
 	}
-	if _, err := uuid.Parse(key.String); err != nil {
+	if err := uuid.Validate(key.String); err != nil {
 		return "", nil, fmt.Errorf("invalid task context generation: %w", err)
 	}
 	dir := f.taskDir(id, key.String)
@@ -223,7 +223,7 @@ func (f *Folders) Sweep(ctx context.Context, db *sql.DB) error {
 		if err := rows.Scan(&id, &key); err != nil {
 			return err
 		}
-		if _, err := uuid.Parse(key); err != nil {
+		if err := uuid.Validate(key); err != nil {
 			return fmt.Errorf("invalid discarded task context generation: %w", err)
 		}
 		generation := filepath.Dir(f.taskDir(id, key))
