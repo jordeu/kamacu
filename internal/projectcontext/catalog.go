@@ -197,17 +197,22 @@ type fileMetadata struct {
 	Description string
 }
 
-func metadata(path string, skill bool) (fileMetadata, bool, error) {
-	var meta fileMetadata
+func regularSourceFile(path string) (bool, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) {
-		return meta, false, nil
+		return false, nil
 	}
 	if err != nil {
-		return meta, false, err
+		return false, err
 	}
-	if !info.Mode().IsRegular() {
-		return meta, false, nil
+	return info.Mode().IsRegular(), nil
+}
+
+func metadata(path string, skill bool) (fileMetadata, bool, error) {
+	var meta fileMetadata
+	available, err := regularSourceFile(path)
+	if err != nil || !available {
+		return meta, false, err
 	}
 	file, err := os.Open(path)
 	if err != nil {
