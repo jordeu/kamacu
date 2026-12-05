@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/google/uuid"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -74,8 +75,17 @@ func (f *Folders) owner(ctx context.Context, tx *sql.Tx, scope string, id int64)
 
 func sourceGeneration(ctx context.Context, tx *sql.Tx, s Source) (string, error) {
 	var generation string
-	err := tx.QueryRowContext(ctx, "SELECT generation FROM "+s.Scope+"_context_owners WHERE owner_id=?", s.Owner).Scan(&generation)
-	return generation, err
+	if err := tx.QueryRowContext(ctx, "SELECT generation FROM "+s.Scope+"_context_owners WHERE owner_id=?", s.Owner).Scan(&generation); err != nil {
+		return "", err
+	}
+	return generation, validateOwnerGeneration(s.Scope, generation)
+}
+
+func validateOwnerGeneration(scope, generation string) error {
+	if err := uuid.Validate(generation); err != nil {
+		return fmt.Errorf("invalid %s context generation: %w", scope, err)
+	}
+	return nil
 }
 
 func (f *Folders) linkLiveOwner(s Source) error {
@@ -93,6 +103,9 @@ func (f *Folders) linkLiveOwner(s Source) error {
 // Rebuild even an existing alias if it points at a different owner. The database
 // generation chooses between live and archived sources on every launch.
 func (f *Folders) repairOwner(ctx context.Context, tx *sql.Tx, s Source) error {
+	if err := validateOwnerGeneration(s.Scope, s.Generation); err != nil {
+		return err
+	}
 	generation, err := sourceGeneration(ctx, tx, s)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -197,17 +210,22 @@ type fileMetadata struct {
 	Description string
 }
 
-func metadata(path string, skill bool) (fileMetadata, bool, error) {
-	var meta fileMetadata
+func regularSourceFile(path string) (bool, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) {
-		return meta, false, nil
+		return false, nil
 	}
 	if err != nil {
-		return meta, false, err
+		return false, err
 	}
-	if !info.Mode().IsRegular() {
-		return meta, false, nil
+	return info.Mode().IsRegular(), nil
+}
+
+func metadata(path string, skill bool) (fileMetadata, bool, error) {
+	var meta fileMetadata
+	available, err := regularSourceFile(path)
+	if err != nil || !available {
+		return meta, false, err
 	}
 	file, err := os.Open(path)
 	if err != nil {

@@ -42,10 +42,21 @@ func TestProjectContextOnStartAndResume(t *testing.T) {
 	if err := os.WriteFile(memory, []byte("original"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	skill := filepath.Join(base, "skills", "selected", "SKILL.md")
+	putGuidance(t, skill, "global skill")
+	globalMemory := filepath.Join(base, "memory.md")
+	putGuidance(t, globalMemory, "global memory")
 	dir, err := folders.PrepareTask(t.Context(), db, id)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.RemoveAll(filepath.Dir(skill)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(globalMemory); err != nil {
+		t.Fatal(err)
+	}
+	putGuidance(t, filepath.Join(folders.Directory(projectID), "skills", "selected", "SKILL.md"), "project skill")
 	stub := filepath.Join(base, "test-agent")
 	const script = `#!/bin/sh
 set -eu
@@ -65,7 +76,8 @@ exec sleep 60
 		return folders.PrepareTask(t.Context(), db, id)
 	}})
 	t.Setenv("KAMACU_PROJECT_CONTEXT", "wrong inherited directory")
-	for i, want := range []string{"original", "edited"} {
+	launch := func(resume bool, want string) sql.NullString {
+		t.Helper()
 		// Exercise per-launch provisioning, including a link removed between sessions.
 		if err := os.Remove(filepath.Join(dir, "skills", "find-project")); err != nil {
 			t.Fatal(err)
@@ -76,16 +88,49 @@ exec sleep 60
 		if err := os.WriteFile(record, nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		status, body := doJSON(t, "POST", srv.URL+"/api/sessions", map[string]any{"task_id": id, "kind": "agent", "resume": i > 0})
+		status, body := doJSON(t, "POST", srv.URL+"/api/sessions", map[string]any{"task_id": id, "kind": "agent", "resume": resume})
 		if status != 201 {
 			t.Fatal(status, body)
 		}
 		if got := readArgv(t, record); len(got) != 1 || got[0] != want {
 			t.Fatalf("read %q, want %s", got, want)
 		}
+		var warning sql.NullString
+		if err := db.QueryRow("SELECT context_error FROM tasks WHERE id=?", id).Scan(&warning); err != nil {
+			t.Fatal(err)
+		}
 		mgr.StopAllForTask(id)
 		seedTranscript(t, transcripts, claudeSessionIDFor(t, db, id).String)
+		return warning
 	}
+
+	skillLink := filepath.Join(dir, "skills", "selected")
+	memoryLink := filepath.Join(dir, "memory", "global.md")
+	skillWarning := fmt.Sprintf("unavailable global 0 skill %q at %s", "selected", skill)
+	memoryWarning := fmt.Sprintf("unavailable global 0 memory %q at %s", "memory.md", globalMemory)
+	if got := launch(false, "original"); got.String != memoryWarning+"\n"+skillWarning {
+		t.Fatalf("Start reported %q, want both missing sources", got.String)
+	}
+	for _, path := range []string{skillLink, memoryLink} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("missing source still linked at %s: %v", path, err)
+		}
+	}
+
+	putGuidance(t, globalMemory, "restored global memory")
+	if got := launch(true, "edited"); got.String != skillWarning {
+		t.Fatalf("Resume reported %q, want %q", got.String, skillWarning)
+	}
+	readGuidance(t, memoryLink, "restored global memory")
+	if _, err := os.Lstat(skillLink); !os.IsNotExist(err) {
+		t.Fatalf("missing skill still linked on Resume: %v", err)
+	}
+
+	putGuidance(t, skill, "restored global skill")
+	if got := launch(true, "edited again"); got.Valid {
+		t.Fatalf("warning after restore: %q", got.String)
+	}
+	readGuidance(t, filepath.Join(skillLink, "SKILL.md"), "restored global skill")
 }
 
 func TestProjectDeletionArchivesContextBeforeIDReuse(t *testing.T) {
@@ -432,8 +477,12 @@ func TestContextProvisionRetryAndMissingSource(t *testing.T) {
 	if err := os.Remove(memory); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.PrepareTask(t.Context(), db, id); err == nil || !strings.Contains(err.Error(), "global") {
-		t.Fatal(err)
+	_, warning, err := f.PrepareTaskWithWarning(t.Context(), db, id)
+	if err != nil || warning == nil || !strings.Contains(*warning, "global 0 memory") {
+		t.Fatal(warning, err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "memory", "global.md")); !os.IsNotExist(err) {
+		t.Fatalf("missing memory still linked: %v", err)
 	}
 	putGuidance(t, memory, "restored")
 	putGuidance(t, filepath.Join(home, "skills", "late", "SKILL.md"), "late")
@@ -449,6 +498,61 @@ func TestContextProvisionRetryAndMissingSource(t *testing.T) {
 	}
 	readGuidance(t, filepath.Join(dir, "memory", "global.md"), "restored")
 	taskCount(t, db, pid, 1)
+}
+
+func TestMissingSourceDoesNotMaskProvisioningFailure(t *testing.T) {
+	srv, db, f, home := contextServer(t)
+	pid := createProject(t, srv, gitRepoWithCommit(t))
+	memory := filepath.Join(home, "memory.md")
+	putGuidance(t, memory, "original")
+	id := taskID(t, createTask(t, srv, pid, "context failures"))
+	if err := os.Remove(memory); err != nil {
+		t.Fatal(err)
+	}
+	requireFailure := func(want string) {
+		t.Helper()
+		dir, err := f.PrepareTask(t.Context(), db, id)
+		if dir != "" || err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("PrepareTask returned (%q, %v), want failure containing %q", dir, err, want)
+		}
+	}
+
+	// Fail link repair after the missing memory has already been detected.
+	obstruction := filepath.Join(taskFolder(t, db, f, id), "skills", "obstruction", "child")
+	putGuidance(t, obstruction, "keep")
+	requireFailure("obstruction")
+	if err := os.RemoveAll(filepath.Dir(obstruction)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.Exec("CREATE TRIGGER reject_warning BEFORE UPDATE OF context_error ON tasks BEGIN SELECT RAISE(ABORT,'write failed'); END"); err != nil {
+		t.Fatal(err)
+	}
+	requireFailure("write failed")
+	if _, err := db.Exec("DROP TRIGGER reject_warning"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A malformed owner generation cannot identify an archived workspace.
+	selection := `[{"scope":"workspace","owner":1,"generation":"invalid","kind":"memory","name":"memory.md"}]`
+	if _, err := db.Exec("UPDATE tasks SET context_selection=? WHERE id=?", selection, id); err != nil {
+		t.Fatal(err)
+	}
+	requireFailure("invalid workspace context generation")
+	// A corrupt live owner row must not redirect a valid selection to the archive.
+	if _, err := db.Exec(`UPDATE tasks SET context_selection=json_set(context_selection, '$[0].generation',
+		(SELECT generation FROM workspace_context_owners WHERE owner_id=1)) WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE workspace_context_owners SET generation='invalid' WHERE owner_id=1"); err != nil {
+		t.Fatal(err)
+	}
+	requireFailure("invalid workspace context generation")
+
+	if _, err := db.Exec("UPDATE tasks SET context_key='(' || context_key || ')', context_selection='[]' WHERE id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	requireFailure("invalid task context generation")
 }
 
 func TestExplicitEmptyContextWithBrokenCatalog(t *testing.T) {

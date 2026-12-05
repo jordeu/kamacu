@@ -84,11 +84,12 @@ func (h *taskHandlers) prepareContext(ctx context.Context, t *Task) {
 	if h.folders == nil {
 		return
 	}
-	if _, err := h.folders.PrepareTask(context.WithoutCancel(ctx), h.db, t.ID); err != nil {
+	_, warning, err := h.folders.PrepareTaskWithWarning(context.WithoutCancel(ctx), h.db, t.ID)
+	if err != nil {
 		msg := err.Error()
 		t.ContextError = &msg
 	} else {
-		t.ContextError = nil
+		t.ContextError = warning
 	}
 }
 

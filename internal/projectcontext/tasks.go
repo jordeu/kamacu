@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/google/uuid"
 )
@@ -38,96 +39,118 @@ func (f *Folders) taskDir(id int64, key string) string {
 	return filepath.Join(f.root, "tasks", fmt.Sprint(id), key, "context")
 }
 
-// PrepareTask reconstructs only the saved links. The write transaction serializes
-// repair with deletion and the durable cleanup queue.
+// PrepareTask returns the directory that can be used to launch the agent.
 func (f *Folders) PrepareTask(ctx context.Context, db *sql.DB, id int64) (string, error) {
+	dir, _, err := f.PrepareTaskWithWarning(ctx, db, id)
+	return dir, err
+}
+
+// PrepareTaskWithWarning also returns the missing-source warning stored on the task.
+// The write transaction serializes repair with deletion and the durable cleanup queue.
+func (f *Folders) PrepareTaskWithWarning(ctx context.Context, db *sql.DB, id int64) (string, *string, error) {
 	unlock, err := f.LockArchive()
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer unlock()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer tx.Rollback()
 	var project int64
 	var key, selection sql.NullString
 	if err := tx.QueryRowContext(ctx, "SELECT project_id,context_key,context_selection FROM tasks WHERE id=?", id).Scan(&project, &key, &selection); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if !selection.Valid {
 		if err := f.Save(ctx, tx, id, project, nil); err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if err := tx.QueryRowContext(ctx, "SELECT context_key,context_selection FROM tasks WHERE id=?", id).Scan(&key, &selection); err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
 	var sources []Source
 	if err := json.Unmarshal([]byte(selection.String), &sources); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	if _, err := uuid.Parse(key.String); err != nil {
-		return "", fmt.Errorf("invalid task context generation: %w", err)
+	if err := uuid.Validate(key.String); err != nil {
+		return "", nil, fmt.Errorf("invalid task context generation: %w", err)
 	}
 	dir := f.taskDir(id, key.String)
-	provisionErr := f.repair(ctx, tx, dir, sources)
-	var message any
+	missing, provisionErr := f.repair(ctx, tx, dir, sources)
+	var message *string
 	if provisionErr != nil {
-		message = provisionErr.Error()
+		detail := provisionErr.Error()
+		message = &detail
+	} else if len(missing) > 0 {
+		detail := strings.Join(missing, "\n")
+		message = &detail
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET context_error=? WHERE id=?", message, id); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return dir, provisionErr
+	if provisionErr != nil {
+		return "", nil, provisionErr
+	}
+	if message != nil {
+		slog.Warn("task context sources unavailable", "task", id, "warning", *message)
+	}
+	return dir, message, nil
 }
 
-func (f *Folders) repair(ctx context.Context, tx *sql.Tx, dir string, sources []Source) error {
+func (f *Folders) repair(ctx context.Context, tx *sql.Tx, dir string, sources []Source) ([]string, error) {
 	if err := f.generatedDirectory(dir, true); err != nil {
-		return err
+		return nil, err
 	}
 	desired := map[string]map[string]string{"skills": {}, "memory": {}}
-	var missing []error
+	var missing []string
 	checked := map[string]bool{}
 	for _, s := range sources {
 		if s.Scope != "global" && !checked[s.Generation] {
 			checked[s.Generation] = true
 			if err := f.repairOwner(ctx, tx, s); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		target := f.target(s)
 		path := target
 		if s.Kind == "skill" {
-			desired["skills"][s.Name] = target
 			path = filepath.Join(target, "SKILL.md")
+		}
+		available, err := regularSourceFile(path)
+		if err != nil {
+			return nil, err
+		}
+		if !available {
+			missing = append(missing, fmt.Sprintf("unavailable %s %d %s %q at %s", s.Scope, s.Owner, s.Kind, s.Name, path))
+			continue
+		}
+		if s.Kind == "skill" {
+			desired["skills"][s.Name] = target
 		} else {
 			desired["memory"][s.Scope+".md"] = target
-		}
-		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() {
-			missing = append(missing, fmt.Errorf("unavailable %s %d %s %q at %s", s.Scope, s.Owner, s.Kind, s.Name, path))
 		}
 	}
 	for _, part := range []string{"skills", "memory"} {
 		sub := filepath.Join(dir, part)
 		if err := os.MkdirAll(sub, 0700); err != nil {
-			return err
+			return nil, err
 		}
 		info, err := os.Lstat(sub)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !info.IsDir() {
-			return fmt.Errorf("expected a directory at %s", sub)
+			return nil, fmt.Errorf("expected a directory at %s", sub)
 		}
 		entries, err := os.ReadDir(sub)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, e := range entries {
 			path := filepath.Join(sub, e.Name())
@@ -136,16 +159,16 @@ func (f *Folders) repair(ctx context.Context, tx *sql.Tx, dir string, sources []
 				continue
 			}
 			if err := os.Remove(path); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		for name, target := range desired[part] {
 			if err := ensureLink(target, filepath.Join(sub, name)); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return errors.Join(missing...)
+	return missing, nil
 }
 
 // Backfill runs before serving requests. Each transaction has its own completion
@@ -200,7 +223,7 @@ func (f *Folders) Sweep(ctx context.Context, db *sql.DB) error {
 		if err := rows.Scan(&id, &key); err != nil {
 			return err
 		}
-		if _, err := uuid.Parse(key); err != nil {
+		if err := uuid.Validate(key); err != nil {
 			return fmt.Errorf("invalid discarded task context generation: %w", err)
 		}
 		generation := filepath.Dir(f.taskDir(id, key))

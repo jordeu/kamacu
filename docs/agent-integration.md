@@ -93,9 +93,12 @@ Start and Resume pass the task folder to opted-in agents in
 global, workspace, project order. More specific guidance takes precedence.
 It discovers linked skills under `skills/`. Edits to selected sources are live.
 Adding a source changes the catalog for future tasks. Start and Resume repair
-links from the saved selection. If a source disappears or provisioning fails,
-the task exposes a `context_error`. Restore the source or correct the filesystem
-problem and start the same task again. Scratchpad, shell tabs and custom agents
+links from the saved selection. If a selected skill or memory disappears, the agent
+starts with the remaining links. The server logs a warning and the task’s
+`context_error` lists each unavailable source. Restoring a source at its saved
+location reinstates its link on the next Start or Resume. Once all sources are
+available, the warning clears. Errors that prevent provisioning the task folder
+still block launch. Scratchpad, shell tabs and custom agents
 receive no context variable.
 
 Startup installs the bundled `find-project` and `new-task` skills in the global
