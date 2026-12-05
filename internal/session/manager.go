@@ -352,7 +352,7 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 			)
 		} // end claude-engine branch (M001)
 		if opts.ProjectID > 0 && opts.TaskID > 0 && cfg.ProjectContext != nil {
-			path, err := cfg.ProjectContext(opts.ProjectID, opts.AgentEngine)
+			path, err := cfg.ProjectContext(opts.TaskID, opts.AgentEngine)
 			if err != nil {
 				return nil, fmt.Errorf("resolve project context: %w", err)
 			}
@@ -472,6 +472,7 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 
 	s := &Session{
 		id:              id,
+		projectID:       opts.ProjectID,
 		contextDir:      contextDir,
 		label:           label,
 		taskID:          opts.TaskID,
@@ -617,8 +618,8 @@ func (m *Manager) StopAllForTask(taskID int64) {
 }
 
 // StopUsingProjectContext retires processes that could follow a recycled project ID.
-func (m *Manager) StopUsingProjectContext(dir string) {
-	m.stopMatching(func(s *Session) bool { return s.contextDir != "" && s.contextDir == dir })
+func (m *Manager) StopUsingProjectContext(projectID int64) {
+	m.stopMatching(func(s *Session) bool { return s.contextDir != "" && s.projectID == projectID })
 }
 
 // StopAllForScope stops every RUNNING global-scope session concurrently and

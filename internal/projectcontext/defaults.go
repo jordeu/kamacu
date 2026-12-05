@@ -1,8 +1,10 @@
 package projectcontext
 
 import (
+	"crypto/sha256"
 	"embed"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,7 +44,12 @@ func (f *Folders) seedDefaultSkills() error {
 			continue
 		}
 		dest := filepath.Join(dir, "SKILL.md")
-		if _, err := os.Lstat(dest); err == nil {
+		if info, err := os.Lstat(dest); err == nil {
+			if entry.Name() == "new-task" && info.Mode().IsRegular() {
+				if err := upgradeNewTask(dest, info.Mode().Perm()); err != nil {
+					return err
+				}
+			}
 			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -95,4 +102,31 @@ func installDefault(dest string, content []byte) error {
 		return err
 	}
 	return nil
+}
+
+// Fingerprint of the bundled revision shipped before task-specific context.
+const previousNewTaskSHA256 = "e2e6ea2f6ceeab66cbd79e7c040cfabdf0ad66c4ce0a50367dc08c2d2dffb7d4"
+
+func upgradeNewTask(dest string, mode os.FileMode) error {
+	old, err := os.ReadFile(dest)
+	if err != nil {
+		return err
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(old)) != previousNewTaskSHA256 {
+		return nil
+	}
+	next, err := defaultSkills.ReadFile("defaults/new-task/SKILL.md")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(dest), ".kamacu-upgrade-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(next)
+	if err := errors.Join(err, tmp.Chmod(mode), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), dest)
 }

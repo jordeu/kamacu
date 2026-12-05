@@ -2,125 +2,12 @@ package projectcontext
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"kamacu/internal/store"
 )
-
-func TestSharedSkillsOnStartupAndLaunch(t *testing.T) {
-	home := t.TempDir()
-	dbPath := filepath.Join(home, "custom.db")
-	db, err := store.Open(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec("CREATE TABLE projects (id INTEGER PRIMARY KEY); INSERT INTO projects VALUES (1), (2)"); err != nil {
-		t.Fatal(err)
-	}
-	f, err := New(home, dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	library := filepath.Join(home, "skills")
-	if err := os.Mkdir(library, 0700); err != nil {
-		t.Fatal(err)
-	}
-	source := t.TempDir()
-	original := filepath.Join(source, "SKILL.md")
-	if err := os.WriteFile(original, []byte("first"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	shared := filepath.Join(library, "review")
-	if err := os.Symlink(source, shared); err != nil {
-		t.Fatal(err)
-	}
-	// Ignore ordinary files and incomplete or dangling entries in the library.
-	if err := os.WriteFile(filepath.Join(library, "README"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(source, "missing"), filepath.Join(library, "broken")); err != nil {
-		t.Fatal(err)
-	}
-
-	// An optional skill that cannot be resolved must not block usable skills or launch.
-	if err := os.Symlink("cyclic", filepath.Join(library, "cyclic")); err != nil {
-		t.Fatal(err)
-	}
-
-	ctx := context.Background()
-	if err := f.PrepareExisting(ctx, db); err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []int64{1, 2} {
-		dir := filepath.Join(f.Directory(id), "skills")
-		entries, err := os.ReadDir(dir)
-		if err != nil || len(entries) != 3 {
-			t.Fatalf("project %d skills: %v (%v)", id, entries, err)
-		}
-		target, err := os.Readlink(filepath.Join(dir, "review"))
-		if err != nil || target != shared {
-			t.Fatalf("project %d link = %q, %v", id, target, err)
-		}
-	}
-
-	if err := os.WriteFile(original, []byte("updated"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(f.Directory(1), "skills", "review")
-	if got, err := os.ReadFile(filepath.Join(link, "SKILL.md")); err != nil || string(got) != "updated" {
-		t.Fatalf("shared edit = %q, %v", got, err)
-	}
-
-	// A project can override one skill, while still picking up new shared skills.
-	if err := os.Remove(link); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(link, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(source, filepath.Join(library, "format")); err != nil {
-		t.Fatal(err)
-	}
-	if path, err := f.PrepareForLaunch(ctx, db, 1); err != nil || path != f.Directory(1) {
-		t.Fatal(path, err)
-	}
-	if info, err := os.Lstat(link); err != nil || !info.IsDir() {
-		t.Fatal("lost local override", err)
-	}
-	if _, err := os.Stat(filepath.Join(f.Directory(1), "skills", "format", "SKILL.md")); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.Remove(shared); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.PrepareForLaunch(ctx, db, 2); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat(filepath.Join(f.Directory(2), "skills", "review")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("retired link", err)
-	}
-	if err := os.RemoveAll(f.Directory(2)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.PrepareForLaunch(ctx, db, 2); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(f.Directory(2), "skills", "format", "SKILL.md")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.PrepareForLaunch(ctx, db, 3); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatal("nonexistent project", err)
-	}
-	if _, err := os.Stat(f.Directory(3)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("created nonexistent project folder", err)
-	}
-}
 
 func TestBootSeedsDefaultsWithoutProjectsAndPreservesEdits(t *testing.T) {
 	home := t.TempDir()
@@ -130,7 +17,7 @@ func TestBootSeedsDefaultsWithoutProjectsAndPreservesEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec("CREATE TABLE projects (id INTEGER PRIMARY KEY)"); err != nil {
+	if err := store.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
 	f, err := New(home, path)
@@ -168,21 +55,17 @@ func TestBootSeedsDefaultsWithoutProjectsAndPreservesEdits(t *testing.T) {
 	if err := os.Remove(filepath.Join(home, "skills", "new-task", "SKILL.md")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("INSERT INTO projects VALUES (1)"); err != nil {
+	if _, err := db.Exec("INSERT INTO projects(id,name,repo_path) VALUES(1,'demo','/demo')"); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.PrepareExisting(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	skills := filepath.Join(f.Directory(1), "skills")
+	skills := filepath.Join(home, "skills")
 	if got, err := os.ReadFile(filepath.Join(skills, "find-project", "SKILL.md")); err != nil || string(got) != "local instructions" {
 		t.Fatalf("project lost shared edits: %q, %v", got, err)
 	}
-	target, err := os.Readlink(filepath.Join(skills, "new-task"))
-	if err != nil || target != filepath.Join(home, "skills", "new-task") {
-		t.Fatalf("link to restored skill = %q, %v", target, err)
-	}
-	if _, err := os.Stat(filepath.Join(target, "SKILL.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(skills, "new-task", "SKILL.md")); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -245,5 +128,115 @@ func TestBootMigratesDirectorLinksAndPreservesOtherSources(t *testing.T) {
 	}
 	if target, err := os.Readlink(dir); err != nil || target != custom {
 		t.Fatalf("lost custom skill link: %q, %v", target, err)
+	}
+}
+
+func TestLegacyProjectCatalogAndBackfill(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "kamacu.db")
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO projects(id,name,repo_path) VALUES(1,'p','/p'),(2,'both','/both');INSERT INTO tasks(project_id,title,position) VALUES(1,'legacy',1)"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := New(home, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(path, s string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := f.Directory(1)
+	put(filepath.Join(project, "instructions.md"), "standing instructions")
+	// Model interruption between publishing memory and replacing the old name.
+	if err := os.Link(filepath.Join(project, "instructions.md"), filepath.Join(project, ".kamacu-migrating-instructions")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(project, "instructions.md"), filepath.Join(project, "memory.md")); err != nil {
+		t.Fatal(err)
+	}
+	put(filepath.Join(f.Directory(2), "instructions.md"), "old")
+	put(filepath.Join(f.Directory(2), "memory.md"), "new")
+	put(filepath.Join(project, "skills", "local", "SKILL.md"), "authored")
+	custom := t.TempDir()
+	put(filepath.Join(custom, "SKILL.md"), "custom")
+	if err := os.Symlink(custom, filepath.Join(project, "skills", "linked")); err != nil {
+		t.Fatal(err)
+	}
+	global := filepath.Join(home, "skills", "common")
+	put(filepath.Join(global, "SKILL.md"), "shared")
+	if err := os.Symlink(global, filepath.Join(project, "skills", "common")); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := f.PrepareExisting(t.Context(), db); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Backfill(t.Context(), db); err != nil {
+			t.Fatal(err)
+		}
+		put(filepath.Join(project, "skills", "later", "SKILL.md"), "future")
+	}
+	dir, err := f.PrepareTask(t.Context(), db, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "skills", "later")); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{filepath.Join(dir, "skills", "local", "SKILL.md"): "authored", filepath.Join(dir, "skills", "linked", "SKILL.md"): "custom", filepath.Join(dir, "memory", "project.md"): "standing instructions", filepath.Join(project, "instructions.md"): "standing instructions", filepath.Join(f.Directory(2), "instructions.md"): "old", filepath.Join(f.Directory(2), "memory.md"): "new"} {
+		if got, err := os.ReadFile(file); err != nil || string(got) != want {
+			t.Fatal(file, string(got), err)
+		}
+	}
+	if target, err := os.Readlink(filepath.Join(dir, "skills", "common")); err != nil || target != global {
+		t.Fatal(target, err)
+	}
+	if target, err := os.Readlink(filepath.Join(project, "skills", "common")); err != nil || target != global {
+		t.Fatal(target, err)
+	}
+}
+
+func TestBundledNewTaskUpgradePreservesCustomizations(t *testing.T) {
+	home := t.TempDir()
+	f := &Folders{root: home, sharedSkills: filepath.Join(home, "skills")}
+	dir := filepath.Join(f.sharedSkills, "new-task")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	previous, err := os.ReadFile("testdata/new-task-v1.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := defaultSkills.ReadFile("defaults/new-task/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "SKILL.md")
+	for _, test := range []struct{ initial, want string }{
+		{string(previous), string(next)},
+		{string(previous) + "\nCustom workflow", string(previous) + "\nCustom workflow"},
+	} {
+		if err := os.WriteFile(file, []byte(test.initial), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.seedDefaultSkills(); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(file); err != nil || string(got) != test.want {
+			t.Fatal("unexpected installed skill", err)
+		}
 	}
 }

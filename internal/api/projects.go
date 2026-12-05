@@ -1014,11 +1014,7 @@ func (b *projectRemovalBlocker) Error() string { return b.reason.Message }
 
 func (h *projectHandlers) archiveAndDelete(ctx context.Context, id int64, clone string, worktrees []managedTaskWorktree, force bool) (err error) {
 	if h.folders != nil {
-		var repo, created string
-		if err := h.db.QueryRowContext(ctx, "SELECT repo_path, created_at FROM projects WHERE id=?", id).Scan(&repo, &created); err != nil {
-			return err
-		}
-		pending, stageErr := h.folders.StageArchive(id, repo, created)
+		pending, stageErr := h.folders.StageProjectArchive(ctx, h.db, id)
 		if stageErr != nil {
 			return fmt.Errorf("archive project context: %w", stageErr)
 		}
@@ -1041,7 +1037,7 @@ func (h *projectHandlers) archiveAndDelete(ctx context.Context, id int64, clone 
 			return err
 		}
 	} else if h.folders != nil {
-		h.mgr.StopUsingProjectContext(h.folders.Directory(id))
+		h.mgr.StopUsingProjectContext(id)
 	}
 	return h.deleteProjectRows(ctx, id, clone)
 }

@@ -145,6 +145,9 @@ func (h *taskHandlers) importIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	existing, err := h.importedIssue(r.Context(), p, n)
 	if err == nil {
+		if existing.ContextError != nil {
+			h.prepareContext(r.Context(), &existing)
+		}
 		writeJSON(w, http.StatusOK, issueImportResult{Task: existing, AlreadyImported: true})
 		return
 	}
@@ -164,15 +167,18 @@ func (h *taskHandlers) importIssue(w http.ResponseWriter, r *http.Request) {
 	description += fmt.Sprintf("Imported from GitHub: %s", issue.URL)
 	// The unique index makes concurrent clicks/retries idempotent. Git work is
 	// performed only by the request that inserted the task, outside a transaction.
-	task, err := scanTask(h.db.QueryRowContext(r.Context(), `INSERT INTO tasks
+	task, err := h.insertTask(r.Context(), p.ID, nil, `INSERT INTO tasks
  (project_id,title,description,status,position,issue_repo,issue_number,issue_url,workspace_agent_id)
  VALUES (?,?,?,'todo',(SELECT COALESCE(MIN(position),2.0)-1.0 FROM tasks WHERE project_id=? AND status='todo' AND source='manual'),?,?,?,`+newTaskWorkspaceAgent+`)
- ON CONFLICT DO NOTHING RETURNING `+taskColumns, p.ID, strings.TrimSpace(issue.Title), description, p.ID, p.Repo, n, issue.URL, p.ID))
+ ON CONFLICT DO NOTHING RETURNING `+taskColumns, p.ID, strings.TrimSpace(issue.Title), description, p.ID, p.Repo, n, issue.URL, p.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		existing, err = h.importedIssue(r.Context(), p, n)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
+		}
+		if existing.ContextError != nil {
+			h.prepareContext(r.Context(), &existing)
 		}
 		writeJSON(w, http.StatusOK, issueImportResult{Task: existing, AlreadyImported: true})
 		return
