@@ -181,7 +181,7 @@ func (h *inboxHandlers) respond(ctx context.Context, req inbox.Response, guard i
 	var out inbox.Result
 	var err error
 	if guard == nil {
-		out, err = h.service.Answer(ctx, nil, req.ID, req.Revision, req.Answer, req.OptionID)
+		out, err = h.service.AnswerUser(ctx, req)
 	} else {
 		out, err = h.service.AnswerAutomatic(ctx, req, guard)
 	}

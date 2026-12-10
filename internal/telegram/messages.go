@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf16"
 
 	"kamacu/internal/inbox"
+	"kamacu/internal/inboxaction"
 )
 
 type button struct {
@@ -40,18 +42,16 @@ func makeCard(q inbox.Question) card {
 		}
 	}
 	c := card{text: strings.Join(parts, "\n\n")}
-	// GitHub notification answers (even plain text) can queue work. Only
-	// conversational agent replies and displayed single-select choices are remote.
-	available := q.Origin == "observer" && q.Reason != "operational_failure" && q.DeliveryStatus != "uncertain" && !q.Hidden
-	completion := available && q.Kind == "completion"
-	c.write = completion
-	conversation := available && q.Kind == "question"
-	if conversation && (q.DeliveryMode == "text" || q.DeliveryMode == "claude_question") {
-		c.write = q.DeliveryMode == "text"
-		for i, o := range q.Options {
-			if o.Action == nil && o.ID != "" && strings.TrimSpace(o.Label) != "" {
-				c.buttons = append(c.buttons, []button{{Text: o.Label, Data: strconv.Itoa(i), OptionID: o.ID}})
-			}
+	available := !q.Hidden && q.Reason != "operational_failure" && q.DeliveryStatus != "uncertain"
+	observer := available && q.Origin == "observer"
+	completion := observer && q.Kind == "completion"
+	conversation := observer && q.Kind == "question" && (q.DeliveryMode == "text" || q.DeliveryMode == "claude_question")
+	review := available && q.Origin == "notification" && q.Kind == "question" && slices.ContainsFunc(q.Options, func(o inbox.Option) bool { return onlyActionKind(o, "start_reviews") })
+	c.write = completion || (conversation && q.DeliveryMode == "text")
+	for i, o := range q.Options {
+		allowed := conversation && o.Action == nil || review && (onlyActionKind(o, "start_reviews") || onlyActionKind(o, "ignore"))
+		if allowed && o.ID != "" && strings.TrimSpace(o.Label) != "" {
+			c.buttons = append(c.buttons, []button{{Text: o.Label, Data: strconv.Itoa(i), OptionID: o.ID}})
 		}
 	}
 	switch {
@@ -59,6 +59,11 @@ func makeCard(q inbox.Question) card {
 		c.text += "\n\nReply to follow up with the agent. Move the task or close the session in Kamacu."
 	case c.write:
 		c.text += "\n\nReply to this message to answer."
+	case review && len(c.buttons) > 0:
+		c.text += "\n\nChoose which PRs to review below."
+		if len(c.buttons) < len(q.Options) {
+			c.text += " Open the Kamacu inbox for the other choices."
+		}
 	case len(c.buttons) > 0:
 		c.text += "\n\nChoose an answer below."
 	default:
@@ -79,6 +84,12 @@ func makeCard(q inbox.Question) card {
 		return card{text: b.String() + "…\n\nRead the full message and respond in Kamacu."}
 	}
 	return c
+}
+
+// A review button can cover multiple PRs or projects. Check every saved
+// operation so a mixed sequence cannot authorize unrelated work from Telegram.
+func onlyActionKind(o inbox.Option, kind string) bool {
+	return o.Action != nil && o.Action.Validate() == nil && !slices.ContainsFunc(o.Action.Actions, func(a inboxaction.Action) bool { return a.Kind != kind })
 }
 
 func utf16Length(text string) int {
@@ -299,9 +310,22 @@ func (s *Service) answer(ctx context.Context, u update, target int64) (string, e
 		}
 		req.Answer = u.Message.Text
 	}
+	// Snoozing and restoring an item replaces its Telegram message without
+	// changing the inbox revision. Recheck the binding when the answer commits.
+	req.CheckCurrent = func(tx *sql.Tx) error {
+		var current int
+		return tx.QueryRowContext(ctx, `SELECT 1 FROM telegram_messages
+			WHERE question_id=? AND revision=? AND message_id=?`, q.ID, q.Revision, target).Scan(&current)
+	}
 	out, err := s.respond(ctx, req, nil)
+	if out.Outcome == "accepted" && q.Origin == "notification" {
+		return "Choice queued in Kamacu.", nil
+	}
 	if out.Outcome == "accepted" && err != nil {
 		return "Answer saved. Terminal delivery is uncertain. Check the terminal before sending anything else.", nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return stale, nil
 	}
 	if err != nil {
 		return "Kamacu could not submit this answer. Check the inbox before trying again.", nil

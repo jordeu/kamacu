@@ -102,8 +102,15 @@ Newly visible Pending items appear while the Kamacu server is running, even
 with the browser closed. The integration uses outbound HTTPS long polling.
 It sends the item’s title, question, and explanation to a Telegram cloud chat.
 Reply directly to a question or tap a displayed answer. New revisions get a
-fresh message. You can reply to completed work with a follow-up. Session closure,
-board moves, GitHub notification work, native permission dialogs, and oversized
+fresh message. GitHub review requests show the same saved review choices as
+the web inbox, including individual PRs, grouped reviews, and the option to
+leave the updates alone when offered. Tapping a review choice queues the
+selected PRs for Kamacu’s usual review workflow. On upgrade, a previously
+delivered review request that is still pending gets a fresh message with
+its review buttons. Use the new copy.
+
+You can reply to completed work with a follow-up. Session closure,
+board moves, other GitHub workflow actions, native permission dialogs, and oversized
 questions direct you to Kamacu. Check the bot’s acknowledgement
 before assuming an answer reached Kamacu. Telegram retains incoming updates
 for up to 24 hours. If Telegram receives a notification but its confirmation
