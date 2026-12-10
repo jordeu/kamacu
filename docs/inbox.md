@@ -90,6 +90,39 @@ returns to the pending queue can notify again. In browsers with Web Locks, one
 tab handles delivery and another takes over when it closes. Changing the setting
 in one tab also updates other open tabs.
 
+## Telegram inbox
+
+In **Settings → Workspace → Telegram inbox**, paste the token for a dedicated
+bot created with [BotFather](https://t.me/BotFather), then turn on **Send inbox
+messages to Telegram**. Choose **Pair in Telegram** and press **Start** in
+your private chat. The link is single-use, expires after ten minutes, and
+grants its holder access to future inbox items. Keep it private.
+
+Newly visible Pending items appear while the Kamacu server is running, even
+with the browser closed. The integration uses outbound HTTPS long polling.
+It sends the item’s title, question, and explanation to a Telegram cloud chat.
+Reply directly to a question or tap a displayed answer. New revisions get a
+fresh message. You can reply to completed work with a follow-up. Session closure,
+board moves, GitHub notification work, native permission dialogs, and oversized
+questions direct you to Kamacu. Check the bot’s acknowledgement
+before assuming an answer reached Kamacu. Telegram retains incoming updates
+for up to 24 hours. If Telegram receives a notification but its confirmation
+is lost, a retry can produce a second copy. Reply to the latest copy.
+If Telegram rejects an individual item, Settings shows the delivery issue.
+Kamacu retries that item after five minutes and continues sending later items.
+
+Answering in the web inbox cancels any queued Telegram delivery for that
+question. A notification already being sent may still arrive, and a delivered
+copy stays visible. Late replies receive a notice that the item is no longer
+pending.
+
+Turn off the switch to pause both sending and answering immediately. Turning it
+back on keeps your pairing and starts with newly visible items. Old Telegram
+messages cannot be used to submit answers after a pause. **Disconnect and
+forget bot** also removes the pairing and the owner-only token file beside
+the instance database. To rotate a token, disconnect, revoke the token in
+BotFather, and pair again.
+
 ## Catch up
 
 Choose **Catch up** in the inbox sidebar (including its collapsed rail) or on the

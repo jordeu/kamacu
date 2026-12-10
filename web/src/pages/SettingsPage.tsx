@@ -11,6 +11,7 @@ import { AgentSettings } from "@/components/settings/AgentSettings";
 import { SettingsField } from "@/components/settings/SettingsField";
 import { WorktreeCleanupSection } from "@/components/settings/WorktreeCleanupSection";
 import { NotificationsSection } from "@/components/settings/NotificationsSection";
+import { TelegramSection } from "@/components/settings/TelegramSection";
 import { BrowserNotificationsSection } from "@/components/settings/BrowserNotificationsSection";
 import { CustomPromptsSection } from "@/components/settings/CustomPromptsSection";
 
@@ -191,6 +192,7 @@ export default function SettingsPage() {
             <TabsContent value="workspace" forceMount hidden={activeGroup !== "workspace"} className="space-y-6">
               <p className="text-sm text-muted-foreground">{SETTINGS_GROUPS.find(group => group.id === "workspace")?.description}</p>
               <BrowserNotificationsSection settings={settings} />
+              <TelegramSection active={activeGroup === "workspace"} />
               <section className="flex flex-col gap-3">
                 <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{`Worktrees`}</h2>
                 <SettingsField
