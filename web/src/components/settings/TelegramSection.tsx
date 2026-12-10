@@ -48,7 +48,7 @@ export function TelegramSection({ active }: { active: boolean }) {
 
   return <section className="flex flex-col gap-3" aria-labelledby="telegram-heading">
     <h2 id="telegram-heading" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Telegram inbox</h2>
-    <p className="text-xs text-muted-foreground">Share each new inbox item’s title, question, and explanation in one private Telegram chat. Reply to agent questions from your phone.</p>
+    <p className="text-xs text-muted-foreground">Share each new inbox item’s title, question, and explanation in one private Telegram chat. Answer agent questions and start PR reviews from your phone.</p>
     {st && <>
       {!st.bot && <div className="space-y-2">
         <label htmlFor="telegram-token" className="text-sm font-medium">Bot token</label>

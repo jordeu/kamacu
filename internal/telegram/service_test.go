@@ -37,7 +37,7 @@ func TestInboxRoundTrip(t *testing.T) {
 	submits := 0
 	respond := func(ctx context.Context, r inbox.Response, _ inbox.AnswerGuard) (inbox.Result, error) {
 		submits++
-		return questions.Answer(ctx, nil, r.ID, r.Revision, r.Answer, r.OptionID)
+		return questions.AnswerUser(ctx, r)
 	}
 
 	// Step both workers deterministically. All Telegram methods, including

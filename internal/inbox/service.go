@@ -478,12 +478,11 @@ func (s *Service) Wait(ctx context.Context, who Identity, id string, wait time.D
 // Answer is shared by the browser and the session-reporting tool. nil identity
 // means browser; browser callers must supply the revision rendered with the form.
 func (s *Service) Answer(ctx context.Context, who *Identity, id string, revision int64, answer, optionID string) (Result, error) {
-	return s.answer(ctx, who, id, revision, answer, optionID, nil)
+	return s.answer(ctx, who, Response{ID: id, Revision: revision, Answer: answer, OptionID: optionID}, "inbox")
 }
 
 // AnswerGuard runs in the answer transaction, before any task move or queued
-// notification action. It records automatic authorization and rejects edits
-// made while the model was working.
+// notification action.
 type AnswerGuard func(*sql.Tx) error
 
 type Response struct {
@@ -491,17 +490,25 @@ type Response struct {
 	Revision int64  `json:"revision"`
 	Answer   string `json:"answer"`
 	OptionID string `json:"option_id"`
+	// CheckCurrent verifies that a user reply still belongs to the displayed message.
+	CheckCurrent AnswerGuard `json:"-"`
 }
 type Responder func(context.Context, Response, AnswerGuard) (Result, error)
+
+func (s *Service) AnswerUser(ctx context.Context, req Response) (Result, error) {
+	return s.answer(ctx, nil, req, "inbox")
+}
 
 func (s *Service) AnswerAutomatic(ctx context.Context, req Response, guard AnswerGuard) (Result, error) {
 	if guard == nil {
 		return Result{}, ErrInvalid
 	}
-	return s.answer(ctx, nil, req.ID, req.Revision, req.Answer, req.OptionID, guard)
+	req.CheckCurrent = guard
+	return s.answer(ctx, nil, req, "inbox_agent")
 }
 
-func (s *Service) answer(ctx context.Context, who *Identity, id string, revision int64, answer, optionID string, guard AnswerGuard) (Result, error) {
+func (s *Service) answer(ctx context.Context, who *Identity, req Response, source string) (Result, error) {
+	id, revision, answer, optionID := req.ID, req.Revision, req.Answer, req.OptionID
 	s.mu.Lock()
 	var afterCommit func()
 	defer func() {
@@ -532,7 +539,7 @@ func (s *Service) answer(ctx context.Context, who *Identity, id string, revision
 	if q.AnswerSource == "inbox_agent" && q.DeliveryStatus == "uncertain" {
 		return Result{}, fmt.Errorf("%w: automatic delivery is uncertain; inspect the terminal before sending new instructions", ErrConflict)
 	}
-	if guard == nil {
+	if source != "inbox_agent" {
 		var publishing bool
 		if err := s.db.QueryRowContext(ctx, `SELECT publishing FROM inbox_questions WHERE id=?`, q.ID).Scan(&publishing); err != nil {
 			return Result{}, err
@@ -583,10 +590,6 @@ func (s *Service) answer(ctx context.Context, who *Identity, id string, revision
 			}
 		}
 	}
-	source := "inbox"
-	if guard != nil {
-		source = "inbox_agent"
-	}
 	var ack any
 	if who != nil {
 		source = "session"
@@ -633,10 +636,10 @@ func (s *Service) answer(ctx context.Context, who *Identity, id string, revision
 			return moveErr
 		}
 	}
-	if guard != nil {
+	if req.CheckCurrent != nil {
 		original := before
 		before = func(tx *sql.Tx) error {
-			if err := guard(tx); err != nil {
+			if err := req.CheckCurrent(tx); err != nil {
 				return err
 			}
 			if original != nil {
