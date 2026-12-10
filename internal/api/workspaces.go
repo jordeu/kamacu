@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"kamacu/internal/projectcontext"
 )
 
 // BackfillWorkspaces guarantees the WSDATA-02 invariant at startup, mirroring
@@ -71,7 +73,10 @@ func scanWorkspace(row interface{ Scan(...any) error }) (Workspace, error) {
 // workspaceHandlers is the /api/workspaces CRUD surface (D-16), mirroring the
 // db-only settingsHandlers shape. Every query uses ? placeholders (T-26-01);
 // store.go's SetMaxOpenConns(1) serializes the writes.
-type workspaceHandlers struct{ db *sql.DB }
+type workspaceHandlers struct {
+	db      *sql.DB
+	folders *projectcontext.Folders
+}
 
 // list handles GET /api/workspaces — every workspace, name-sorted
 // (COLLATE NOCASE), returned as a JSON array (never nil, WSNAV-01).
@@ -123,10 +128,34 @@ func (h *workspaceHandlers) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	ws, err := scanWorkspace(h.db.QueryRow(
+	if h.folders != nil {
+		unlock, err := h.folders.LockArchive()
+		if err != nil {
+			writeError(w, 500, err.Error())
+			return
+		}
+		defer unlock()
+	}
+	tx, err := h.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	defer tx.Rollback()
+	ws, err := scanWorkspace(tx.QueryRowContext(r.Context(),
 		`INSERT INTO workspaces (name) VALUES (?) RETURNING `+workspaceColumns, name))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if h.folders != nil {
+		if err := h.folders.EnsureWorkspace(ws.ID); err != nil {
+			writeError(w, 500, err.Error())
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, 500, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusCreated, ws)
@@ -233,7 +262,12 @@ func (h *workspaceHandlers) delete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, fmt.Sprintf("move or remove its %d project(s) first", n))
 		return
 	}
-	res, err := h.db.Exec(`DELETE FROM workspaces WHERE id = ?`, id)
+	var res sql.Result
+	if h.folders != nil {
+		res, err = h.folders.DeleteWorkspace(r.Context(), h.db, id)
+	} else {
+		res, err = h.db.Exec(`DELETE FROM workspaces WHERE id = ?`, id)
+	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

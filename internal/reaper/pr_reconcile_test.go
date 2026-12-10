@@ -17,6 +17,7 @@ import (
 	"strings"
 	"testing"
 
+	"kamacu/internal/projectcontext"
 	"kamacu/internal/session"
 	"kamacu/internal/tmux"
 	"kamacu/internal/worktree"
@@ -171,7 +172,24 @@ func TestReconcileMergedCleanRemovesAndDeletes(t *testing.T) {
 	insertPRTask(t, db, 1, fx.prN, fx.wtPath)
 
 	spy := &spyPRState{states: map[string]string{prKey(fx.repoDir, fx.prN): "MERGED"}}
-	newReconciler(db, spy).reconcilePRsOnce(context.Background())
+	var dbPath string
+	if err := db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&dbPath); err != nil {
+		t.Fatal(err)
+	}
+	folders, err := projectcontext.New(t.TempDir(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := folders.PrepareTask(t.Context(), db, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reaper := newReconciler(db, spy)
+	reaper.folders = folders
+	reaper.reconcilePRsOnce(t.Context())
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal(dir, err)
+	}
 
 	if _, err := os.Stat(fx.wtPath); !os.IsNotExist(err) {
 		t.Errorf("worktree still present after clean MERGED reconcile: stat err=%v", err)
@@ -373,5 +391,41 @@ func TestCleanupDoneWorktrees(t *testing.T) {
 				t.Fatalf("pointer valid=%v, dirty=%v", path.Valid, dirty)
 			}
 		})
+	}
+}
+
+type prStateFunc func(context.Context, string, int) (string, error)
+
+func (fn prStateFunc) PRState(ctx context.Context, repo string, number int) (string, error) {
+	return fn(ctx, repo, number)
+}
+
+func TestPRCleanupSkipsReusedTaskID(t *testing.T) {
+	db := newReaperDB(t)
+	fx := makePRFixture(t, 42)
+	linkProjectRepo(t, db, fx.repoDir)
+	insertPRTask(t, db, 1, fx.prN, fx.wtPath)
+	if _, err := db.Exec("UPDATE tasks SET context_key=lower(hex(randomblob(16))) WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	// Reopen the same review with the same numeric ID and worktree while the
+	// previous review's PR state is in flight. Only the generation differs.
+	r := newReconciler(db, &spyPRState{})
+	r.pr = prStateFunc(func(context.Context, string, int) (string, error) {
+		if _, err := db.Exec("DELETE FROM tasks WHERE id=1"); err != nil {
+			t.Fatal(err)
+		}
+		insertPRTask(t, db, 1, fx.prN, fx.wtPath)
+		if _, err := db.Exec("UPDATE tasks SET context_key=lower(hex(randomblob(16))) WHERE id=1"); err != nil {
+			t.Fatal(err)
+		}
+		return "CLOSED", nil
+	})
+	r.reconcilePRsOnce(t.Context())
+	if n := countTasks(t, db, 1); n != 1 {
+		t.Fatal("replacement task deleted")
+	}
+	if _, err := os.Stat(fx.wtPath); err != nil {
+		t.Fatal("replacement worktree removed", err)
 	}
 }

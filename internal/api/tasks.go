@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"kamacu/internal/projectcontext"
 	"kamacu/internal/session"
 	"kamacu/internal/settings"
 	"kamacu/internal/store"
@@ -26,7 +27,8 @@ import (
 // (D-26): worktree_path set → active; worktree_error set → failed (Retry);
 // both NULL → absent ("Create worktree"). No status enum.
 type Task struct {
-	WorkspaceAgentID *int64 `json:"workspace_agent_id"`
+	ContextError     *string `json:"context_error,omitempty"`
+	WorkspaceAgentID *int64  `json:"workspace_agent_id"`
 
 	AgentID       *int64              `json:"agent_id"`
 	Model         string              `json:"model"`
@@ -67,13 +69,14 @@ var validStatuses = map[string]bool{
 }
 
 type taskHandlers struct {
+	folders    *projectcontext.Folders
 	db         *sql.DB
 	wt         *worktree.Service
 	mgr        *session.Manager
 	tmuxClient tmux.Client
 }
 
-const taskColumns = `id, project_id, title, description, status, position, created_at, updated_at, branch, worktree_path, worktree_error, source, pr_number, pr_base_ref, issue_repo, issue_number, issue_url, recurrent, snoozed_until, snoozed_from, agent_id, model, workspace_agent_id`
+const taskColumns = `id, project_id, title, description, status, position, created_at, updated_at, branch, worktree_path, worktree_error, source, pr_number, pr_base_ref, issue_repo, issue_number, issue_url, recurrent, snoozed_until, snoozed_from, agent_id, model, workspace_agent_id, context_error`
 
 // Select the inherited agent in the INSERT so it reflects the configuration
 // at creation time. Projects with a pinned agent retain their existing behavior.
@@ -87,7 +90,7 @@ func scanTask(row interface{ Scan(...any) error }, extraColumns ...any) (Task, e
 		&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Position, &t.CreatedAt, &t.UpdatedAt,
 		&t.Branch, &t.WorktreePath, &t.WorktreeError, &t.Source, &t.PRNumber, &t.PRBaseRef,
 		&t.IssueRepo, &t.IssueNumber, &t.IssueURL, &t.Recurrent, &t.SnoozedUntil, &t.SnoozedFrom,
-		&t.AgentID, &t.Model, &t.WorkspaceAgentID,
+		&t.AgentID, &t.Model, &t.WorkspaceAgentID, &t.ContextError,
 	}
 	err := row.Scan(append(destinations, extraColumns...)...)
 	return t, err
@@ -340,14 +343,22 @@ func (h *taskHandlers) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		AgentID     *int64 `json:"agent_id"`
-		Model       string `json:"model"`
-		Title       string `json:"title"`
-		Description string `json:"description"`
+		Context     json.RawMessage `json:"context"`
+		AgentID     *int64          `json:"agent_id"`
+		Model       string          `json:"model"`
+		Title       string          `json:"title"`
+		Description string          `json:"description"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
+	}
+	var contextIDs []string
+	if req.Context != nil {
+		if err := json.Unmarshal(req.Context, &contextIDs); err != nil || contextIDs == nil {
+			writeError(w, http.StatusBadRequest, "context must be an array of catalog IDs")
+			return
+		}
 	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {
@@ -374,13 +385,17 @@ func (h *taskHandlers) create(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	t, err := scanTask(h.db.QueryRow(
+	t, err := h.insertTask(r.Context(), pid, contextIDs,
 		`INSERT INTO tasks (project_id, title, description, agent_id, model, workspace_agent_id, status, position)
 		 VALUES (?, ?, ?, ?, ?, `+newTaskWorkspaceAgent+`, 'todo',
 		   (SELECT COALESCE(MIN(position), 2.0) - 1.0 FROM tasks WHERE project_id = ? AND status = 'todo' AND source = 'manual'))
-		 RETURNING `+taskColumns, pid, title, req.Description, agentID, model, pid, pid))
+		 RETURNING `+taskColumns, pid, title, req.Description, agentID, model, pid, pid)
+	if errors.Is(err, projectcontext.ErrSelection) {
+		writeError(w, 400, err.Error())
+		return
+	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, 500, err.Error())
 		return
 	}
 	// GIT-01: provision synchronously (30s cap). ALWAYS 201 with the task —
@@ -793,6 +808,17 @@ func (h *taskHandlers) delete(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	unlock := h.mgr.LockTaskLifecycle(id)
+	defer unlock()
+	// Use the same cross-server lock as task creation and archive cleanup.
+	if h.folders != nil {
+		unlockContext, err := h.folders.LockArchive()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		defer unlockContext()
+	}
 	h.mgr.StopAllForTask(id)
 	// Kill the task's live tmux sessions BEFORE deleting its rows (D-93).
 	// StopAllForTask only reaches in-memory sessions; a detached tmux survivor
@@ -880,15 +906,16 @@ func (h *taskHandlers) persistTaskMove(ctx context.Context, tx *sql.Tx, id int64
 	var repoPath string
 	var managed bool
 	if status == "done" && previousStatus != "done" && recurrent && !spawned {
-		// Copy only content and conversation identities. Everything else gets
+		// Copy content, conversation identities and the resolved context. Other fields get
 		// normal new-task defaults, including a fresh worktree after commit.
 		successor, err = scanTask(tx.QueryRowContext(ctx, `
 			INSERT INTO tasks (project_id, title, description, position, recurrent, workspace_agent_id,
-			                   claude_session_id, opencode_session_id, codex_session_id)
+			                   context_selection, context_key, context_error, claude_session_id, opencode_session_id, codex_session_id)
 			SELECT project_id, title, description,
 			       (SELECT COALESCE(MIN(position), 2.0) - 1.0 FROM tasks
 			        WHERE project_id = ? AND status = 'todo' AND source = 'manual'),
-			       1, `+newTaskWorkspaceAgent+`, claude_session_id, opencode_session_id, codex_session_id
+			       1, `+newTaskWorkspaceAgent+`, context_selection, lower(hex(randomblob(16))),
+                   CASE WHEN context_selection IS NOT NULL THEN 'Context provisioning pending' END, claude_session_id, opencode_session_id, codex_session_id
 			FROM tasks WHERE id = ? RETURNING `+taskColumns, projectID, projectID, id))
 		if err != nil {
 			return Task{}, nil, err
@@ -908,7 +935,10 @@ func (h *taskHandlers) persistTaskMove(ctx context.Context, tx *sql.Tx, id int64
 	}
 	var afterCommit func()
 	if successor.ID != 0 {
-		afterCommit = func() { provisionWorktree(ctx, h.db, h.wt, successor.ID, successor.Title, repoPath, managed) }
+		afterCommit = func() {
+			h.prepareContext(ctx, &successor)
+			provisionWorktree(ctx, h.db, h.wt, successor.ID, successor.Title, repoPath, managed)
+		}
 	}
 	return t, afterCommit, nil
 }

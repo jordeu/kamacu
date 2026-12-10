@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"kamacu/internal/api"
+	"kamacu/internal/projectcontext"
 	"kamacu/internal/session"
 	"kamacu/internal/settings"
 	"kamacu/internal/tmux"
@@ -69,8 +70,9 @@ type PRStateGetter interface {
 // Reaper scans for expired Done tasks and stops their sessions, and (when the
 // PR pass is wired via NewWithPR) reconciles merged/closed PR worktrees.
 type Reaper struct {
-	db  *sql.DB
-	mgr SessionStopper
+	folders *projectcontext.Folders
+	db      *sql.DB
+	mgr     SessionStopper
 	// sessionMgr is the concrete manager the shared CleanupWorktreeGated helper
 	// requires (it takes *session.Manager, not the SessionStopper interface).
 	// New (Done-TTL only) leaves it nil; NewWithPR sets it to the same manager
@@ -100,8 +102,12 @@ func New(db *sql.DB, mgr SessionStopper) *Reaper {
 // merged/closed PR reconcile pass (13-02). mgr is stored as BOTH the
 // SessionStopper interface (Done-TTL pass) and the concrete *session.Manager
 // (the shared CleanupWorktreeGated helper). wt/tmuxClient/pr drive the PR pass.
-func NewWithPR(db *sql.DB, mgr *session.Manager, wt *worktree.Service, tmuxClient tmux.Client, pr PRStateGetter) *Reaper {
-	return &Reaper{
+func NewWithPR(db *sql.DB, mgr *session.Manager, wt *worktree.Service, tmuxClient tmux.Client, pr PRStateGetter, folders ...*projectcontext.Folders) *Reaper {
+	var f *projectcontext.Folders
+	if len(folders) > 0 {
+		f = folders[0]
+	}
+	return &Reaper{folders: f,
 		db:         db,
 		mgr:        mgr,
 		sessionMgr: mgr,
@@ -206,6 +212,15 @@ func (r *Reaper) reapOnce(ctx context.Context) {
 	}
 }
 
+type prCleanupTask struct {
+	id         int64
+	n          int64
+	wtPath     string
+	repo       string
+	repoDir    string
+	generation sql.NullString
+}
+
 // reconcilePRsOnce is the reaper's SECOND pass (D-01): for every
 // source='github_pr' task that still owns a worktree, read the PR's state and,
 // if it is MERGED or CLOSED, attempt a conservative gated auto-removal (D-05),
@@ -227,7 +242,7 @@ func (r *Reaper) reconcilePRsOnce(ctx context.Context) {
 		return // PR pass not wired (Done-TTL-only construction / tests)
 	}
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT t.id, t.pr_number, t.worktree_path, p.github_repo, p.repo_path
+		`SELECT t.id, t.pr_number, t.worktree_path, p.github_repo, p.repo_path, t.context_key
 		   FROM tasks t JOIN projects p ON p.id = t.project_id
 		  WHERE t.source = 'github_pr'
 		    AND t.worktree_path IS NOT NULL
@@ -236,18 +251,11 @@ func (r *Reaper) reconcilePRsOnce(ctx context.Context) {
 		slog.Warn("reaper: querying PR review tasks", "error", err)
 		return
 	}
-	type prTask struct {
-		id      int64
-		n       int64
-		wtPath  string
-		repo    string
-		repoDir string
-	}
-	var tasks []prTask
+	var tasks []prCleanupTask
 	for rows.Next() {
-		var t prTask
+		var t prCleanupTask
 		var n sql.NullInt64
-		if err := rows.Scan(&t.id, &n, &t.wtPath, &t.repo, &t.repoDir); err != nil {
+		if err := rows.Scan(&t.id, &n, &t.wtPath, &t.repo, &t.repoDir, &t.generation); err != nil {
 			slog.Warn("reaper: scanning PR task", "error", err)
 			continue
 		}
@@ -312,37 +320,73 @@ func (r *Reaper) reconcilePRsOnce(ctx context.Context) {
 			slog.Info("reaper: skip PR cleanup — stash present", "task", t.id, "pr", t.n)
 			continue
 		}
-		// Gate d (sessions) is enforced INSIDE CleanupWorktreeGated via the
-		// session count + stopSessions=false. Compute the count + live tmux the
-		// same way worktreeHandlers does.
-		sessionCount := r.runningSessions(t.id) + r.extraLiveTmux(ctx, t.id)
-		live := r.liveTmuxNames(ctx, t.id)
-
-		removed, reason, cerr := api.CleanupWorktreeGated(
-			ctx, r.db, r.wt, r.sessionMgr, r.tmuxClient, live,
-			t.id, t.repoDir, t.wtPath, sessionCount,
-			false /*stopSessions*/, false /*force*/)
-		if cerr != nil {
-			slog.Warn("reaper: PR worktree cleanup", "task", t.id, "error", cerr)
-			continue
-		}
-		if !removed {
-			slog.Info("reaper: skip PR cleanup — gate", "task", t.id, "pr", t.n, "reason", reason)
-			continue
-		}
-
-		// D-07: auto-cleanup DELETES the row. FK order (Pitfall 3): the helper
-		// already killed sessions; clear tmux_sessions rows BEFORE tasks (no
-		// CASCADE, FKs ON). Mirror taskHandlers.delete.
-		if _, derr := r.db.ExecContext(ctx, `DELETE FROM tmux_sessions WHERE task_id = ?`, t.id); derr != nil {
-			slog.Warn("reaper: deleting tmux_sessions rows", "task", t.id, "error", derr)
-		}
-		if _, derr := r.db.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, t.id); derr != nil {
-			slog.Warn("reaper: deleting PR task row", "task", t.id, "error", derr)
-			continue
-		}
-		slog.Info("reaped merged/closed PR worktree", "task", t.id, "pr", t.n, "state", state)
+		r.removeClosedReview(ctx, t, state)
 	}
+}
+
+// GitHub and git checks run outside the launch locks. Revalidate their snapshot
+// under the same locks used by project deletion, task deletion and agent launch.
+func (r *Reaper) removeClosedReview(ctx context.Context, t prCleanupTask, state string) {
+	unlockLaunch := r.sessionMgr.LockAgentLaunch()
+	defer unlockLaunch()
+	unlockTask := r.sessionMgr.LockTaskLifecycle(t.id)
+	defer unlockTask()
+	if r.folders != nil {
+		unlockContext, err := r.folders.LockArchive()
+		if err != nil {
+			slog.Warn("reaper: locking PR context", "task", t.id, "error", err)
+			return
+		}
+		defer unlockContext()
+	}
+	var current bool
+	err := r.db.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM tasks t JOIN projects p ON p.id=t.project_id
+ WHERE t.id=? AND t.context_key IS ? AND t.source='github_pr' AND t.pr_number=?
+ AND t.worktree_path=? AND p.github_repo=? AND p.repo_path=?)`,
+		t.id, t.generation, t.n, t.wtPath, t.repo, t.repoDir).Scan(&current)
+	if err != nil {
+		slog.Warn("reaper: checking PR task identity", "task", t.id, "error", err)
+		return
+	}
+	if !current {
+		return
+	}
+	// Gate d (sessions) is enforced INSIDE CleanupWorktreeGated via the
+	// session count + stopSessions=false. Compute the count + live tmux the
+	// same way worktreeHandlers does.
+	sessionCount := r.runningSessions(t.id) + r.extraLiveTmux(ctx, t.id)
+	live := r.liveTmuxNames(ctx, t.id)
+
+	removed, reason, cerr := api.CleanupWorktreeGated(
+		ctx, r.db, r.wt, r.sessionMgr, r.tmuxClient, live,
+		t.id, t.repoDir, t.wtPath, sessionCount,
+		false /*stopSessions*/, false /*force*/)
+	if cerr != nil {
+		slog.Warn("reaper: PR worktree cleanup", "task", t.id, "error", cerr)
+		return
+	}
+	if !removed {
+		slog.Info("reaper: skip PR cleanup — gate", "task", t.id, "pr", t.n, "reason", reason)
+		return
+	}
+
+	// D-07: auto-cleanup DELETES the row. FK order (Pitfall 3): the helper
+	// already killed sessions; clear tmux_sessions rows BEFORE tasks (no
+	// CASCADE, FKs ON). Mirror taskHandlers.delete.
+	if _, derr := r.db.ExecContext(ctx, `DELETE FROM tmux_sessions WHERE task_id = ?`, t.id); derr != nil {
+		slog.Warn("reaper: deleting tmux_sessions rows", "task", t.id, "error", derr)
+	}
+	if _, derr := r.db.ExecContext(ctx, `DELETE FROM tasks WHERE id = ?`, t.id); derr != nil {
+		slog.Warn("reaper: deleting PR task row", "task", t.id, "error", derr)
+		return
+	}
+	if r.folders != nil {
+		if err := r.folders.Sweep(ctx, r.db); err != nil {
+			slog.Warn("cleaning PR context", "error", err)
+		}
+	}
+	slog.Info("reaped merged/closed PR worktree", "task", t.id, "pr", t.n, "state", state)
 }
 
 // runningSessions counts the task's in-memory running sessions (mirrors

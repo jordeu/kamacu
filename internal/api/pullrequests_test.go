@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"kamacu/internal/github"
+	"kamacu/internal/projectcontext"
 	"kamacu/internal/settings"
 	"kamacu/internal/store"
 	"kamacu/internal/worktree"
@@ -136,7 +137,7 @@ func stubViewPR(t *testing.T, fn func(ctx context.Context, repo string, n int) (
 // newPRReviewEnv wires a mux whose review route provisions through a real
 // worktree.Service rooted at wtRoot, with worktree_base set to wtRoot so
 // PathUnder lands inside it.
-func newPRReviewEnv(t *testing.T, db *sql.DB, wtRoot string) *http.ServeMux {
+func newPRReviewEnv(t *testing.T, db *sql.DB, wtRoot string, folders ...*projectcontext.Folders) *http.ServeMux {
 	t.Helper()
 	if err := settings.Set(db, settings.KeyWorktreeBase, wtRoot); err != nil {
 		t.Fatalf("set worktree_base: %v", err)
@@ -144,7 +145,7 @@ func newPRReviewEnv(t *testing.T, db *sql.DB, wtRoot string) *http.ServeMux {
 	svc := github.New(github.Config{})
 	wtSvc := worktree.NewService(wtRoot)
 	mux := http.NewServeMux()
-	PullRequestRoutes(mux, db, svc, wtSvc)
+	PullRequestRoutes(mux, db, svc, wtSvc, folders...)
 	return mux
 }
 
@@ -478,7 +479,17 @@ func TestReviewCreateThenReattach(t *testing.T) {
 	repo, headOID := makePRRepo(t, 5)
 	id := insertProject(t, db, "p", repo, "owner/name")
 	wtRoot := t.TempDir()
-	mux := newPRReviewEnv(t, db, wtRoot)
+	var dbPath string
+	if err := db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&dbPath); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	folders, err := projectcontext.New(home, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	putGuidance(t, filepath.Join(home, "memory.md"), "review memory")
+	mux := newPRReviewEnv(t, db, wtRoot, folders)
 
 	detail := github.PRDetail{
 		Number: 5, Title: "Fix the thing", Body: "PR body here",
@@ -530,6 +541,9 @@ func TestReviewCreateThenReattach(t *testing.T) {
 		t.Fatalf("pr rows after first open = %d, want 1", countPRRows(t, db, id, 5))
 	}
 	firstWtPath := *first.Task.WorktreePath
+	dir := taskFolder(t, db, folders, first.Task.ID)
+	readGuidance(t, filepath.Join(dir, "memory", "global.md"), "review memory")
+	putGuidance(t, filepath.Join(home, "skills", "new-review", "SKILL.md"), "late")
 
 	// Second open: reattach. SAME id, no duplicate row, worktree dir intact
 	// (a re-provision would have failed on the existing path / made a new row).
@@ -538,6 +552,9 @@ func TestReviewCreateThenReattach(t *testing.T) {
 		t.Fatalf("reattach status = %d (%s), want 200", rec2.Code, rec2.Body.String())
 	}
 	second := decodeReview(t, rec2)
+	if _, err := os.Stat(filepath.Join(dir, "skills", "new-review")); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	if second.Task.ID != first.Task.ID {
 		t.Errorf("reattach task id = %d, want same id %d (GHREV-02)", second.Task.ID, first.Task.ID)
 	}

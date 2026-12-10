@@ -8,20 +8,22 @@ import (
 	"strings"
 
 	"kamacu/internal/notifications"
+	"kamacu/internal/projectcontext"
 	"kamacu/internal/session"
 	"kamacu/internal/worktree"
 )
 
 type inboxActionRuntime struct {
-	db  *sql.DB
-	mgr *session.Manager
-	wt  *worktree.Service
+	folders *projectcontext.Folders
+	db      *sql.DB
+	mgr     *session.Manager
+	wt      *worktree.Service
 }
 
 // ConfigureNotificationActions shares the terminal input, session shutdown and
 // transactional board/recurrence primitives with the normal UI paths.
-func ConfigureNotificationActions(s *notifications.Service, db *sql.DB, mgr *session.Manager, wt *worktree.Service) {
-	s.Actions = &inboxActionRuntime{db: db, mgr: mgr, wt: wt}
+func ConfigureNotificationActions(s *notifications.Service, db *sql.DB, mgr *session.Manager, wt *worktree.Service, folders ...*projectcontext.Folders) {
+	s.Actions = &inboxActionRuntime{db: db, mgr: mgr, wt: wt, folders: optionalFolders(folders)}
 	s.SessionChanges = mgr.Changes
 }
 func (r *inboxActionRuntime) Session(ctx context.Context, id string) (notifications.ActionSession, error) {
@@ -96,7 +98,7 @@ func (r *inboxActionRuntime) Move(ctx context.Context, id int64, expected, statu
 	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(position),2.0)-1.0 FROM tasks WHERE project_id=(SELECT project_id FROM tasks WHERE id=?) AND status=? AND id!=? AND source='manual'`, id, status, id).Scan(&pos); err != nil {
 		return err
 	}
-	h := &taskHandlers{db: r.db, wt: r.wt}
+	h := &taskHandlers{db: r.db, wt: r.wt, folders: r.folders}
 	_, after, err := h.persistTaskMove(ctx, tx, id, status, pos)
 	if err != nil {
 		return err

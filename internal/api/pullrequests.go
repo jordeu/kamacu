@@ -9,12 +9,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"kamacu/internal/github"
+	"kamacu/internal/projectcontext"
 	"kamacu/internal/settings"
 	"kamacu/internal/store"
 	"kamacu/internal/worktree"
-	"time"
 )
 
 // viewPR is the PR-metadata read seam (defaults to github.ViewPR). It is a
@@ -51,7 +52,8 @@ var postReview = github.PostReview
 // package's newTestServer is unaffected and the PR endpoint test can register
 // its own mux with a fake-runner Service. wtSvc provisions the detached PR-head
 // worktree on the POST review path.
-func PullRequestRoutes(mux *http.ServeMux, db *sql.DB, svc *github.Service, wtSvc *worktree.Service) {
+func PullRequestRoutes(mux *http.ServeMux, db *sql.DB, svc *github.Service, wtSvc *worktree.Service, folders ...*projectcontext.Folders) {
+	h := &taskHandlers{db: db, folders: optionalFolders(folders)}
 	mux.HandleFunc("GET /api/projects/{id}/pull-requests", func(w http.ResponseWriter, r *http.Request) {
 		id, ok := pathID(w, r)
 		if !ok {
@@ -317,12 +319,14 @@ func PullRequestRoutes(mux *http.ServeMux, db *sql.DB, svc *github.Service, wtSv
 		case found && existing.WorktreePath != nil && strings.TrimSpace(*existing.WorktreePath) != "":
 			// Fully provisioned review — instant reattach (GHREV-02). NO CheckoutPR.
 			t = existing
+			h.prepareContext(r.Context(), &t)
 			writeReview(w, t, detail)
 			return
 		case found:
 			// A prior provision failed (worktree_path NULL) — re-provision in
 			// place using the existing row id (the Retry path).
 			t = existing
+			h.prepareContext(r.Context(), &t)
 		default:
 			// First open — INSERT a new source='github_pr' row. status='todo'; the
 			// board filter (12-02) excludes it regardless of status.
@@ -332,10 +336,10 @@ func PullRequestRoutes(mux *http.ServeMux, db *sql.DB, svc *github.Service, wtSv
 			// ordering. Insert a fixed 0 to satisfy the column (GHREV-04 keeps it
 			// off the board regardless of status/position).
 			title := fmt.Sprintf("#%d %s", n, detail.Title)
-			t, err = scanTask(db.QueryRow(
+			t, err = h.insertTask(r.Context(), pid, nil,
 				`INSERT INTO tasks (project_id, title, status, source, pr_number, pr_base_ref, position, workspace_agent_id)
 				 VALUES (?, ?, 'todo', 'github_pr', ?, ?, 0, `+newTaskWorkspaceAgent+`)
-				 RETURNING `+taskColumns, pid, title, n, detail.BaseRefName, pid))
+				 RETURNING `+taskColumns, pid, title, n, detail.BaseRefName, pid)
 			if err != nil {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
