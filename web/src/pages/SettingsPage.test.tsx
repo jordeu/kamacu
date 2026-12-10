@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import SettingsPage from "./SettingsPage";
 
+vi.mock("@/components/settings/TelegramSection", () => ({ TelegramSection: () => <div>Telegram inbox</div> }));
 vi.mock("@/api/settings", () => ({
   useSettings: () => ({ data: { github_integration: { value: "off" } } }),
   useSaveSetting: () => ({}),
@@ -32,7 +33,7 @@ describe("settings categories", () => {
   it("keeps each control in its expected category with labelled panels", () => {
     const html = render();
     const expected = {
-      workspace: ["Worktree base directory", "Shell", "Branch name template", "Browser notifications"],
+      workspace: ["Worktree base directory", "Shell", "Branch name template", "Browser notifications", "Telegram inbox"],
       agents: ["Agent controls", "Integration controls", "Profile controls", "Scratchpad controls", "Monitor controls", "Notification model controls", "Notification rules controls", "Inbox agent controls"],
       prompts: ["Custom prompts", "Add prompt"],
       github: ["GitHub integration", "Notification controls"],

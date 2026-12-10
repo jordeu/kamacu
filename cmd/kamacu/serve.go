@@ -38,6 +38,7 @@ import (
 	"kamacu/internal/session"
 	"kamacu/internal/settings"
 	"kamacu/internal/store"
+	"kamacu/internal/telegram"
 	"kamacu/internal/tmux"
 	"kamacu/internal/worktree"
 	"kamacu/internal/ws"
@@ -426,6 +427,8 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 		slog.Error("recovering inbox", "error", err)
 		return subcommands.ExitFailure
 	}
+	telegramService := telegram.New(ctx, db, inboxService, inboxResponder, dbPath+".telegram-token")
+	api.TelegramRoutes(mux, telegramService)
 	go inboxService.Run(ctx)
 	go terminalMonitor.Run(ctx)
 	api.InboxAgentRoutes(mux, inboxAgent)
@@ -533,6 +536,8 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 		return subcommands.ExitFailure
 	}
 	defer listener.Close()
+	telegramService.Start()
+	defer telegramService.Close()
 	// Recovered actions use local HTTP tools. Bind the listener before their
 	// worker starts so startup cannot turn a safe queued action into a failure.
 	actionCtx, cancelActions := context.WithCancel(ctx)
