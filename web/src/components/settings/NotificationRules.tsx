@@ -1,3 +1,4 @@
+import { AutomationRuleDialog } from "@/components/automations/RuleEditor";
 import { useState } from "react";
 import {
   useNotificationRules,
@@ -25,6 +26,7 @@ export function NotificationRules() {
 function RuleEditor({ initial }: { initial: NotificationRuleSet }) {
   const [edited, setEdited] = useState<NotificationRule[] | null>(null);
   const [base, setBase] = useState(initial.revision);
+  const [adding, setAdding] = useState(false);
   const [previewID, setPreviewID] = useState("");
   const save = useSaveNotificationRules(),
     start = useStartRulePreview(),
@@ -73,7 +75,7 @@ function RuleEditor({ initial }: { initial: NotificationRuleSet }) {
                   )
                 }
               />{" "}
-              {r.id || "New rule"}
+              {r.id || "New rule"} · {r.project_id ? `Board ${r.project_id}` : "All boards"}
             </label>
             <Button
               size="sm"
@@ -100,6 +102,7 @@ function RuleEditor({ initial }: { initial: NotificationRuleSet }) {
           />
         </div>
       ))}
+      {adding && <AutomationRuleDialog kind="triage" onClose={() => setAdding(false)} />}
       {stale && (
         <p role="alert">
           Rules changed while you were editing. Your edits are kept. Reload the
@@ -110,10 +113,8 @@ function RuleEditor({ initial }: { initial: NotificationRuleSet }) {
         <Button
           size="sm"
           variant="outline"
-          disabled={save.isPending || rules.length >= 100}
-          onClick={() =>
-            change([...rules, { id: "", revision: 0, text: "", enabled: true }])
-          }
+          disabled={save.isPending || edited !== null || rules.length >= 100 || initial.status !== "active"}
+          onClick={() => setAdding(true)}
         >
           Add rule
         </Button>

@@ -78,16 +78,14 @@ func (ex *actionExecutor) staleTaskAttention(ctx context.Context, run ActionRun)
 		if count != 1 {
 			return &copy, nil, nil
 		}
-		set, e := ex.s.activeRuleSet(ctx)
+		e = ex.s.checkRuleSet(ctx, RuleSet{ID: ex.seq.Guards.RuleSetID})
 		if e != nil {
-			if errors.Is(e, sql.ErrNoRows) {
+			if errors.Is(e, ErrRulesChanged) {
 				return &copy, nil, nil
 			}
 			return nil, nil, e
 		}
-		if set.ID != ex.seq.Guards.RuleSetID {
-			return &copy, nil, nil
-		}
+
 		sources := map[string]Source{}
 		for _, sid := range ex.seq.Guards.SourceIDs {
 			sources[sid] = Source{ID: sid}
@@ -97,7 +95,7 @@ func (ex *actionExecutor) staleTaskAttention(ctx context.Context, run ActionRun)
 			subjects[url] = Event{URL: url, Repository: ex.seq.Guards.Projects[a.ProjectID]}
 		}
 		a.TaskID = candidate
-		replacement, e := ex.s.prepareSequence(ctx, inboxaction.Sequence{Version: 1, Actions: []inboxaction.Action{a}}, set.ID, sources, subjects, true)
+		replacement, e := ex.s.prepareSequence(ctx, inboxaction.Sequence{Version: 1, Actions: []inboxaction.Action{a}}, ex.seq.Guards.RuleSetID, sources, subjects, true)
 		if e != nil {
 			return &copy, nil, nil
 		}

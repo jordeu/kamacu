@@ -10,6 +10,7 @@ export const STATUS_LABELS: Record<Status, string> = {
 };
 
 export interface Project {
+  automation_board_key?: string;
   id: number;
   name: string;
   repo_path: string;

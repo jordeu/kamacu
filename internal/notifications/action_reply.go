@@ -27,7 +27,7 @@ func (s *Service) planActionReply(ctx context.Context, q inbox.Question) (inboxa
 	if err != nil {
 		return inboxaction.Sequence{}, nil, err
 	}
-	rules, err := s.activeRuleSet(run)
+	rules, err := scanRuleSet(s.DB.QueryRowContext(run, `SELECT `+ruleSetColumns+` FROM notification_rule_sets WHERE id=COALESCE((SELECT rule_set_id FROM notification_card_plans WHERE question_id=?),(SELECT active_set_id FROM notification_rule_state WHERE id=1))`, q.ID))
 	if err != nil {
 		return inboxaction.Sequence{}, nil, err
 	}
@@ -113,7 +113,7 @@ func (s *Service) planActionReply(ctx context.Context, q inbox.Question) (inboxa
 	if err != nil {
 		return inboxaction.Sequence{}, nil, err
 	}
-	input := map[string]any{"question": q, "rules": rules.Rules, "source_references": subjects, "projects": projects, "tasks": tasks, "previous_replies_and_results": previous}
+	input := map[string]any{"question": q, "rules": rules.forBoard(q.AutomationProjectID, q.AutomationBoardKey).Rules, "source_references": subjects, "projects": projects, "tasks": tasks, "previous_replies_and_results": previous}
 	if q.AttentionSourceID != "" {
 		previous, err := s.ActionRun(run, q.AttentionSourceID)
 		if err != nil {

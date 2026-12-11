@@ -53,8 +53,8 @@ export function AgentSettings({ active }: { active: boolean }) {
     coding: <AgentsSection />,
     integrations: <AgentIntegrations />,
     monitoring: <><MonitoringSection view="selection" />{manageProfiles}</>,
-    notifications: <><NotificationModel />{manageProfiles}<NotificationRules /><NotificationSchedule /></>,
-    inbox: <><InboxAgentSection />{manageProfiles}</>,
+    notifications: <><Link className="text-sm underline" to="/automations?view=triage">Manage triage rules by board</Link><NotificationModel />{manageProfiles}<NotificationRules /><NotificationSchedule /></>,
+    inbox: <><Link className="text-sm underline" to="/automations?view=reply">Manage reply rules by board</Link><InboxAgentSection />{manageProfiles}</>,
     profiles: <MonitoringSection view="profiles" />,
     scratchpad: <ScratchpadSection />,
   };

@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post, put } from "./client";
 export interface NotificationRule {
+  project_id?: number;
+  board_key?: string;
   id: string;
   revision: number;
   text: string;
@@ -57,7 +59,7 @@ export function useSaveNotificationRules() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (input: { base_revision: number; rules: NotificationRule[] }) =>
-      put<NotificationRuleSet>("/api/notifications/rules", input),
+      put<NotificationRuleSet>("/api/notifications/rules", { ...input, future_only: true }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["notification-rules"] }),
   });
 }

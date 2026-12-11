@@ -19,14 +19,38 @@ type RulePreview struct {
 }
 
 func (s *Service) QueueRulePreview(ctx context.Context, setID string, ids []int64) (RulePreview, error) {
-	if _, err := s.RuleSet(ctx, setID); err != nil {
+	return s.QueueDraftPreview(ctx, setID, ids, nil, 0)
+}
+func (s *Service) QueueDraftPreview(ctx context.Context, setID string, ids []int64, rules []NotificationRule, projectID int64) (RulePreview, error) {
+	set, err := s.RuleSet(ctx, setID)
+	if err != nil {
+		return RulePreview{}, err
+	}
+	if err := prepareRules(ctx, s.DB, rules, set.Rules, set.Revision); err != nil {
 		return RulePreview{}, err
 	}
 	if _, err := s.notificationProfile(ctx); err != nil {
 		return RulePreview{}, err
 	}
-	if len(ids) == 0 {
-		rows, err := s.DB.QueryContext(ctx, `SELECT id FROM notification_events ORDER BY id DESC LIMIT 20`)
+	if len(ids) > 100 {
+		return RulePreview{}, errors.New("select at most 100 notification IDs")
+	}
+	// Use the same unique repository-to-board mapping as live triage. Check
+	// contextual examples as well as examples chosen by the manual editor.
+	const inScope = `(?=0 OR ?=(SELECT min(p.id) FROM projects p
+		WHERE lower(p.github_repo)=lower(json_extract(e.payload,'$.repository')) HAVING count(*)=1))`
+	if len(ids) > 0 {
+		var count int
+		err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM notification_events e WHERE `+inScope+`
+			AND e.id IN (SELECT value FROM json_each(?))`, projectID, projectID, mustJSON(ids)).Scan(&count)
+		if err != nil {
+			return RulePreview{}, err
+		}
+		if count != len(ids) {
+			return RulePreview{}, errors.New("select distinct notifications within the rule’s scope")
+		}
+	} else {
+		rows, err := s.DB.QueryContext(ctx, `SELECT e.id FROM notification_events e WHERE `+inScope+` ORDER BY e.id DESC LIMIT 20`, projectID, projectID)
 		if err != nil {
 			return RulePreview{}, err
 		}
@@ -43,20 +67,17 @@ func (s *Service) QueueRulePreview(ctx context.Context, setID string, ids []int6
 		if err != nil {
 			return RulePreview{}, err
 		}
-	}
-	if len(ids) == 0 || len(ids) > 100 {
-		return RulePreview{}, errors.New("preview requires 1–100 notification IDs")
-	}
-	seen := map[int64]bool{}
-	for _, id := range ids {
-		if id <= 0 || seen[id] {
-			return RulePreview{}, errors.New("invalid preview notification IDs")
+		if len(ids) == 0 {
+			return RulePreview{}, errors.New("no recent notifications in this scope")
 		}
-		seen[id] = true
 	}
 	p := RulePreview{ID: uuid.NewString(), RuleSetID: setID, Status: "queued", Result: json.RawMessage(`{}`)}
 	now := time.Now().UnixMilli()
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO notification_rule_previews(id,rule_set_id,event_ids,status,created_at,updated_at) VALUES(?,?,?,'queued',?,?)`, p.ID, setID, mustJSON(ids), now, now)
+	var draft any
+	if rules != nil {
+		draft = mustJSON(rules)
+	}
+	_, err = s.DB.ExecContext(ctx, `INSERT INTO notification_rule_previews(id,rule_set_id,event_ids,status,created_at,updated_at,draft_rules) VALUES(?,?,?,'queued',?,?,?)`, p.ID, setID, mustJSON(ids), now, now, draft)
 	return p, err
 }
 func (s *Service) RulePreview(ctx context.Context, id string) (RulePreview, error) {
@@ -68,7 +89,8 @@ func (s *Service) RulePreview(ctx context.Context, id string) (RulePreview, erro
 }
 func (s *Service) processRulePreview(ctx context.Context) error {
 	var id, setID, idsJSON string
-	err := s.DB.QueryRowContext(ctx, `SELECT id,rule_set_id,event_ids FROM notification_rule_previews WHERE status='queued' ORDER BY created_at LIMIT 1`).Scan(&id, &setID, &idsJSON)
+	var draft sql.NullString
+	err := s.DB.QueryRowContext(ctx, `SELECT id,rule_set_id,event_ids,draft_rules FROM notification_rule_previews WHERE status='queued' ORDER BY created_at LIMIT 1`).Scan(&id, &setID, &idsJSON, &draft)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -90,6 +112,11 @@ func (s *Service) processRulePreview(ctx context.Context) error {
 		if err != nil {
 			return AgentTurn{}, err
 		}
+		if draft.Valid {
+			if err = json.Unmarshal([]byte(draft.String), &rules.Rules); err != nil {
+				return AgentTurn{}, err
+			}
+		}
 		var ids []int64
 		if err = json.Unmarshal([]byte(idsJSON), &ids); err != nil {
 			return AgentTurn{}, err
@@ -110,12 +137,31 @@ func (s *Service) processRulePreview(ctx context.Context) error {
 		if err != nil {
 			return AgentTurn{}, err
 		}
-		turn, _, err := s.runNotificationAgent(run, snapshot, config)
+		groups, err := s.ruleGroups(run, snapshot)
 		if err != nil {
-			return turn, err
+			return AgentTurn{}, err
 		}
-		_, _, _, err = s.agentActions(run, snapshot, turn)
-		return turn, err
+		var result AgentTurn
+		for _, group := range groups {
+			part := snapshot
+			part.Rules, part.Subjects = group.rules, group.subjects
+			if len(groups) > 1 {
+				part.Tasks = notificationChunkTasks(part.Subjects, snapshot.Tasks)
+				if err := s.loadNotificationHistory(run, &part); err != nil {
+					return result, err
+				}
+			}
+			turn, _, err := s.runNotificationAgent(run, part, config)
+			if err != nil {
+				return result, err
+			}
+			if _, _, _, err = s.agentActions(run, part, turn); err != nil {
+				return result, err
+			}
+			result.Messages = append(result.Messages, turn.Messages...)
+			result.Decisions = append(result.Decisions, turn.Decisions...)
+		}
+		return result, nil
 	}()
 	status, message := "completed", ""
 	if runErr != nil {

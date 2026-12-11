@@ -62,6 +62,8 @@ type AutomationRule struct {
 	Text string `json:"text"`
 }
 type Automation struct {
+	ProjectID      int64            `json:"project_id,omitempty"`
+	BoardKey       string           `json:"board_key,omitempty"`
 	Status         string           `json:"status"`
 	ConfigRevision int64            `json:"config_revision"`
 	Rules          []AutomationRule `json:"rules"`
@@ -71,6 +73,9 @@ type Automation struct {
 	Error          string           `json:"error,omitempty"`
 }
 type Question struct {
+	AutomationBoardKey   string      `json:"-"`
+	AssessmentReason     string      `json:"assessment_reason,omitempty"`
+	AutomationProjectID  int64       `json:"automation_project_id"`
 	Automation           *Automation `json:"automation,omitempty"`
 	AttentionSourceID    string      `json:"attention_source_id,omitempty"`
 	LinkedTasks          []TaskLink  `json:"linked_tasks,omitempty"`
@@ -193,12 +198,12 @@ func (s *Service) valid(who Identity) error {
 	return nil
 }
 
-const selectQuestion = `SELECT q.id,COALESCE(q.task_id,0),COALESCE(t.project_id,0),COALESCE(t.title,'Scratchpad'),COALESCE(p.name,''),q.session_id,q.summary,q.context,q.explanation,q.question,q.options,q.status,q.reason,q.answer,q.answer_source,q.revision,q.created_at,q.updated_at,q.heartbeat_at,q.acknowledged_at,q.kind,q.abstract,q.origin,q.hidden,q.delivery_mode,q.delivery_status,q.evidence_revision,q.input_generation,q.completion_task_status,COALESCE(q.notification_id,0),q.source_name,q.source_url,q.execution_result,COALESCE((SELECT json_group_array(json_object('task_id',lt.id,'project_id',lt.project_id,'title',lt.title,'status',lt.status,'role',link.role,'source',link.source,'evidence',link.evidence)) FROM notification_task_links link JOIN tasks lt ON lt.id=link.task_id WHERE link.question_id=q.id),'[]'),COALESCE((SELECT r.id FROM notification_runs r WHERE r.attention_question_id=q.id),''),q.automation,q.snoozed_until,q.snooze_archive_reason FROM inbox_questions q LEFT JOIN tasks t ON t.id=q.task_id LEFT JOIN projects p ON p.id=t.project_id `
+const selectQuestion = `SELECT q.id,COALESCE(q.task_id,0),COALESCE(t.project_id,0),COALESCE(t.title,'Scratchpad'),COALESCE(p.name,''),q.session_id,q.summary,q.context,q.explanation,q.question,q.options,q.status,q.reason,q.answer,q.answer_source,q.revision,q.created_at,q.updated_at,q.heartbeat_at,q.acknowledged_at,q.kind,q.abstract,q.origin,q.hidden,q.delivery_mode,q.delivery_status,q.evidence_revision,q.input_generation,q.completion_task_status,COALESCE(q.notification_id,0),q.source_name,q.source_url,q.execution_result,COALESCE((SELECT json_group_array(json_object('task_id',lt.id,'project_id',lt.project_id,'title',lt.title,'status',lt.status,'role',link.role,'source',link.source,'evidence',link.evidence)) FROM notification_task_links link JOIN tasks lt ON lt.id=link.task_id WHERE link.question_id=q.id),'[]'),COALESCE((SELECT r.id FROM notification_runs r WHERE r.attention_question_id=q.id),''),q.automation,q.snoozed_until,q.snooze_archive_reason,COALESCE((SELECT json_extract(d.decision,'$.reason') FROM inbox_agent_decisions d WHERE d.question_id=q.id AND d.question_revision=q.revision AND d.outcome='skip'),''),COALESCE(board.id,0),COALESCE(board.automation_board_key,'') FROM inbox_questions q LEFT JOIN tasks t ON t.id=q.task_id LEFT JOIN projects p ON p.id=t.project_id LEFT JOIN projects board ON board.id=(SELECT CASE WHEN min(b.project_id)=max(b.project_id) THEN min(b.project_id) END FROM automation_message_boards b WHERE b.question_id=q.id) `
 
 func scan(row interface{ Scan(...any) error }) (Question, error) {
 	var q Question
 	var opts, links, automation string
-	err := row.Scan(&q.ID, &q.TaskID, &q.ProjectID, &q.TaskTitle, &q.ProjectName, &q.SessionID, &q.Summary, &q.Context, &q.Explanation, &q.Question, &opts, &q.Status, &q.Reason, &q.Answer, &q.AnswerSource, &q.Revision, &q.CreatedAt, &q.UpdatedAt, &q.HeartbeatAt, &q.AcknowledgedAt, &q.Kind, &q.Abstract, &q.Origin, &q.Hidden, &q.DeliveryMode, &q.DeliveryStatus, &q.EvidenceRevision, &q.InputGeneration, &q.CompletionTaskStatus, &q.NotificationID, &q.SourceName, &q.SourceURL, &q.ExecutionResult, &links, &q.AttentionSourceID, &automation, &q.SnoozedUntil, &q.SnoozeArchiveReason)
+	err := row.Scan(&q.ID, &q.TaskID, &q.ProjectID, &q.TaskTitle, &q.ProjectName, &q.SessionID, &q.Summary, &q.Context, &q.Explanation, &q.Question, &opts, &q.Status, &q.Reason, &q.Answer, &q.AnswerSource, &q.Revision, &q.CreatedAt, &q.UpdatedAt, &q.HeartbeatAt, &q.AcknowledgedAt, &q.Kind, &q.Abstract, &q.Origin, &q.Hidden, &q.DeliveryMode, &q.DeliveryStatus, &q.EvidenceRevision, &q.InputGeneration, &q.CompletionTaskStatus, &q.NotificationID, &q.SourceName, &q.SourceURL, &q.ExecutionResult, &links, &q.AttentionSourceID, &automation, &q.SnoozedUntil, &q.SnoozeArchiveReason, &q.AssessmentReason, &q.AutomationProjectID, &q.AutomationBoardKey)
 	if err == nil && automation != "{}" {
 		err = json.Unmarshal([]byte(automation), &q.Automation)
 	}
