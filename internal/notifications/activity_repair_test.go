@@ -17,7 +17,7 @@ func oldIncompleteDecision(t *testing.T, f *activityGitHubFixture) (string, int6
 	if _, err := f.s.DB.Exec(`INSERT INTO notification_batch_events(batch_id,event_id,revision) VALUES(?,?,1)`, batch, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.DB.Exec(`UPDATE notification_events SET raw_status='archived',state='ignored' WHERE id=?`, id); err != nil {
+	if _, err := f.s.DB.Exec(`UPDATE notification_events SET raw_status='archived',state='ignored',captured_rules=(SELECT active_set_id FROM notification_rule_state WHERE id=1) WHERE id=?`, id); err != nil {
 		t.Fatal(err)
 	}
 	return batch, id
@@ -37,9 +37,9 @@ func TestRepairPreviewDoesNotChangeHistoryAndRequeuesSelectedOnly(t *testing.T) 
 	if err = f.s.RepairNotifications(context.Background(), items); err != nil {
 		t.Fatal(err)
 	}
-	f.s.DB.QueryRow(`SELECT raw_status FROM notification_events WHERE id=?`, id).Scan(&status)
-	if status != "pending" {
-		t.Fatal(status)
+	var usesCurrentRules bool
+	if err := f.s.DB.QueryRow(`SELECT raw_status,captured_rules IS NULL FROM notification_events WHERE id=?`, id).Scan(&status, &usesCurrentRules); err != nil || status != "pending" || !usesCurrentRules {
+		t.Fatal(status, usesCurrentRules, err)
 	}
 	var calls int
 	f.s.DB.QueryRow(`SELECT count(*) FROM notification_batches WHERE status IN ('queued','running')`).Scan(&calls)

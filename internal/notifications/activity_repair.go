@@ -91,7 +91,7 @@ func (s *Service) RepairNotifications(ctx context.Context, selected []Notificati
 			return errors.New("repair preview changed; check for missed notifications again")
 		}
 		seen[chosen.EventID] = true
-		if _, err = tx.ExecContext(ctx, `UPDATE notification_events SET raw_status='pending',state='queued',raw_revision=raw_revision+1,last_error='',next_attempt=0 WHERE id=? AND raw_revision=?`, chosen.EventID, chosen.Revision); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE notification_events SET raw_status='pending',captured_rules=NULL,state='queued',raw_revision=raw_revision+1,last_error='',next_attempt=0 WHERE id=? AND raw_revision=?`, chosen.EventID, chosen.Revision); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `INSERT INTO notification_activity_subjects(source_id,subject_url,account,repair_from) SELECT e.source_id,?,s.account,? FROM notification_events e JOIN notification_sources s ON s.id=e.source_id WHERE e.id=? ON CONFLICT(source_id,subject_url) DO UPDATE SET fetched_through='',reconciled_at=0,repair_from=excluded.repair_from`, current.URL, time.Now().Add(-7*24*time.Hour).UTC().Format("2006-01-02T15:04:05.000000000Z"), chosen.EventID); err != nil {

@@ -8,6 +8,7 @@ import (
 	"kamacu/internal/inboxaction"
 	"kamacu/internal/store"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -959,5 +960,110 @@ func TestAgentRejectsInvalidHeadlineWithoutPublishing(t *testing.T) {
 				t.Fatal(p, cards, err)
 			}
 		})
+	}
+}
+
+func TestFutureRulesKeepCapturedWorkAndIsolateBoardInstructions(t *testing.T) {
+	s, model, _, source := fixture(t)
+	ctx := context.Background()
+	first, err := s.activeRuleSet(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := seed(t, s, source, event())
+	makeEvent := func(name, repo string) int64 {
+		e := event()
+		e.ExternalID = name
+		e.Repository = repo
+		e.URL = "https://github.com/" + repo + "/issues/" + name
+		return seed(t, s, source, e)
+	}
+	rule := NotificationRule{ID: "local", Enabled: true, Text: "Only on this board"}
+	rule.ProjectID = new(int64(1))
+	saved, err := s.SaveFutureRules(ctx, first.Revision, []NotificationRule{rule})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.checkRuleSet(ctx, first); err != nil {
+		t.Fatal("captured plans must stay executable", err)
+	}
+	current := makeEvent("42", "acme/repo")
+	unregistered := makeEvent("43", "acme/outside")
+	seen := map[int64]bool{}
+	model.respond = func(prompt string) (any, error) {
+		snap := inputSnapshot(t, prompt)
+		for _, sub := range snap.Subjects {
+			for _, id := range sub.EventIDs {
+				want := id == current
+				has := slices.ContainsFunc(snap.Rules.Rules, func(r NotificationRule) bool { return r.ID == "local" })
+				if want != has {
+					t.Fatalf("event %d received rules %+v", id, snap.Rules)
+				}
+				if (id == old) != (snap.Rules.ID == first.ID) {
+					t.Fatalf("event %d got policy %s (current %s)", id, snap.Rules.ID, saved.ID)
+				}
+				seen[id] = true
+			}
+		}
+		return finalResponse(snap, false), nil
+	}
+	if p := processAgent(t, s); p.Status != "completed" {
+		t.Fatal(p.Error)
+	}
+	for _, id := range []int64{old, current, unregistered} {
+		if !seen[id] {
+			t.Fatalf("event %d was lost", id)
+		}
+	}
+}
+
+func TestFutureRuleFromCurrentMessagePreservesItsRevisionAndAction(t *testing.T) {
+	s, _, _, source := fixture(t)
+	ctx := context.Background()
+	id := seed(t, s, source, event())
+	q := publish(t, s, id)
+	first, err := s.activeRuleSet(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveFutureRules(ctx, first.Revision, []NotificationRule{{Text: "Group related updates", Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.Inbox.Get(ctx, q.ID)
+	if err != nil || current.Revision != q.Revision || current.Status != "pending" {
+		t.Fatal(current, err)
+	}
+	if err := s.checkRuleSet(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDraftPreviewRequiresUniqueBoardForSelectedAndRecentEvents(t *testing.T) {
+	s, _, _, source := fixture(t)
+	ctx := context.Background()
+	set, err := s.activeRuleSet(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := seed(t, s, source, event())
+	rules := []NotificationRule{{ID: "draft", Text: "Group related updates", Enabled: true}}
+	rules[0].ProjectID = new(int64(1))
+	if _, err = s.QueueDraftPreview(ctx, set.ID, []int64{id}, rules, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.QueueDraftPreview(ctx, set.ID, []int64{id}, rules, 2); err == nil {
+		t.Fatal("queued preview across boards")
+	}
+	if _, err = s.DB.Exec(`UPDATE projects SET github_repo='ACME/REPO' WHERE id=2`); err != nil {
+		t.Fatal(err)
+	}
+	for _, ids := range [][]int64{nil, {id}} {
+		if _, err = s.QueueDraftPreview(ctx, set.ID, ids, rules, 1); err == nil {
+			t.Fatal("used ambiguous example", ids)
+		}
+	}
+	var queued int
+	if err = s.DB.QueryRow(`SELECT count(*) FROM notification_rule_previews`).Scan(&queued); err != nil || queued != 1 {
+		t.Fatal(queued, err)
 	}
 }

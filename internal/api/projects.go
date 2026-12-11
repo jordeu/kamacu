@@ -27,11 +27,12 @@ import (
 // Description is NOT NULL ("" when unset). GithubRepo is a pointer so an
 // unlinked project serializes as JSON null (distinct from "").
 type Project struct {
-	ID          int64   `json:"id"`
-	Name        string  `json:"name"`
-	RepoPath    string  `json:"repo_path"`
-	Description string  `json:"description"`
-	GithubRepo  *string `json:"github_repo"`
+	AutomationBoardKey string  `json:"automation_board_key"`
+	ID                 int64   `json:"id"`
+	Name               string  `json:"name"`
+	RepoPath           string  `json:"repo_path"`
+	Description        string  `json:"description"`
+	GithubRepo         *string `json:"github_repo"`
 	// Managed is the v1.4 marker (migration 00008, D-06): true when Kamacu
 	// cloned and OWNS the directory under ~/.kamacu/repos/ (gated-remove on
 	// delete, pre-task fetch); false for user-pointed folder projects (never
@@ -102,7 +103,7 @@ func validateRepoPath(p string) (string, error) {
 }
 
 const projectColumns = `id, name, repo_path, description, github_repo, managed, icon_letters, icon_color, workspace_id, agent_id, created_at, updated_at, pinned,
- (SELECT agent_id FROM workspace_agent_defaults WHERE workspace_id = projects.workspace_id)`
+ (SELECT agent_id FROM workspace_agent_defaults WHERE workspace_id = projects.workspace_id), automation_board_key`
 
 func scanProject(row interface{ Scan(...any) error }) (Project, error) {
 	var p Project
@@ -117,7 +118,7 @@ func scanProject(row interface{ Scan(...any) error }) (Project, error) {
 	// INTEGER NOT NULL (migration 00012, D-10) — scan straight into int64 (never
 	// null). Order MUST match projectColumns: managed, icon_letters, icon_color,
 	// workspace_id, then the timestamps.
-	err := row.Scan(&p.ID, &p.Name, &p.RepoPath, &p.Description, &repo, &managedInt, &p.IconLetters, &p.IconColor, &p.WorkspaceID, &p.AgentID, &p.CreatedAt, &p.UpdatedAt, &p.Pinned, &p.WorkspaceAgentID)
+	err := row.Scan(&p.ID, &p.Name, &p.RepoPath, &p.Description, &repo, &managedInt, &p.IconLetters, &p.IconColor, &p.WorkspaceID, &p.AgentID, &p.CreatedAt, &p.UpdatedAt, &p.Pinned, &p.WorkspaceAgentID, &p.AutomationBoardKey)
 	if repo.Valid {
 		p.GithubRepo = &repo.String
 	}
@@ -275,7 +276,7 @@ func (h *projectHandlers) create(w http.ResponseWriter, r *http.Request) {
 	// workspace_id explicitly so create never silently produces a workspace-less
 	// project (the column DEFAULT 1 is only a backstop).
 	p, err := h.insertProject(r.Context(),
-		`INSERT INTO projects (name, repo_path, icon_letters, icon_color, workspace_id, agent_id) VALUES (?, ?, ?, ?, ?, ?) RETURNING `+projectColumns,
+		`INSERT INTO projects (name, repo_path, icon_letters, icon_color, workspace_id, agent_id, automation_board_key) VALUES (?, ?, ?, ?, ?, ?, lower(hex(randomblob(16)))) RETURNING `+projectColumns,
 		name, abs, deriveLetters(name), pickColor(), wsID, agID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -445,7 +446,7 @@ func (h *projectHandlers) createByRepo(w http.ResponseWriter, r *http.Request, r
 	// `1` in the VALUES list is the `managed` marker (repo-first clones are
 	// Kamacu-owned) — workspace_id gets its own `?` placeholder + wsID arg.
 	p, err := h.insertProject(r.Context(),
-		`INSERT INTO projects (name, repo_path, github_repo, managed, description, icon_letters, icon_color, workspace_id, agent_id) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?) RETURNING `+projectColumns,
+		`INSERT INTO projects (name, repo_path, github_repo, managed, description, icon_letters, icon_color, workspace_id, agent_id, automation_board_key) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, lower(hex(randomblob(16)))) RETURNING `+projectColumns,
 		name, dest, canonical, desc, deriveLetters(name), pickColor(), wsID, agID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

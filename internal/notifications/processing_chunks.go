@@ -16,7 +16,7 @@ import (
 
 // Each child's event revisions come from the original request. The child
 // captures Inbox dependencies after earlier chunks have published their cards.
-func (s *Service) startNotificationChunk(ctx context.Context, parentID string, subjects []AgentSubject) (string, []RawNotification, error) {
+func (s *Service) startNotificationChunk(ctx context.Context, parentID, ruleSetID string, subjects []AgentSubject) (string, []RawNotification, error) {
 	var ids []int64
 	var events []RawNotification
 	for _, sub := range subjects {
@@ -27,7 +27,7 @@ func (s *Service) startNotificationChunk(ctx context.Context, parentID string, s
 	now := time.Now().UnixMilli()
 	err := s.journalWrite(ctx, "start_notification_chunk", func(c context.Context, tx *sql.Tx) error {
 		row, err := tx.ExecContext(c, `INSERT INTO notification_batches(id,parent_batch_id,status,created_at,updated_at,rule_set_id,processor_config)
-			SELECT ?,id,'running',?,?,rule_set_id,processor_config FROM notification_batches WHERE id=? AND status='running'`, id, now, now, parentID)
+			SELECT ?,id,'running',?,?,?,processor_config FROM notification_batches WHERE id=? AND status='running'`, id, now, now, ruleSetID, parentID)
 		if err = requireBatchRow(row, err); err != nil {
 			return err
 		}
@@ -51,6 +51,11 @@ func (s *Service) startNotificationChunk(ctx context.Context, parentID string, s
 }
 
 func (s *Service) processNotificationChunks(ctx context.Context, parentID string, snapshot AgentSnapshot, config Config, expected string, chunks ...[]AgentSubject) (runErr error) {
+	// A user's answer or dismissal during evidence gathering invalidates the
+	// original request for both policy-based and size-based splits.
+	if _, err := s.Inbox.NotificationBatchQuestions(ctx, parentID); err != nil {
+		return err
+	}
 	total, processed := 0, 0
 	for _, sub := range snapshot.Subjects {
 		total += len(sub.EventIDs)
@@ -88,7 +93,12 @@ func (s *Service) processNotificationChunks(ctx context.Context, parentID string
 		part := snapshot
 		part.Subjects, chunks = chunks[0], chunks[1:]
 		part.Tasks = notificationChunkTasks(part.Subjects, snapshot.Tasks)
-		id, events, err := s.startNotificationChunk(ctx, parentID, part.Subjects)
+		groups, err := s.ruleGroups(ctx, part)
+		if err != nil {
+			return err
+		}
+		part.Rules = groups[0].rules
+		id, events, err := s.startNotificationChunk(ctx, parentID, part.Rules.ID, part.Subjects)
 		if err != nil {
 			if firstFailure == nil {
 				firstFailure = err
@@ -133,7 +143,7 @@ func notificationChunkTasks(subjects []AgentSubject, tasks []AgentTask) []AgentT
 	projects := make(map[int64]bool)
 	includeOpenTasks := false
 	for _, sub := range subjects {
-		includeOpenTasks = includeOpenTasks || !sub.RepositoryRegistered
+		includeOpenTasks = includeOpenTasks || sub.ProjectID == 0
 		if sub.ProjectID > 0 {
 			projects[sub.ProjectID] = true
 		}

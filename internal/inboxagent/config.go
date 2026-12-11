@@ -11,29 +11,33 @@ import (
 
 	"github.com/google/uuid"
 	"kamacu/internal/monitor"
+	"kamacu/internal/store"
 )
 
 var ErrChanged = errors.New("inbox agent settings changed; refresh and try again")
 var ErrUnavailable = errors.New("choose an inbox model and enable at least one inbox rule")
 
 type Rule struct {
+	store.AutomationScope
 	ID      string `json:"id"`
 	Text    string `json:"text"`
 	Enabled bool   `json:"enabled"`
 }
 type Config struct {
-	ProfileID      *int64 `json:"profile_id"`
-	Revision       int64  `json:"revision"`
-	ContextBytes   int    `json:"context_bytes"`
-	OutputTokens   int    `json:"output_tokens"`
-	TimeoutSeconds int    `json:"timeout_seconds"`
-	Rules          []Rule `json:"rules"`
+	RepliesPaused      bool   `json:"replies_paused"`
+	SnoozeReviewPaused bool   `json:"snooze_review_paused"`
+	ProfileID          *int64 `json:"profile_id"`
+	Revision           int64  `json:"revision"`
+	ContextBytes       int    `json:"context_bytes"`
+	OutputTokens       int    `json:"output_tokens"`
+	TimeoutSeconds     int    `json:"timeout_seconds"`
+	Rules              []Rule `json:"rules"`
 }
 
 func (s *Service) Config(ctx context.Context) (Config, error) {
 	var c Config
 	var raw string
-	err := s.DB.QueryRowContext(ctx, `SELECT profile_id,revision,context_bytes,output_tokens,timeout_seconds,rules FROM inbox_agent_settings WHERE id=1`).Scan(&c.ProfileID, &c.Revision, &c.ContextBytes, &c.OutputTokens, &c.TimeoutSeconds, &raw)
+	err := s.DB.QueryRowContext(ctx, `SELECT profile_id,revision,context_bytes,output_tokens,timeout_seconds,rules,replies_paused,snooze_review_paused FROM inbox_agent_settings WHERE id=1`).Scan(&c.ProfileID, &c.Revision, &c.ContextBytes, &c.OutputTokens, &c.TimeoutSeconds, &raw, &c.RepliesPaused, &c.SnoozeReviewPaused)
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &c.Rules)
 	}
@@ -43,20 +47,15 @@ func (s *Service) SaveConfig(ctx context.Context, c Config) (Config, error) {
 	if c.ContextBytes < 64000 || c.ContextBytes > 8000000 || c.OutputTokens < 1024 || c.OutputTokens > 64000 || c.TimeoutSeconds < 30 || c.TimeoutSeconds > 900 {
 		return c, errors.New("inbox model limits are outside supported ranges")
 	}
-	if len(c.Rules) > 100 {
-		return c, errors.New("at most 100 inbox rules")
+	saved, err := s.Config(ctx)
+	if err != nil {
+		return c, err
 	}
-	seen := map[string]bool{}
-	for i := range c.Rules {
-		r := &c.Rules[i]
-		r.Text = strings.TrimSpace(r.Text)
-		if r.ID == "" {
-			r.ID = "I-" + uuid.NewString()
-		}
-		if seen[r.ID] || len(r.ID) > 100 || r.Text == "" || len(r.Text) > 8000 || !utf8.ValidString(r.Text) {
-			return c, errors.New("rules require unique IDs and nonempty text up to 8000 bytes")
-		}
-		seen[r.ID] = true
+	if c.Revision != saved.Revision {
+		return c, ErrChanged
+	}
+	if err := prepareRules(ctx, s.DB, c.Rules, saved.Rules); err != nil {
+		return c, err
 	}
 	if c.Rules == nil {
 		c.Rules = []Rule{}
@@ -67,7 +66,7 @@ func (s *Service) SaveConfig(ctx context.Context, c Config) (Config, error) {
 		}
 	}
 	raw, _ := json.Marshal(c.Rules)
-	r, err := s.DB.ExecContext(ctx, `UPDATE inbox_agent_settings SET profile_id=?,revision=revision+1,context_bytes=?,output_tokens=?,timeout_seconds=?,rules=? WHERE id=1 AND revision=?`, c.ProfileID, c.ContextBytes, c.OutputTokens, c.TimeoutSeconds, string(raw), c.Revision)
+	r, err := s.DB.ExecContext(ctx, `UPDATE inbox_agent_settings SET profile_id=?,revision=revision+1,context_bytes=?,output_tokens=?,timeout_seconds=?,rules=?,replies_paused=?,snooze_review_paused=? WHERE id=1 AND revision=?`, c.ProfileID, c.ContextBytes, c.OutputTokens, c.TimeoutSeconds, string(raw), c.RepliesPaused, c.SnoozeReviewPaused, c.Revision)
 	if err != nil {
 		return c, err
 	}
@@ -96,4 +95,30 @@ func enabled(c Config) bool {
 		}
 	}
 	return false
+}
+
+func prepareRules(ctx context.Context, db store.BoardReader, rules, previous []Rule) error {
+	if len(rules) > 100 {
+		return errors.New("at most 100 inbox rules")
+	}
+	scopes := make(map[string]store.AutomationScope, len(previous))
+	for _, r := range previous {
+		scopes[r.ID] = r.AutomationScope
+	}
+	seen := map[string]bool{}
+	for i := range rules {
+		r := &rules[i]
+		if err := r.Bind(ctx, db, scopes[r.ID]); err != nil {
+			return err
+		}
+		r.Text = strings.TrimSpace(r.Text)
+		if r.ID == "" {
+			r.ID = "I-" + uuid.NewString()
+		}
+		if seen[r.ID] || len(r.ID) > 100 || r.Text == "" || len(r.Text) > 8000 || !utf8.ValidString(r.Text) {
+			return errors.New("rules require unique IDs and nonempty text up to 8000 bytes")
+		}
+		seen[r.ID] = true
+	}
+	return nil
 }

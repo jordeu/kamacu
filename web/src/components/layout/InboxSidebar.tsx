@@ -1,3 +1,5 @@
+import { replyExample } from "@/api/automations";
+import { RuleShortcut } from "@/components/automations/RuleEditor";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ArrowUpRight, CheckCheck, ChevronLeft, ChevronRight, CirclePlay, Inbox } from "lucide-react";
@@ -7,7 +9,7 @@ import { completionActions, feedbackOutcomeMessage, feedbackTaskURL, useFeedback
 import { useInboxFavicon } from "@/lib/useInboxFavicon";
 
 import { SnoozeMessage } from "@/components/inbox/SnoozeMessage";
-import { NotificationProcessing } from "@/components/inbox/NotificationProcessing";
+import { AutomationFooter } from "@/components/automations/AutomationFooter";
 import { useOpenCatchUp } from "@/lib/useCatchUp";
 import { InboxText, InboxTextAction } from "@/components/inbox/InboxText";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -57,7 +59,7 @@ export function InboxSidebar() {
         {inbox.data?.items.map((q) => <CompactMessage key={`${q.id}:${q.revision}`} question={q} onOpenTask={collapse} onResult={setNotice} />)}
         {(offset > 0 || inbox.data?.has_more) && <nav aria-label="Sidebar inbox pages" className="flex justify-between p-3"><Button variant="ghost" size="sm" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}><ChevronLeft className="size-4" />Previous</Button><Button variant="ghost" size="sm" disabled={!inbox.data?.has_more} onClick={() => setOffset(offset + 50)}>Next</Button></nav>}
       </div>}
-      <NotificationProcessing collapsed={collapsed} onNavigate={collapse} />
+      <AutomationFooter collapsed={collapsed} onNavigate={collapse} />
     </div>;
   return <aside aria-label="Inbox sidebar" className={`relative hidden min-h-0 shrink-0 md:flex flex-col border-l border-border bg-sidebar pb-9 ${collapsed ? "w-12" : "w-12 xl:w-96"}`}>
     {isCompact && !isMobile && !collapsed ? <>
@@ -118,6 +120,7 @@ function CompactMessage({ question: q, onOpenTask, onResult }: { question: Feedb
         {!notification && q.task_id !== 0 && <p className="break-words">{q.project_name}</p>}
         <p className="break-words font-medium">{notification ? q.source_name || "Notification" : q.task_id === 0 ? "Scratchpad" : q.task_title}</p>
       </div>
+      <RuleShortcut kind="reply" example={replyExample(q)} />
       <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${completion ? "bg-emerald-500/10 text-emerald-400" : "bg-orange-500/10 text-orange-400"}`}>{completion ? "Completed" : "Needs reply"}</span>
     </div>
     <h3 className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug"><InboxText text={q.question} /></h3>

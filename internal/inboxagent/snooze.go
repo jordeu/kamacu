@@ -42,7 +42,7 @@ func (s *Service) ReviewSnooze(ctx context.Context, q inbox.Question) (string, e
 		return "", nil
 	}
 	c, err := s.Config(ctx)
-	if err != nil || c.ProfileID == nil {
+	if err != nil || c.ProfileID == nil || c.SnoozeReviewPaused {
 		return "", err
 	}
 	if s.Model == nil {

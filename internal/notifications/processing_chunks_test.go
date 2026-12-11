@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"kamacu/internal/inbox"
 	"kamacu/internal/store"
 )
 
@@ -195,4 +196,34 @@ func chunkTestSnapshot(t *testing.T, prompt string, budget int) AgentSnapshot {
 		part.Subjects = append(part.Subjects, sub.AgentSubject)
 	}
 	return part
+}
+
+func TestChangedInboxDependencyStopsPolicySplitBeforeFirstChunk(t *testing.T) {
+	s, model, _, source := fixture(t)
+	ctx := context.Background()
+	id := seed(t, s, source, event())
+	q := publish(t, s, id)
+	parent, err := s.RequestProcessing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := s.batchRuleSet(ctx, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.batchEvents(ctx, parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := s.agentSnapshot(ctx, events, rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Inbox.Dismiss(ctx, q.ID, q.Revision); err != nil {
+		t.Fatal(err)
+	}
+	err = s.processNotificationChunks(ctx, parent.ID, snapshot, Config{}, "", snapshot.Subjects)
+	if !errors.Is(err, inbox.ErrConflict) || len(model.prompts) != 0 {
+		t.Fatal(err, model.prompts)
+	}
 }

@@ -24,7 +24,14 @@ func InboxAgentRoutes(mux *http.ServeMux, s *inboxagent.Service) {
 		writeJSON(w, 200, c)
 	})
 	mux.HandleFunc("PUT /api/inbox-agent/config", func(w http.ResponseWriter, r *http.Request) {
-		var c inboxagent.Config
+		// Older clients omit the independent pause switches. Keep their saved
+		// values when updating the model or rules through those clients.
+		saved, err := s.Config(r.Context())
+		if err != nil {
+			writeError(w, 500, err.Error())
+			return
+		}
+		c := inboxagent.Config{RepliesPaused: saved.RepliesPaused, SnoozeReviewPaused: saved.SnoozeReviewPaused}
 		if !ruleDecode(w, r, &c) {
 			return
 		}
@@ -42,5 +49,22 @@ func InboxAgentRoutes(mux *http.ServeMux, s *inboxagent.Service) {
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
+	mux.HandleFunc("POST /api/inbox-agent/preview", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			QuestionID string            `json:"question_id"`
+			ProjectID  int64             `json:"project_id"`
+			Rules      []inboxagent.Rule `json:"rules"`
+		}
+		if !ruleDecode(w, r, &req) {
+			return
+		}
+		out, err := s.Preview(r.Context(), req.QuestionID, req.Rules, req.ProjectID)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, 200, out)
+	})
+	automationActivityRoute(mux, s.DB)
 	mux.HandleFunc("GET /api/inbox-agent/usage", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, s.Metrics.Snapshot()) })
 }

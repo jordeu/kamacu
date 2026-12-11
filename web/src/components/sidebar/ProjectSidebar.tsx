@@ -26,7 +26,7 @@ import { KamacuMark } from "@/components/brand/KamacuMark";
 import { AddProjectDialog } from "@/components/sidebar/AddProjectDialog";
 import { ProjectMenu } from "@/components/sidebar/ProjectMenu";
 import { WorkspaceSwitcher } from "@/components/sidebar/WorkspaceSwitcher";
-import { NotificationProcessing } from "@/components/inbox/NotificationProcessing";
+import { AutomationFooter } from "@/components/automations/AutomationFooter";
 import { useActiveWorkspace } from "@/lib/useActiveWorkspace";
 
 export function ProjectSidebar() {
@@ -178,7 +178,7 @@ export function ProjectSidebar() {
           </SidebarMenu>
         </nav>
         <div className="no-scrollbar max-h-[40%] shrink-0 overflow-y-auto md:hidden">
-          <NotificationProcessing className="max-h-none overflow-visible" onNavigate={() => setOpenMobile(false)} />
+          <AutomationFooter onNavigate={() => setOpenMobile(false)} />
         </div>
       </SidebarContent>
 

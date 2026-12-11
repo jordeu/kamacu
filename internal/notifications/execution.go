@@ -16,6 +16,7 @@ import (
 	"kamacu/internal/inboxaction"
 	"kamacu/internal/pi"
 	"kamacu/internal/settings"
+	"kamacu/internal/store"
 )
 
 var ErrActionBlocked = errors.New("Inbox action requires attention")
@@ -303,6 +304,17 @@ func (ex *actionExecutor) finish(cause error) error {
 	return nil
 }
 func (ex *actionExecutor) guards(ctx context.Context) error {
+	if a := ex.q.Automation; ex.q.AnswerSource == "inbox_agent" && a != nil && a.ProjectID != 0 {
+		key, err := store.AutomationBoardKey(ctx, ex.s.DB, a.ProjectID)
+		if err != nil || key != a.BoardKey {
+			return fmt.Errorf("%w: the rule's board is no longer available", ErrActionBlocked)
+		}
+		for id := range ex.seq.Guards.Projects {
+			if id != a.ProjectID {
+				return fmt.Errorf("%w: reply rule cannot authorize work on another board", ErrActionBlocked)
+			}
+		}
+	}
 	for id, expected := range ex.seq.Guards.Projects {
 		var actual string
 		if err := ex.s.DB.QueryRowContext(ctx, `SELECT COALESCE(github_repo,'') FROM projects WHERE id=?`, id).Scan(&actual); err != nil {
@@ -313,15 +325,11 @@ func (ex *actionExecutor) guards(ctx context.Context) error {
 		}
 	}
 	if ex.seq.Guards.RuleSetID != "" {
-		set, err := ex.s.activeRuleSet(ctx)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
+		if err := ex.s.checkRuleSet(ctx, RuleSet{ID: ex.seq.Guards.RuleSetID}); err != nil {
+			if errors.Is(err, ErrRulesChanged) {
 				return fmt.Errorf("%w: notification rules changed; refresh the message", ErrActionBlocked)
 			}
 			return err
-		}
-		if set.ID != ex.seq.Guards.RuleSetID {
-			return fmt.Errorf("%w: notification rules changed; refresh the message", ErrActionBlocked)
 		}
 	}
 	if ex.seq.Guards.ReviewSeed != "" {

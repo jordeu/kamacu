@@ -14,7 +14,7 @@ const question = {
 describe("automatic inbox responses", () => {
   it("shows the saved response and immutable triggering rule", () => {
     const html = renderToStaticMarkup(<AutomaticReply question={question} />);
-    for (const text of ["Automatically answered by Inbox agent", "Yes, proceed.", "Triggering rule", "revision 3", "I-release", "Approve verified releases for acme/release."]) expect(html).toContain(text);
+    for (const text of ["Automatically answered by an Inbox rule", "Yes, proceed.", "Triggering rule", "revision 3", "I-release", "Approve verified releases for acme/release."]) expect(html).toContain(text);
   });
   it("shows a delivery failure without offering a resend", () => {
     const q = { ...question, delivery_status: "uncertain", automation: { ...question.automation!, status: "failed", error: "Could not confirm terminal delivery." } };
