@@ -1,3 +1,4 @@
+import { AutomationRuleDialog } from "@/components/automations/RuleEditor";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { get } from "@/api/client";
@@ -7,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
 export function InboxAgentSection() {
+  const [adding, setAdding] = useState(false);
   const query = useInboxAgentConfig();
   const profiles = useQuery({ queryKey: ["model-profiles"], queryFn: () => get<{ profiles: { id: number; name: string; model: string; backend: string }[] }>("/api/monitor") });
   const save = useSaveInboxAgentConfig();
@@ -33,13 +35,14 @@ export function InboxAgentSection() {
       {config.rules.length === 0 && <p className="text-xs text-muted-foreground">No rules yet. Examples: start a rereview only when you previously approved that PR; start a seqeralabs-renovate request in a named repository; approve a release request only for a named author and project.</p>}
       {config.rules.map((rule, i) => <div key={rule.id || `new-${i}`} className="space-y-2 rounded bg-muted/40 p-3">
         <div className="flex items-center justify-between gap-2">
-          <label className="text-xs"><input type="checkbox" checked={rule.enabled} disabled={save.isPending} onChange={e => change({ ...config, rules: config.rules.map((r, j) => j === i ? { ...r, enabled: e.target.checked } : r) })} /> {rule.id || "New inbox rule"}</label>
+          <label className="text-xs"><input type="checkbox" checked={rule.enabled} disabled={save.isPending} onChange={e => change({ ...config, rules: config.rules.map((r, j) => j === i ? { ...r, enabled: e.target.checked } : r) })} /> {rule.id || "New inbox rule"} · {rule.project_id ? `Board ${rule.project_id}` : "All boards"}</label>
           <Button size="sm" variant="ghost" disabled={save.isPending} onClick={() => change({ ...config, rules: config.rules.filter((_, j) => j !== i) })}>Remove</Button>
         </div>
         <Textarea aria-label={`Inbox rule ${rule.id || i + 1}`} value={rule.text} rows={4} maxLength={8000} disabled={save.isPending} onChange={e => change({ ...config, rules: config.rules.map((r, j) => j === i ? { ...r, text: e.target.value } : r) })} />
       </div>)}
-      <Button size="sm" variant="outline" disabled={save.isPending || config.rules.length >= 100} onClick={() => change({ ...config, rules: [...config.rules, { id: "", text: "", enabled: true }] })}>Add inbox rule</Button>
+      <Button size="sm" variant="outline" disabled={save.isPending || !!draft || config.rules.length >= 100} onClick={() => setAdding(true)}>Add inbox rule</Button>
     </div>
+    {adding && <AutomationRuleDialog kind="reply" onClose={() => setAdding(false)} />}
     <details className="space-y-2"><summary className="cursor-pointer text-xs">Inbox processing limits</summary><div className="grid gap-2 sm:grid-cols-3">
       {([ ["context_bytes", "Context budget (bytes)", 64000, 8000000], ["output_tokens", "API output token limit", 1024, 64000], ["timeout_seconds", "Assessment deadline (seconds)", 30, 900] ] as const).map(([key, label, min, max]) => <label key={key} className="text-xs">{label}<Input type="number" min={min} max={max} value={config[key]} onChange={e => change({ ...config, [key]: Number(e.target.value) })} /></label>)}
     </div></details>

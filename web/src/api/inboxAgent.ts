@@ -1,8 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { get, post, put } from "./client";
 
-export interface InboxRule { id: string; text: string; enabled: boolean }
+export interface InboxRule { board_key?: string; project_id?: number; id: string; text: string; enabled: boolean }
 export interface InboxAgentConfig {
+  replies_paused?: boolean;
+  snooze_review_paused?: boolean;
   profile_id: number | null;
   revision: number;
   context_bytes: number;

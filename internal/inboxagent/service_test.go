@@ -683,3 +683,58 @@ func TestApprovedPRCompletionClosesWithCorrectedEvidence(t *testing.T) {
 		t.Fatalf("completion was not automatically answered: %+v calls=%d", saved, calls)
 	}
 }
+
+func TestScopedRulePreviewAndPausedPublication(t *testing.T) {
+	s, who := setup(t)
+	ctx := context.Background()
+	c, err := s.Config(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Rules[0].ProjectID = new(int64(1))
+	c.RepliesPaused = true
+	c, err = s.SaveConfig(ctx, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	s.Model = modelFunc(func(_ context.Context, _ monitor.Profile, _ string) (Decision, error) { calls++; return reply(), nil })
+	q := observed(t, s, who, "release")
+	if err := s.Inbox.FinalizePublication(ctx, q.ID); err != nil {
+		t.Fatal(err)
+	}
+	assertPending(t, s, 1)
+	if calls != 0 {
+		t.Fatal("paused publication called the model")
+	}
+	if len(applicableRules(c.Rules, 1, "replacement-board")) != 0 || len(applicableRules(c.Rules, 0, "")) != 0 {
+		t.Fatal("rule applies outside its original board")
+	}
+	result, err := s.Preview(ctx, q.ID, c.Rules, 1)
+	if err != nil || result.Decision.Outcome != "reply" || calls != 1 {
+		t.Fatal(result, calls, err)
+	}
+	assertPending(t, s, 1)
+	var decisions int
+	if err = s.DB.QueryRow("SELECT count(*) FROM inbox_agent_decisions").Scan(&decisions); err != nil || decisions != 0 {
+		t.Fatal("preview mutated publication history", decisions, err)
+	}
+	result, err = s.Preview(ctx, q.ID, c.Rules, 2)
+	if err != nil || result.Decision.Outcome != "skip" || calls != 1 {
+		t.Fatal(result, calls, err)
+	}
+	if _, err = s.DB.Exec(`INSERT INTO inbox_questions(id,task_id,created_session_id,session_id,request_key,summary,context,question,options,status,created_at,updated_at,heartbeat_at,origin,delivery_mode)
+		VALUES('permission',1,'s','s','permission','Permission','','Allow?','[]','pending',9999999999999,1,1,'observer','permission')`); err != nil {
+		t.Fatal(err)
+	}
+	result, err = s.Preview(ctx, "", c.Rules, 1)
+	if err != nil || result.Message != q.Question || calls != 2 {
+		t.Fatal(result, calls, err)
+	}
+	c.Rules[0].Enabled = false
+	result, err = s.Preview(ctx, q.ID, c.Rules, 1)
+	if err != nil || result.Decision.Outcome != "skip" || calls != 2 {
+		t.Fatal(result, calls, err)
+	}
+
+}

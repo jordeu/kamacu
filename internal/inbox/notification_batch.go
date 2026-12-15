@@ -84,7 +84,7 @@ func (s *Service) ApplyNotificationBatch(ctx context.Context, batchID string, ac
 		return err
 	}
 	var captured, active sql.NullString
-	if err = tx.QueryRowContext(ctx, `SELECT rule_set_id,(SELECT active_set_id FROM notification_rule_state WHERE id=1) FROM notification_batches WHERE id=?`, batchID).Scan(&captured, &active); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT rule_set_id,(SELECT id FROM executable_notification_rules WHERE id=notification_batches.rule_set_id) FROM notification_batches WHERE id=?`, batchID).Scan(&captured, &active); err != nil {
 		return err
 	}
 	if !captured.Valid || !active.Valid || captured.String != active.String {
@@ -182,7 +182,7 @@ func (s *Service) ApplyNotificationBatch(ctx context.Context, batchID string, ac
 		if a.Plan == "" {
 			return ErrInvalid
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO notification_card_plans(question_id,rule_set_id,plan) VALUES(?,?,?)`, id, captured.String, a.Plan); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO notification_card_plans(question_id,rule_set_id,plan,batch_id) VALUES(?,?,?,?)`, id, captured.String, a.Plan, batchID); err != nil {
 			return err
 		}
 		for _, link := range a.Links {
@@ -290,7 +290,7 @@ func (s *Service) publishFollowupLocked(ctx context.Context, previous Question, 
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO notification_card_plans(question_id,rule_set_id,plan) SELECT ?,rule_set_id,COALESCE(NULLIF((SELECT plan FROM notification_runs WHERE id=p.question_id),'{}'),p.plan) FROM notification_card_plans p WHERE question_id=?`, id, previous.ID)
+		_, err = tx.ExecContext(ctx, `INSERT INTO notification_card_plans(question_id,rule_set_id,plan,batch_id) SELECT ?,rule_set_id,COALESCE(NULLIF((SELECT plan FROM notification_runs WHERE id=p.question_id),'{}'),p.plan),p.batch_id FROM notification_card_plans p WHERE question_id=?`, id, previous.ID)
 		if err != nil {
 			return err
 		}

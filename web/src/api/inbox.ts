@@ -13,6 +13,8 @@ export interface NotificationTaskLink {
   evidence: string;
 }
 export interface FeedbackQuestion {
+  automation_project_id?: number;
+  assessment_reason?: string;
   automation?: {
     status: string;
     config_revision: number;

@@ -45,7 +45,7 @@ func (s *Service) failNotificationBatch(ctx context.Context, id string, failure 
 	})
 }
 func (s *Service) batchEvents(ctx context.Context, id string) ([]RawNotification, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,e.source_id,s.name,e.raw_status,e.raw_revision,e.created_at,e.payload,e.force_replay FROM notification_batch_events b JOIN notification_events e ON e.id=b.event_id JOIN notification_sources s ON s.id=e.source_id WHERE b.batch_id=? ORDER BY e.id`, id)
+	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,e.source_id,s.name,e.raw_status,e.raw_revision,e.created_at,e.payload,e.force_replay,COALESCE(e.captured_rules,'') FROM notification_batch_events b JOIN notification_events e ON e.id=b.event_id JOIN notification_sources s ON s.id=e.source_id WHERE b.batch_id=? ORDER BY e.id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +54,7 @@ func (s *Service) batchEvents(ctx context.Context, id string) ([]RawNotification
 	for rows.Next() {
 		var r RawNotification
 		var payload string
-		if err = rows.Scan(&r.ID, &r.SourceID, &r.SourceName, &r.Status, &r.Revision, &r.CreatedAt, &payload, &r.ForceReplay); err != nil {
+		if err = rows.Scan(&r.ID, &r.SourceID, &r.SourceName, &r.Status, &r.Revision, &r.CreatedAt, &payload, &r.ForceReplay, &r.CapturedRules); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal([]byte(payload), &r.Event); err != nil {
@@ -114,6 +114,18 @@ func (s *Service) processBatch(ctx context.Context, id string) (resultErr error)
 		return err
 	}
 
+	groups, err := s.ruleGroups(ctx, snapshot)
+	if err != nil {
+		return err
+	}
+	if len(groups) > 1 || groups[0].rules.ID != snapshot.Rules.ID {
+		var chunks [][]AgentSubject
+		for _, group := range groups {
+			chunks = append(chunks, group.subjects)
+		}
+		return s.processNotificationChunks(withNotificationModelConfig(requestCtx, config, profile), id, snapshot, config, expected, chunks...)
+	}
+	snapshot.Rules = groups[0].rules
 	err = s.processSnapshot(ctx, id, events, &snapshot, config, expected)
 	if !errors.Is(err, errNotificationContextBudget) {
 		return err
@@ -122,13 +134,7 @@ func (s *Service) processBatch(ctx context.Context, id string) (resultErr error)
 	if len(right) == 0 {
 		return fmt.Errorf("%w for a single thread", err)
 	}
-	// Honor the original request's dependencies before starting independent
-	// publications. Each chunk then captures fresh dependencies of its own.
-	chunksCtx := withNotificationModelConfig(requestCtx, config, profile)
-	if _, err := s.Inbox.NotificationBatchQuestions(chunksCtx, id); err != nil {
-		return err
-	}
-	return s.processNotificationChunks(chunksCtx, id, snapshot, config, expected, left, right)
+	return s.processNotificationChunks(withNotificationModelConfig(requestCtx, config, profile), id, snapshot, config, expected, left, right)
 }
 
 func (s *Service) processSnapshot(ctx context.Context, id string, events []RawNotification, snapshot *AgentSnapshot, config Config, expected string) error {

@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"io"
 	"kamacu/internal/inbox"
+	"kamacu/internal/store"
 	"strings"
 	"time"
 )
@@ -22,6 +23,7 @@ type RuleSet struct {
 	Rules    []NotificationRule `json:"rules"`
 }
 type NotificationRule struct {
+	store.AutomationScope
 	ID       string `json:"id"`
 	Revision int64  `json:"revision"`
 	Text     string `json:"text"`
@@ -141,19 +143,22 @@ func (s *Service) batchRuleSet(ctx context.Context, id string) (RuleSet, error) 
 	return scanRuleSet(s.DB.QueryRowContext(ctx, `SELECT `+ruleSetColumns+` FROM notification_rule_sets WHERE id=(SELECT rule_set_id FROM notification_batches WHERE id=?)`, id))
 }
 func (s *Service) checkRuleSet(ctx context.Context, set RuleSet) error {
-	var id string
-	if err := s.DB.QueryRowContext(ctx, `SELECT active_set_id FROM notification_rule_state WHERE id=1`).Scan(&id); err != nil {
+	var valid bool
+	if err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM executable_notification_rules WHERE id=?)", set.ID).Scan(&valid); err != nil {
 		return err
 	}
-	if id != set.ID {
+	if !valid {
 		return ErrRulesChanged
 	}
 	return nil
 }
 func (s *Service) SaveRules(ctx context.Context, base int64, rules []NotificationRule) (RuleSet, error) {
-	if len(rules) > 100 {
-		return RuleSet{}, errors.New("at most 100 notification rules")
-	}
+	return s.saveRules(ctx, base, rules, false)
+}
+func (s *Service) SaveFutureRules(ctx context.Context, base int64, rules []NotificationRule) (RuleSet, error) {
+	return s.saveRules(ctx, base, rules, true)
+}
+func (s *Service) saveRules(ctx context.Context, base int64, rules []NotificationRule, futureOnly bool) (RuleSet, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return RuleSet{}, err
@@ -166,23 +171,33 @@ func (s *Service) SaveRules(ctx context.Context, base int64, rules []Notificatio
 	if latest != base {
 		return RuleSet{}, ErrRulesChanged
 	}
-	seen := map[string]bool{}
-	for i := range rules {
-		r := &rules[i]
-		if r.ID == "" {
-			r.ID = "R-" + uuid.NewString()
-		}
-		if seen[r.ID] || len(r.ID) > 100 || strings.TrimSpace(r.Text) == "" || len(r.Text) > 8000 {
-			return RuleSet{}, errors.New("rules require unique IDs and nonempty text up to 8000 bytes")
-		}
-		seen[r.ID] = true
-		r.Revision = latest + 1
+	active, err := scanRuleSet(tx.QueryRowContext(ctx, `SELECT `+ruleSetColumns+` FROM notification_rule_sets WHERE id=(SELECT active_set_id FROM notification_rule_state WHERE id=1)`))
+	if err != nil {
+		return RuleSet{}, err
+	}
+	if err := prepareRules(ctx, tx, rules, active.Rules, latest+1); err != nil {
+		return RuleSet{}, err
 	}
 	if rules == nil {
 		rules = []NotificationRule{}
 	}
 	set := RuleSet{ID: uuid.NewString(), Revision: latest + 1, Status: "active", Rules: rules}
 	now := time.Now().UnixMilli()
+	if futureOnly {
+		if _, err = tx.ExecContext(ctx, `UPDATE notification_events SET captured_rules=(SELECT active_set_id FROM notification_rule_state WHERE id=1) WHERE captured_rules IS NULL AND raw_status='pending'`); err != nil {
+			return set, err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE notification_rule_sets SET retained=1 WHERE status='active'`); err != nil {
+			return set, err
+		}
+	} else {
+		if _, err = tx.ExecContext(ctx, `UPDATE notification_rule_sets SET retained=0 WHERE retained=1`); err != nil {
+			return set, err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE notification_events SET captured_rules=NULL WHERE captured_rules IS NOT NULL`); err != nil {
+			return set, err
+		}
+	}
 	if _, err = tx.ExecContext(ctx, `UPDATE notification_rule_sets SET status='retired' WHERE status='active'`); err != nil {
 		return set, err
 	}
@@ -191,6 +206,9 @@ func (s *Service) SaveRules(ctx context.Context, base int64, rules []Notificatio
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE notification_rule_state SET active_set_id=? WHERE id=1`, set.ID); err != nil {
 		return set, err
+	}
+	if futureOnly {
+		return set, tx.Commit()
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE notification_events SET raw_status='pending',raw_revision=raw_revision+1 WHERE id IN (SELECT e.event_id FROM notification_question_events e JOIN inbox_questions q ON q.id=e.question_id WHERE q.origin='notification' AND (q.status='pending' OR q.delivery_status='queued') UNION SELECT notification_id FROM inbox_questions WHERE origin='notification' AND (status='pending' OR delivery_status='queued') AND notification_id IS NOT NULL)`); err != nil {
 		return set, err
@@ -209,4 +227,30 @@ func (s *Service) SaveRules(ctx context.Context, base int64, rules []Notificatio
 		return set, err
 	}
 	return set, tx.Commit()
+}
+
+func prepareRules(ctx context.Context, db store.BoardReader, rules, previous []NotificationRule, revision int64) error {
+	if len(rules) > 100 {
+		return errors.New("at most 100 notification rules")
+	}
+	scopes := make(map[string]store.AutomationScope, len(previous))
+	for _, r := range previous {
+		scopes[r.ID] = r.AutomationScope
+	}
+	seen := map[string]bool{}
+	for i := range rules {
+		r := &rules[i]
+		if r.ID == "" {
+			r.ID = "R-" + uuid.NewString()
+		}
+		if seen[r.ID] || len(r.ID) > 100 || strings.TrimSpace(r.Text) == "" || len(r.Text) > 8000 {
+			return errors.New("rules require unique IDs and nonempty text up to 8000 bytes")
+		}
+		if err := r.Bind(ctx, db, scopes[r.ID]); err != nil {
+			return err
+		}
+		seen[r.ID] = true
+		r.Revision = revision
+	}
+	return nil
 }

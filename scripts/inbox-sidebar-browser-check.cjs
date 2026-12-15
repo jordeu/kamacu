@@ -10,13 +10,15 @@ const assert = require('node:assert/strict');
   let releaseArchive;
   let releaseNextPage;
   let holdNextPage = false;
-  const q = {id:'sidebar-question',task_id:1,project_id:1,task_title:'Improve navigation',project_name:'Kamacu workspace with a very long project name that must not hide its task',session_id:'s',abstract:'Task links currently preserve the selected tab, adding a click before replying. I recommend focusing the originating agent terminal only when opening a task from an inbox message; ordinary task navigation would keep the current tab. Choose whether inbox task links should focus the terminal.',summary:'Detailed task summary',context:'Details needed to decide',question:'Focus terminal when opening a task?',options:[{id:'yes',label:'Focus terminal'}],status:'pending',revision:1,created_at:Date.now(),updated_at:Date.now(),kind:'question'};
+  const q = {id:'sidebar-question',task_id:1,project_id:1,task_title:'Improve navigation',project_name:'Kamacu workspace with a very long project name that must not hide its task',session_id:'s',abstract:'Task links currently preserve the selected tab, adding a click before replying. I recommend focusing the originating agent terminal only when opening a task from an inbox message; ordinary task navigation would keep the current tab. Choose whether inbox task links should focus the terminal.',summary:'',context:'Details needed to decide',question:'Focus terminal when opening a task?',options:[{id:'yes',label:'Focus terminal'}],status:'pending',revision:1,created_at:Date.now(),updated_at:Date.now(),kind:'question'};
   await page.route('**/api/**', async route => {
    q.kind = completion ? 'completion' : 'question';
    q.options = completion ? [{id:'move_to_review',label:'Move to review and close session'},{id:'move_to_done',label:'Move to done and close session'}] : [{id:'yes',label:'Focus terminal'}];
    const path = new URL(route.request().url()).pathname;
    let data = [];
-   if(path === '/api/notifications/status') data={pending_count:7,processing:null};
+   if(path === '/api/inbox-agent/config') data={profile_id:null,revision:1,rules:[],context_bytes:1500000,output_tokens:4000,timeout_seconds:300};
+   else if(path === '/api/automations/activity') data={items:[],has_more:false};
+   else if(path === '/api/notifications/status') data={pending_count:7,processing:null};
    else if(path === '/api/inbox') {
     const params = new URL(route.request().url()).searchParams;
     if (holdNextPage && params.get('offset') === '50') {
@@ -44,8 +46,8 @@ const assert = require('node:assert/strict');
   const sidebar = page.getByRole('complementary',{name:'Inbox sidebar'});
   await sidebar.getByLabel('1 pending messages',{exact:true}).waitFor();
   await sidebar.getByLabel('7 pending notifications',{exact:true}).waitFor();
-  await sidebar.getByRole('link',{name:'Open raw notifications'}).focus();
-  await page.getByRole('tooltip').filter({hasText:'Notifications · 7 pending'}).waitFor();
+  await sidebar.getByRole('link',{name:'Open Automations'}).focus();
+  assert.match(await sidebar.getByRole('link',{name:'Open Automations'}).getAttribute('href'), /automations/);
   await page.screenshot({path:'/tmp/inbox-sidebar-collapsed.png'});
   assert.match(await sidebar.getByRole('button',{name:'Expand inbox sidebar'}).getAttribute('class'), /ring-orange/);
   assert.match(await page.locator('link[rel=icon]').getAttribute('href'), /^data:image\/svg\+xml,/);
@@ -63,7 +65,7 @@ const assert = require('node:assert/strict');
   await sidebar.getByRole('button',{name:'Show less',exact:true}).click();
   assert.equal((await preview.boundingBox()).height,collapsedHeight);
   const messageBounds = await sidebar.locator('article').first().boundingBox();
-  const notificationBounds = await sidebar.getByRole('link',{name:'Open raw notifications'}).boundingBox();
+  const notificationBounds = await sidebar.getByRole('region',{name:'Automations'}).boundingBox();
   assert.ok(notificationBounds.y > messageBounds.y + messageBounds.height, 'notification processing follows the message list');
   // Titles no longer open a dialog. Catch-up behavior is exercised separately
   // in catch-up-browser-check.cjs, including underlying page/focus preservation.

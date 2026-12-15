@@ -77,7 +77,7 @@ func (s *Service) prepareSequence(ctx context.Context, seq inboxaction.Sequence,
 	for _, e := range subjects {
 		seq.Guards.SourceURLs = append(seq.Guards.SourceURLs, e.URL)
 		var project int64
-		err := s.DB.QueryRowContext(ctx, `SELECT id FROM projects WHERE lower(github_repo)=lower(?)`, e.Repository).Scan(&project)
+		err := s.DB.QueryRowContext(ctx, `SELECT min(id) FROM projects WHERE lower(github_repo)=lower(?) HAVING count(*)=1`, e.Repository).Scan(&project)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return seq, err
 		}

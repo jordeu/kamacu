@@ -6,7 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Button } from "@/components/ui/button";
 import { NotificationProgress } from "./NotificationProgress";
 
-export function NotificationProcessing({ collapsed = false, onNavigate, layout = "sidebar", className }: { collapsed?: boolean; onNavigate?: () => void; layout?: "sidebar" | "page"; className?: string }) {
+export function NotificationProcessing({ collapsed = false, onNavigate, layout = "sidebar", className, allBoards = false }: { collapsed?: boolean; onNavigate?: () => void; layout?: "sidebar" | "page"; className?: string; allBoards?: boolean }) {
  const query = useNotificationStatus();
  const start = useProcessNotifications();
  const count = query.data?.pending_count;
@@ -14,7 +14,7 @@ export function NotificationProcessing({ collapsed = false, onNavigate, layout =
  const processing = run?.status === "queued" || run?.status === "running";
  const configured = query.data?.model_configured !== false;
  const disabled = !configured || count === undefined || count === 0 || processing || start.isPending;
- const label = processing ? `Processing ${run.notification_count} notifications` : !configured ? "Choose a notification model in Settings" : "Process pending notifications";
+ const label = processing ? `Processing ${run.notification_count} notifications` : !configured ? "Choose a notification model in Settings" : allBoards ? "Process all pending notifications" : "Process pending notifications";
  const page = layout === "page";
  return <div className={cn(collapsed ? "flex flex-col items-center gap-3 border-t border-border pt-4" : page ? "space-y-4 bg-muted/20 p-4 sm:p-5" : "max-h-[40%] shrink-0 space-y-3 overflow-y-auto border-t border-border bg-muted/20 p-4", className)}>
    <div className={collapsed ? "relative flex flex-col items-center" : "flex items-center gap-2"}>
@@ -23,7 +23,7 @@ export function NotificationProcessing({ collapsed = false, onNavigate, layout =
    </div>
    {!collapsed && <p className="text-xs leading-relaxed text-muted-foreground">Turn incoming activity into actionable inbox messages.</p>}
    <Tooltip><TooltipTrigger asChild><Button size={collapsed ? "icon-sm" : "sm"} variant="outline" disabled={disabled} onClick={() => start.mutate()} title={label} aria-label={label} className={collapsed ? "size-9" : page ? "w-full sm:w-auto" : "w-full"}>
-     {processing || start.isPending ? <LoaderCircle className="size-4 animate-spin" /> : <ListFilter className="size-4" />}{!collapsed && (processing ? "Processing…" : "Process pending")}
+     {processing || start.isPending ? <LoaderCircle className="size-4 animate-spin" /> : <ListFilter className="size-4" />}{!collapsed && (processing ? "Processing…" : allBoards ? "Process all pending" : "Process pending")}
    </Button></TooltipTrigger><TooltipContent side="left">{label}</TooltipContent></Tooltip>
    {!collapsed && processing && <NotificationProgress run={run} expanded={page} />}
    {!configured && !collapsed && <p className="text-xs"><Link className="underline" to="/settings">Choose a notification model in Settings</Link> before processing.</p>}

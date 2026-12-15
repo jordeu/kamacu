@@ -1,3 +1,5 @@
+import { replyExample } from "@/api/automations";
+import { RuleShortcut } from "@/components/automations/RuleEditor";
 import { SnoozeMessage } from "./SnoozeMessage";
 import { AutomaticReply } from "./AutomaticReply";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -120,6 +122,7 @@ function CatchUpMessage({ initial, draft, onDraft, onClose, onPrevious, onAdvanc
             <Button variant="outline" size="sm" className="mt-5" onClick={() => history.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>How we got here ↓</Button>
           </section>
           <section className={`${contextCard} space-y-4`} aria-label="Your response">
+            <RuleShortcut kind="reply" example={replyExample(q, answer, custom ? undefined : choices.find(o=>o.id===optionID)?.label)} />
             <AutomaticReply question={q} />
             <h2 className="text-base font-semibold">{completion ? "What should happen next?" : operational ? "Recovery actions" : "Your response"}</h2>
             {completion ? <p className="text-xs text-muted-foreground">Choose what happens next.</p> : <div className="break-words text-base font-medium"><InboxText text={q.question} /></div>}

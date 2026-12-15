@@ -529,3 +529,37 @@ Its pages and full `read_activity` lookups are restricted to batch subjects and
 versions present at the scan receipt; a concurrent later edit cannot enter an
 earlier decision through a history lookup. Historical results are explicitly
 labelled, and source refresh invalidates older thread/activity read results.
+
+## Workflow automations
+
+Open **Automations** at the bottom of the right sidebar (in mobile navigation on
+small screens). **Activity** groups notification triage, the Inbox assessment and
+delivery around one message. Open the message for its choices, source, linked
+tasks and execution details. Opening Automations reads existing activity. Select
+**All boards** to include unassigned notifications. The sidebar shows whether
+automatic replies are enabled for the selected board. **Process all pending** runs
+the shared notification queue from any board.
+
+**Triage notifications** controls the schedule and rules for turning source
+activity into Inbox messages. Turning the schedule off leaves collection and
+manual processing available. Under **Handle inbox messages**, automatic replies
+and snooze rechecks have separate controls and share the configured Inbox model.
+Existing configurations retain their settings and existing rules apply across all
+boards until edited.
+
+Choose **Add rule** to configure either automation manually. While responding to
+an Inbox message or reviewing a raw notification, use **More rule actions (⋯)**
+to open the same editor with a source example. A typed answer or selected
+Catch up choice becomes an editable draft. Choose a board or **All boards**,
+describe the condition and action, then optionally preview against the example
+or recent activity. A board preview uses examples that belong unambiguously to
+that board. Previews use the configured model when an assessment is needed.
+If settings change while you are editing, you can review the latest settings
+and keep your draft. Saving leaves your current reply available to send.
+
+A triage edit preserves pending threads' captured rules and existing message
+actions. A later update to the same thread uses the policy for its newest
+collected event. Explicitly returning an archived notification to Pending
+requests a fresh evaluation. Board-scoped reply rules require one unambiguous
+board. Uncertain or conflicting instructions leave the message pending with
+the assessment reason available for inspection.

@@ -64,13 +64,18 @@ func notificationRuleRoutes(mux *http.ServeMux, s *notifications.Service) {
 	})
 	mux.HandleFunc("PUT /api/notifications/rules", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Base  int64                            `json:"base_revision"`
-			Rules []notifications.NotificationRule `json:"rules"`
+			FutureOnly bool                             `json:"future_only"`
+			Base       int64                            `json:"base_revision"`
+			Rules      []notifications.NotificationRule `json:"rules"`
 		}
 		if !ruleDecode(w, r, &body) {
 			return
 		}
-		set, err := s.SaveRules(r.Context(), body.Base, body.Rules)
+		save := s.SaveRules
+		if body.FutureOnly {
+			save = s.SaveFutureRules
+		}
+		set, err := save(r.Context(), body.Base, body.Rules)
 		if err != nil {
 			fail(w, err)
 			return
@@ -91,13 +96,15 @@ func notificationRuleRoutes(mux *http.ServeMux, s *notifications.Service) {
 	})
 	mux.HandleFunc("POST /api/notifications/rules/previews", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			ID     string  `json:"rule_set_id"`
-			Events []int64 `json:"event_ids"`
+			ID        string                           `json:"rule_set_id"`
+			Events    []int64                          `json:"event_ids"`
+			Rules     []notifications.NotificationRule `json:"rules"`
+			ProjectID int64                            `json:"project_id"`
 		}
 		if !ruleDecode(w, r, &body) {
 			return
 		}
-		out, err := s.QueueRulePreview(r.Context(), body.ID, body.Events)
+		out, err := s.QueueDraftPreview(r.Context(), body.ID, body.Events, body.Rules, body.ProjectID)
 		if err != nil {
 			fail(w, err)
 			return

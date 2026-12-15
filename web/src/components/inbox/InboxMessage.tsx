@@ -1,3 +1,5 @@
+import { replyExample } from "@/api/automations";
+import { RuleShortcut } from "@/components/automations/RuleEditor";
 import { SnoozeMessage } from "./SnoozeMessage";
 import { AutomaticReply } from "./AutomaticReply";
 import { ActionRunDetails } from "./ActionRunDetails";
@@ -124,6 +126,7 @@ export function InboxMessage({
               <InboxText text={q.question} />
             </h2>
           </div>
+          <RuleShortcut kind="reply" example={replyExample(q, answer)} />
           {notification ? (
             <a
               className="inline-flex items-center gap-1 text-sm text-blue-400"
