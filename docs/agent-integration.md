@@ -78,6 +78,13 @@ in the following locations under `~/.kamacu/` when using the default database.
 | Workspace | `workspaces/<id>/context/memory.md` | `workspaces/<id>/context/skills/<name>/` |
 | Project | `projects/<id>/context/memory.md` | `projects/<id>/context/skills/<name>/` |
 
+Open **Context** next to **Diff** on a task to inspect its saved selection,
+even before creating a worktree. Filter skills by name, description, path or
+scope. Expand a skill or memory to preview the first 256 KiB of the current
+file. Linked skill directories are supported. The preview skips file links
+that lead outside the source directory. **Refresh** checks the links again without
+repairing them. The tab doesn’t track which files the agent has read.
+
 Give each skill a `SKILL.md` with a name and a description of when to use it.
 Supporting files can sit alongside it. Use a Markdown heading to describe a memory.
 

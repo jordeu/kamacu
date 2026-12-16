@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -406,6 +407,23 @@ func TestContextSelectionTransferArchiveAndRecurrence(t *testing.T) {
 	workspaceCreate("Replacement")
 	putGuidance(t, filepath.Join(workspace, "memory.md"), "replacement data")
 	readGuidance(t, filepath.Join(overrideDir, "memory", "workspace.md"), "# workspace")
+	contextURL := fmt.Sprintf("%s/api/tasks/%d/context", srv.URL, override)
+	code, view := doJSON(t, "GET", contextURL, nil)
+	selected, ok := view["entries"].([]any)
+	if code != 200 || !ok || len(selected) != 2 {
+		t.Fatal(code, view)
+	}
+	review := selected[0].(map[string]any)
+	if review["scope"] != "global" || review["description"] != "global review" || review["available"] != true || review["path"] != "skills/review/SKILL.md" {
+		t.Fatal(review)
+	}
+	workspaceURL := contextURL + "/" + selected[1].(map[string]any)["id"].(string)
+	if code, preview := doJSON(t, "GET", workspaceURL, nil); code != 200 || preview["text"] != "# workspace" {
+		t.Fatal(code, preview)
+	}
+	if code, emptyView := doJSON(t, "GET", fmt.Sprintf("%s/api/tasks/%d/context", srv.URL, empty), nil); code != 200 || len(emptyView["entries"].([]any)) != 0 {
+		t.Fatal(code, emptyView)
+	}
 	workspaceTarget, err := os.Readlink(filepath.Join(overrideDir, "memory", "workspace.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -415,6 +433,9 @@ func TestContextSelectionTransferArchiveAndRecurrence(t *testing.T) {
 	}
 	if err := os.Symlink(workspace, filepath.Dir(workspaceTarget)); err != nil {
 		t.Fatal(err)
+	}
+	if code, preview := doJSON(t, "GET", workspaceURL, nil); code != 404 {
+		t.Fatal(code, preview)
 	}
 	if _, err := f.PrepareTask(t.Context(), db, override); err != nil {
 		t.Fatal(err)
@@ -580,5 +601,112 @@ func TestExplicitEmptyContextWithBrokenCatalog(t *testing.T) {
 		if err != nil || len(entries) != 0 {
 			t.Fatal(part, entries, err)
 		}
+	}
+}
+
+func TestTaskContextReadOnlyPreview(t *testing.T) {
+	srv, db, f, home := contextServer(t)
+	pid := createProject(t, srv, gitRepoWithCommit(t))
+	memory := filepath.Join(home, "memory.md")
+	putGuidance(t, memory, "# Original")
+	code, task := doJSON(t, "POST", fmt.Sprintf("%s/api/projects/%d/tasks", srv.URL, pid), map[string]any{"title": "preview", "context": []string{"global/memory"}})
+	if code != 201 {
+		t.Fatal(code, task)
+	}
+	id := taskID(t, task)
+	url := fmt.Sprintf("%s/api/tasks/%d/context", srv.URL, id)
+	code, view := doJSON(t, "GET", url, nil)
+	if code != 200 {
+		t.Fatal(code, view)
+	}
+	entry := view["entries"].([]any)[0].(map[string]any)
+	previewURL := url + "/" + entry["id"].(string)
+	putGuidance(t, memory, "# Updated\n"+strings.Repeat("x", 300000))
+	code, preview := doJSON(t, "GET", previewURL, nil)
+	if code != 200 || preview["truncated"] != true || len(preview["text"].(string)) != 256<<10 {
+		t.Fatal(code, preview["truncated"])
+	}
+	for _, index := range []string{"-1", "1"} {
+		if code, _ := doJSON(t, "GET", url+"/"+filepath.Dir(entry["id"].(string))+"/"+index, nil); code != 404 {
+			t.Fatal(code)
+		}
+	}
+	outside := filepath.Join(t.TempDir(), "outside.md")
+	putGuidance(t, outside, "# unrelated file")
+	if err := os.Remove(memory); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, memory); err != nil {
+		t.Fatal(err)
+	}
+	code, view = doJSON(t, "GET", url, nil)
+	blocked := view["entries"].([]any)[0].(map[string]any)
+	if code != 200 || blocked["description"] != "" || blocked["preview_blocked"] != true || blocked["available"] != true {
+		t.Fatal(code, view)
+	}
+	if code, _ := doJSON(t, "GET", previewURL, nil); code != 404 {
+		t.Fatal("preview followed file outside context", code)
+	}
+	if err := os.Remove(memory); err != nil {
+		t.Fatal(err)
+	}
+	putGuidance(t, memory, "# Restored")
+	link := filepath.Join(taskFolder(t, db, f, id), "memory", "global.md")
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(memory+".other", link); err != nil {
+		t.Fatal(err)
+	}
+	putGuidance(t, memory+".other", "# Wrong file")
+	code, view = doJSON(t, "GET", url, nil)
+	if code != 200 || view["entries"].([]any)[0].(map[string]any)["available"] != false {
+		t.Fatal(code, view)
+	}
+	if code, _ := doJSON(t, "GET", previewURL, nil); code != 404 {
+		t.Fatal(code)
+	}
+	readGuidance(t, link, "# Wrong file")
+	if code, _ := doJSON(t, "DELETE", fmt.Sprintf("%s/api/tasks/%d", srv.URL, id), nil); code != 204 {
+		t.Fatal(code)
+	}
+	replacement := createTask(t, srv, pid, "replacement")
+	if taskID(t, replacement) != id {
+		t.Fatal("expected task ID reuse")
+	}
+	if code, _ := doJSON(t, "GET", previewURL, nil); code != 404 {
+		t.Fatal("old preview resolved to replacement task", code)
+	}
+}
+
+func TestTaskContextBrowser(t *testing.T) {
+	if os.Getenv("KAMACU_BROWSER_TEST") != "1" {
+		t.Skip("requires a built frontend and Playwright")
+	}
+	srv, db, f, home := contextServer(t)
+	pid := createProject(t, srv, gitRepoWithCommit(t))
+	skill := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, "skills"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(skill, filepath.Join(home, "skills", "example")); err != nil {
+		t.Fatal(err)
+	}
+	putGuidance(t, filepath.Join(skill, "SKILL.md"), "---\nname: Example skill\ndescription: Check a change\n---\nUnique preview content")
+	putGuidance(t, filepath.Join(home, "memory.md"), "# General preferences")
+	putGuidance(t, filepath.Join(f.Directory(pid), "memory.md"), "# Project instructions")
+	id := taskID(t, createTask(t, srv, pid, "Inspect context"))
+	if _, err := db.Exec("UPDATE tasks SET worktree_path=NULL WHERE id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/api/", srv.Config.Handler)
+	mux.Handle("/assets/", http.FileServer(http.Dir("../../web/dist")))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "../../web/dist/index.html") })
+	ui := httptest.NewServer(mux)
+	defer ui.Close()
+	cmd := exec.Command("node", "../../scripts/task-context-browser-check.cjs", fmt.Sprintf("%s/projects/%d/tasks/%d", ui.URL, pid, id))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

@@ -47,6 +47,7 @@ import { CleanupWorktreeDialog } from "@/components/task/CleanupWorktreeDialog";
 import { DeleteTaskDialog } from "@/components/task/DeleteTaskDialog";
 import { DescriptionTab } from "@/components/task/DescriptionTab";
 import { DiffTab } from "@/components/task/DiffTab";
+import { ContextTab } from "@/components/task/ContextTab";
 import { TaskTabs, type TabDef } from "@/components/task/TaskTabs";
 import { TaskPRLinks } from "@/components/task/TaskPRLinks";
 import { WorktreeMetaLine } from "@/components/task/WorktreeMetaLine";
@@ -327,6 +328,7 @@ function TaskPageContent({ task }: { task: Task }) {
       "agent",
       "description",
       ...(task.worktree_path ? ["diff"] : []),
+      "context",
       ...(artifacts ?? []).map((artifact) => `artifact:${artifact.id}`),
       ...visibleSessions.map((s) => s.id),
     ],
@@ -495,7 +497,7 @@ function TaskPageContent({ task }: { task: Task }) {
         </div>
       ),
     },
-    // D-64: Agent, Description, Diff, Bash 1..N. Disabled (zinc-600 label +
+    // D-64: Agent, Description, Diff, Context, Bash 1..N. Disabled (zinc-600 label +
     // tooltip) when the task has no worktree. NOT keepMounted — mounting on
     // activation IS the D-61 fetch-on-open; re-activating remounts and
     // refetches. Never gets onClose (no ×) or leading (no dot): the label and
@@ -510,6 +512,11 @@ function TaskPageContent({ task }: { task: Task }) {
           <DiffTab taskId={task.id} />
         </div>
       ),
+    },
+    {
+      id: "context",
+      label: "Context",
+      content: <ContextTab key={task.id} taskId={task.id} agent={activeAgent} />,
     },
     ...(artifacts ?? []).map((artifact): TabDef => ({
       id: `artifact:${artifact.id}`,
