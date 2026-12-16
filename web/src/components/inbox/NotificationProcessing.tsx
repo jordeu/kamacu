@@ -29,7 +29,7 @@ export function NotificationProcessing({ collapsed = false, onNavigate, layout =
    {!configured && !collapsed && <p className="text-xs"><Link className="underline" to="/settings">Choose a notification model in Settings</Link> before processing.</p>}
    {query.isError && <p role="alert" className={collapsed ? "sr-only" : "text-xs text-destructive"}>Could not load notification status.</p>}
    {start.isError && <p role="alert" className={collapsed ? "sr-only" : "text-xs text-destructive"}>{start.error.message}</p>}
-   {run?.status === "failed" && <p role="alert" className={collapsed ? "sr-only" : "break-words text-xs text-destructive"}>{run.error} Pending notifications were kept.</p>}
+   {run?.status === "failed" && query.data?.failed_batch_pending !== false && <p role="alert" className={collapsed ? "sr-only" : "break-words text-xs text-destructive"}>{run.error} Pending notifications were kept.</p>}
    {!collapsed && run?.status === "completed" && <p role="status" className="text-xs text-muted-foreground">{run.notification_count} notifications processed · {run.action_count} inbox {run.action_count === 1 ? "action" : "actions"} created.</p>}
  </div>;
 }

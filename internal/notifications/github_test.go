@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -485,5 +487,64 @@ func TestGitHubTransientReadRetryIsBoundedAndHonorsCancellation(t *testing.T) {
 	_, _, err := g.api(ctx, "github.com", "repos/acme/repo/pulls/7")
 	if !errors.Is(err, context.Canceled) || calls != 1 {
 		t.Fatal("retry ignored cancellation", calls, err)
+	}
+}
+
+func TestGitHubCLIErrorRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		stderr, want string
+		calls        int
+	}{
+		{"net/http: TLS handshake timeout", "TLS handshake timed out", 2},
+		{"dial tcp: lookup api.github.com: no such host", "DNS", 2},
+		{"connection reset by peer", "network", 2},
+		{"please run gh auth login", "authentication", 1},
+		{"x509: certificate expired", "certificate", 1},
+		{"unknown failure", "GitHub CLI", 1},
+	} {
+		t.Run(tc.stderr, func(t *testing.T) {
+			calls := 0
+			g := GitHub{Run: func(context.Context, ...string) ([]byte, error) {
+				calls++
+				return nil, errors.New(tc.stderr + " private-value")
+			}}
+			_, _, err := g.api(context.Background(), "github.com", "user")
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "private-value") || calls != tc.calls {
+				t.Fatalf("got %v after %d calls", err, calls)
+			}
+		})
+	}
+}
+
+func TestGitHubTimeoutRetrySucceeds(t *testing.T) {
+	calls := 0
+	g := GitHub{Run: func(context.Context, ...string) ([]byte, error) {
+		calls++
+		if calls == 1 {
+			return nil, errors.New("net/http: TLS handshake timeout")
+		}
+		return response(`{"login":"alice"}`, ""), nil
+	}}
+	if err := g.CheckIdentity(context.Background(), Source{Account: "alice"}); err != nil || calls != 2 {
+		t.Fatalf("got %v after %d calls", err, calls)
+	}
+}
+
+func TestGitHubCLIStderrIsBoundedAndRedacted(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	g := GitHub{}
+	ctx := context.Background()
+	_, _, err := g.apiRequest(ctx, "github.com", "user")
+	if err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("missing CLI: %v", err)
+	}
+	script := "#!/bin/sh\necho 'private-value: net/http: TLS handshake timeout' >&2\nprintf '%8192s' x >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = g.apiRequest(ctx, "github.com", "user")
+	if err != errGitHubTLS || strings.Contains(err.Error(), "private-value") {
+		t.Fatalf("unexpected CLI diagnostic: %v", err)
 	}
 }

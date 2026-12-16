@@ -249,3 +249,36 @@ func TestContinuePreservesAnswersAndNewerPendingDecision(t *testing.T) {
 		t.Fatal("rewrote original answer")
 	}
 }
+
+func TestFailedBatchPendingTracksOnlyOriginalRevisions(t *testing.T) {
+	s, _, _, source := fixture(t)
+	ctx := context.Background()
+	id := seed(t, s, source, event())
+	batch, err := s.RequestProcessing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DB.Exec("UPDATE notification_batches SET status='failed' WHERE id=?", batch.ID); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want bool) {
+		t.Helper()
+		status, err := s.Status(ctx)
+		if err != nil || status.FailedBatchPending != want || status.Processing == nil || status.Processing.ID != batch.ID {
+			t.Fatalf("want failed batch pending %t, got %+v, %v", want, status, err)
+		}
+	}
+	check(true)
+	if err = s.SetRawStatus(ctx, id, "archived"); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	next := event()
+	next.ExternalID += "-new"
+	seed(t, s, source, next)
+	check(false)
+	if err = s.SetRawStatus(ctx, id, "pending"); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+}

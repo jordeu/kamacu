@@ -141,7 +141,7 @@ export function AutomationFooter({
         triage.error ||
         activity.error ||
         config.error ||
-        run?.status === "failed") && (
+        (run?.status === "failed" && triage.data?.failed_batch_pending !== false)) && (
         <p role="alert" className="break-words text-destructive">
           {(start.error || triage.error || activity.error || config.error)
             ?.message || run?.error}
