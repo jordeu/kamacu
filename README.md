@@ -164,7 +164,7 @@ a run that exceeds its budget fails visibly and leaves its inputs pending.
 
 ### Development
 
-To build from a checkout instead, use Go 1.27.3+ and Node 22.22+ (Node 24 LTS recommended):
+To build from a checkout instead, use Go 1.27.5+ and Node 22.22+ (Node 24 LTS recommended):
 
 ```sh
 make build           # Vite production build, then the Go binary → bin/kamacu
