@@ -15,6 +15,7 @@ import (
 
 	"kamacu/internal/observation"
 	"kamacu/internal/pi"
+	"kamacu/internal/projectcontext"
 
 	"github.com/armon/circbuf"
 	"github.com/creack/pty"
@@ -143,9 +144,8 @@ func (m *Manager) SetTmuxClient(c tmux.Client) {
 // an interactive shell — opts.Shell (the settings value, LookPath-resolved)
 // when set, else the $SHELL/`/bin/bash` fallback — cwd opts.Cwd (the user's
 // home directory when empty), with an explicit minimal environment (never
-// inherited blindly). KindAgent runs the claude CLI in the task worktree with
-// inherit-all env (D-52), `--session-id <uuid>` for Phase 5 resume, and the
-// inline `--settings` hook overlay (D-53 — nothing written to disk).
+// inherited blindly). KindAgent runs the selected engine in the task worktree
+// with the inherited environment and any enabled task context.
 // pty.StartWithSize starts the child in a new session with the PTY as
 // controlling terminal, so the child is session leader and PGID == child PID
 // — no SysProcAttr needed.
@@ -209,19 +209,15 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 
 	var cmd *exec.Cmd
 	var claudeSessionID, contextDir string
+	var cleanupPlugin func()
 	var tc *tmux.Client // non-nil only on the tmux spawn branch
 	if kind == KindAgent {
 		m.mu.Lock()
 		cfg := m.agentCfg
 		m.mu.Unlock()
 
-		// M001: branch on the resolved agent's engine. "claude" (and "" for
-		// back-compat with any direct-Spawn caller) builds the full claude argv
-		// (session-id/resume/--settings hook overlay) BYTE-FOR-BYTE as before —
-		// the fake-claude regression suite is the gate. "custom" renders the
-		// agent's command template (already split by the API handler) as a plain
-		// command in the worktree, no hook overlay / no BEL / no resume.
-		if opts.AgentEngine != "" && opts.AgentEngine != "claude" {
+		isClaude := opts.AgentEngine == "" || opts.AgentEngine == "claude"
+		if !isClaude {
 			if len(opts.AgentArgs) == 0 {
 				return nil, fmt.Errorf("custom agent spawn has no command")
 			}
@@ -336,10 +332,7 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 					return nil, fmt.Errorf("claude binary not found on PATH: %w", err)
 				}
 			}
-			// Pass the conversation identity and configured extras without status hooks.
-			args := []string{idFlag, claudeSessionID}
-			args = append(args, opts.ExtraArgs...)
-			cmd = exec.Command(bin, args...)
+			cmd = exec.Command(bin, idFlag, claudeSessionID)
 			cmd.Dir = dir
 			// D-52: the agent inherits EVERYTHING the user's terminal would have
 			// (auth, MCP servers, node shims), then pins terminal identity. This
@@ -360,6 +353,21 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 				contextDir = path
 				cmd.Env = append(cmd.Env, "KAMACU_PROJECT_CONTEXT="+path)
 			}
+		}
+		if isClaude {
+			plugin, cleanup, err := projectcontext.ClaudePlugin(contextDir)
+			if err != nil {
+				slog.Warn("Claude skill discovery unavailable", "task", opts.TaskID, "error", err)
+			} else if plugin != "" {
+				cmd.Args = append(cmd.Args, "--plugin-dir", plugin)
+				cleanupPlugin = cleanup
+				defer func() {
+					if resultErr != nil {
+						cleanup()
+					}
+				}()
+			}
+			cmd.Args = append(cmd.Args, opts.ExtraArgs...)
 		}
 	} else if opts.TmuxName != "" {
 		// tmux-backed tab (TMUX-02): the attach client is just another
@@ -507,7 +515,12 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 		s.killer = func() error { return tc.KillSession(context.Background(), opts.TmuxName) }
 	}
 
-	s.onExit = m.notifyChange
+	s.onExit = func() {
+		if cleanupPlugin != nil {
+			cleanupPlugin()
+		}
+		m.notifyChange()
+	}
 	m.mu.Lock()
 	m.sessions[s.id] = s
 	m.notifyChangeLocked()

@@ -206,6 +206,7 @@ func (f *Folders) Catalog(ctx context.Context, tx *sql.Tx, pid int64) ([]Entry, 
 }
 
 type fileMetadata struct {
+	validHeader bool
 	Name        string
 	Description string
 }
@@ -241,9 +242,11 @@ func readMetadata(file *os.File, skill bool) (fileMetadata, bool, error) {
 	scan.Buffer(make([]byte, 4096), (64<<10)+1)
 	if skill {
 		if scan.Scan() && strings.TrimSpace(scan.Text()) == "---" {
+			exactStart := scan.Text() == "---"
 			var header strings.Builder
 			for scan.Scan() {
 				if strings.TrimSpace(scan.Text()) == "---" {
+					meta.validHeader = exactStart && scan.Text() == "---"
 					break
 				}
 				header.WriteString(scan.Text())
@@ -251,6 +254,7 @@ func readMetadata(file *os.File, skill bool) (fileMetadata, bool, error) {
 			}
 
 			if err := yaml.Unmarshal([]byte(header.String()), &meta); err != nil {
+				meta.validHeader = false
 				slog.Warn("invalid skill front matter", "file", file.Name(), "error", err)
 			}
 			return meta, true, scan.Err()
