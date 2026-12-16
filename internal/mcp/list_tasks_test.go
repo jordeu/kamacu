@@ -32,7 +32,7 @@ func TestListTasksLargeBoard(t *testing.T) {
 		(1,7,'Unrelated',?,'done',1),
 		(2,7,'Old report',?,'done',2),
 		(3,7,'CAFÉ & 50% failure','','todo',1),
-		(4,7,'Another','café & 50%','todo',1),
+		(4,7,'Another','café & 50% κόσμος [v1.0]','todo',1),
 		(5,8,'Other project','café & 50%','in_review',1)`, long, long+" Café & 50%"); err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +65,9 @@ func TestListTasksLargeBoard(t *testing.T) {
 		{`{"project_id":7,"status":["todo"],"compact":true}`, []int{3, 4}},
 		{`{"status":["done","todo"],"query":"café & 50%","compact":true,"offset":1,"limit":1}`, []int{3}},
 		{`{"compact":true,"offset":5}`, []int{}},
+		{`{"query":"ΚΌΣΜΟΣ [v1.0]","compact":true}`, []int{4}},
+		{`{"query":"[v1.0]","compact":true}`, []int{4}},
+		{`{"offset":2,"limit":1}`, []int{5}},
 		{`{"query":"failure","limit":1}`, []int{3}},
 	} {
 		res, err := b.listTasks(t.Context(), newCallToolRequest(json.RawMessage(tc.args)))
@@ -73,7 +76,8 @@ func TestListTasksLargeBoard(t *testing.T) {
 		}
 		var rows []map[string]any
 		if err := json.Unmarshal([]byte(res.Content[0].(*sdk.TextContent).Text), &rows); err != nil || rows == nil || len(rows) != len(tc.ids) {
-			t.Fatalf("%s: got %d rows, want %v, err=%v", tc.args, len(rows), tc.ids, err)
+			t.Errorf("%s: got %d rows, want %v, err=%v", tc.args, len(rows), tc.ids, err)
+			continue
 		}
 		for i, row := range rows {
 			if row["id"] != float64(tc.ids[i]) || row["project_id"] == nil || row["title"] == nil || row["status"] == nil {
@@ -87,6 +91,9 @@ func TestListTasksLargeBoard(t *testing.T) {
 				t.Fatal("full task missing description")
 			}
 		}
+	}
+	if _, err := b.listTasks(t.Context(), newCallToolRequest(json.RawMessage(`{"status":[],"compact":true}`))); err == nil || !strings.Contains(err.Error(), "status") {
+		t.Errorf("empty status filter should fail, got %v", err)
 	}
 	for _, args := range []string{`{"limit":0}`, `{"offset":-1}`, `{"project_id":7,"status":["unknown"]}`} {
 		if _, err := b.listTasks(t.Context(), newCallToolRequest(json.RawMessage(args))); err == nil || !strings.Contains(err.Error(), "HTTP 400") {

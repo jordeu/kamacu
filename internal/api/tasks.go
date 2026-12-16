@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -277,11 +278,21 @@ func (h *taskHandlers) listTasks(w http.ResponseWriter, r *http.Request, project
 		}
 	}
 
-	needle := strings.ToLower(params.Get("query"))
+	// Unicode case folding handles variants such as Greek σ and ς. Quote
+	// the search text so punctuation always matches literally.
+	var match *regexp.Regexp
+	if text := params.Get("query"); text != "" {
+		var err error
+		match, err = regexp.Compile("(?i)" + regexp.QuoteMeta(text))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid query")
+			return
+		}
+	}
 	columns := taskColumns
 	if compact {
 		columns = "id, project_id, title, status, ''"
-		if needle != "" {
+		if match != nil {
 			columns = "id, project_id, title, status, description"
 		}
 	}
@@ -330,10 +341,7 @@ func (h *taskHandlers) listTasks(w http.ResponseWriter, r *http.Request, project
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		// SQLite lower() only folds ASCII. Match literal Unicode text before
-		// counting the page, including description hits in compact results.
-		if needle != "" && !strings.Contains(strings.ToLower(t.Title), needle) &&
-			!strings.Contains(strings.ToLower(t.Description), needle) {
+		if match != nil && !match.MatchString(t.Title) && !match.MatchString(t.Description) {
 			continue
 		}
 		if offset > 0 {

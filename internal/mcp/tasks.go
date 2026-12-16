@@ -19,12 +19,8 @@ import (
 // builds a path and optional body, then delegates the response-handling
 // half to bridge.call (Plan 01's shared helper). MCPTASK-01..06.
 //
-// The bridge performs NO validation — Kamacu's existing handlers validate
-// (empty title → 400 "title is required"; invalid status → 400 "invalid
-// status"; missing task → 404 "task not found"; PR-review source on /move
-// → 409 "PR reviews are not board tasks"). The bridge sends fields as-is
-// and lets the 400/404/409 surface verbatim through the D-05 wrap (SC4
-// satisfied by NOT duplicating validation in the bridge).
+// The API validates task values. The bridge checks only argument shapes
+// that cannot be represented in the HTTP request, such as an empty status array.
 //
 // The low-level Server.AddTool is used with an explicit map[string]any
 // InputSchema — NOT the typed generic mcp.AddTool[In, Out] helper (Phase
@@ -231,6 +227,11 @@ func (b *bridge) listTasks(ctx context.Context, req *mcp.CallToolRequest) (*mcp.
 	path := "/api/tasks"
 	if args.ProjectID != nil {
 		path = fmt.Sprintf("/api/projects/%d/tasks", *args.ProjectID)
+	}
+	// An empty array would otherwise disappear when encoded as repeated
+	// parameters and silently broaden the search to every status.
+	if args.Status != nil && len(args.Status) == 0 {
+		return nil, errors.New("list_tasks: status must contain at least one value")
 	}
 	params := url.Values{}
 	for _, status := range args.Status {
