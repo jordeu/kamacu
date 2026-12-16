@@ -172,8 +172,8 @@ func (f *Folders) repair(ctx context.Context, tx *sql.Tx, dir string, sources []
 	return missing, nil
 }
 
-// Backfill runs before serving requests. Each transaction has its own completion
-// marker (NULL versus a saved list, including []). A failed launch retries repair.
+// Backfill requires a snapshot for legacy tasks. A recurring successor with
+// a recorded defaults choice can retry catalog discovery on launch.
 func (f *Folders) Backfill(ctx context.Context, db *sql.DB) error {
 	rows, err := db.QueryContext(ctx, "SELECT id FROM tasks WHERE context_selection IS NULL OR context_error IS NOT NULL")
 	if err != nil {
@@ -193,12 +193,13 @@ func (f *Folders) Backfill(ctx context.Context, db *sql.DB) error {
 	}
 	for _, id := range ids {
 		if _, err := f.PrepareTask(ctx, db, id); err != nil {
-			var saved bool
-			check := db.QueryRowContext(ctx, "SELECT context_selection IS NOT NULL FROM tasks WHERE id=?", id).Scan(&saved)
+			var canRetry bool
+			check := db.QueryRowContext(ctx, `SELECT context_selection IS NOT NULL OR context_uses_defaults
+				FROM tasks WHERE id=?`, id).Scan(&canRetry)
 			if errors.Is(check, sql.ErrNoRows) {
 				continue
 			}
-			if check != nil || !saved {
+			if check != nil || !canRetry {
 				return fmt.Errorf("backfill task %d: %w", id, errors.Join(err, check))
 			}
 			slog.Warn("backfilling task context", "task", id, "error", err)

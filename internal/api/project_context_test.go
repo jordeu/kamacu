@@ -783,3 +783,34 @@ func TestRecurringContextDefaultsAndExplicitSelections(t *testing.T) {
 		}
 	}
 }
+
+func TestRecurringDefaultsRetryAfterCatalogFailure(t *testing.T) {
+	srv, db, f, _ := contextServer(t)
+	pid := createProject(t, srv, gitRepoWithCommit(t))
+	id := taskID(t, createTask(t, srv, pid, "retry defaults"))
+	setRecurrent(t, srv, id, true)
+
+	// A broken skills directory prevents catalog discovery after the move commits.
+	skills := filepath.Join(f.Directory(pid), "skills")
+	if err := os.Rename(skills, skills+".saved"); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	putGuidance(t, skills, "obstruction")
+	recurrentMove(t, srv, id, "done")
+	var next int64
+	if err := db.QueryRow("SELECT id FROM tasks WHERE project_id=? AND status='todo'", pid).Scan(&next); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Backfill(t.Context(), db); err != nil {
+		t.Fatalf("pending successor blocked startup: %v", err)
+	}
+	if err := os.Remove(skills); err != nil {
+		t.Fatal(err)
+	}
+	putGuidance(t, filepath.Join(skills, "restored", "SKILL.md"), "available")
+	dir, err := f.PrepareTask(t.Context(), db, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readGuidance(t, filepath.Join(dir, "skills", "restored", "SKILL.md"), "available")
+}
