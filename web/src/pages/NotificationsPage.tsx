@@ -14,7 +14,7 @@ export default function NotificationsPage() {
  const query = useRawNotifications(view, offset);
  const status = useNotificationStatus();
  const change = useArchiveNotification();
- return <main className="h-full overflow-y-auto p-4 sm:p-6">
+ return <div className="h-full overflow-y-auto p-4 sm:p-6">
    <div className="w-full">
      <h1 className="text-2xl font-semibold tracking-tight">Notifications</h1>
      <p className="mt-1 text-sm text-muted-foreground">Collected source notifications. Process pending notifications manually or enable automatic processing.</p>
@@ -48,5 +48,5 @@ export default function NotificationsPage() {
      </article>)}</div>
      {(offset > 0 || query.data?.has_more) && <nav aria-label="Notification pages" className="mt-5 flex justify-between"><Button variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous</Button><Button variant="outline" disabled={!query.data?.has_more} onClick={() => setOffset(offset + 50)}>Next</Button></nav>}
    </div>
- </main>;
+ </div>;
 }

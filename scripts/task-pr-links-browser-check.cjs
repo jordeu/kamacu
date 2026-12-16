@@ -15,7 +15,9 @@ const assert = require('node:assert/strict');
   const url = 'https://github.com/acme/app/pull/12';
   const task = {id:1,project_id:1,title:'Show implementation PR links',description:'Task description',status:'in_progress',source:'manual',position:0,recurrent:false,branch:'task/pr-links',worktree_path:'/tmp/worktree',worktree_error:null,pr_number:null,pr_links:[{task_id:1,repository:'acme/app',number:12,url,role:'implementation'},{task_id:1,repository:'acme/app',number:99,url:'https://github.com/acme/app/pull/99',role:'incidental'}]};
   const unlinked = {...task,id:2,title:'Task without a PR',pr_links:[]};
-  await page.route('https://github.com/**', route => route.fulfill({body:'GitHub PR test destination'}));
+  // A new tab's initial navigation belongs to its browser context. A route
+  // registered on the opener alone can leave this request going to GitHub.
+  await page.context().route('https://github.com/**', route => route.fulfill({contentType:'text/html',body:'GitHub PR test destination'}));
   await page.route('**/api/**', route => {
    const p = new URL(route.request().url()).pathname;
    if (!p.startsWith('/api/')) return route.continue();
@@ -62,6 +64,7 @@ const assert = require('node:assert/strict');
   let popup = await popupPromise;
   await popup.waitForLoadState();
   assert.equal(popup.url(),url);
+  assert.equal(await popup.locator('body').innerText(),'GitHub PR test destination');
   assert.equal(new URL(page.url()).pathname,'/projects/1');
   await popup.close();
   // Keyboard activation also opens GitHub without activating the sortable card.
@@ -79,10 +82,10 @@ const assert = require('node:assert/strict');
   const older=page.getByRole('link',{name:'Open acme/app PR #47 on GitHub (opens in a new tab)'});
   const expand=page.getByRole('button',{name:'Show 1 more linked pull request'});
   await expand.waitFor();assert.equal(await older.count(),0);
-  const collapsedHeight=await page.getByRole('button',{name:task.title,exact:true}).evaluate(el=>el.getBoundingClientRect().height);
+  const collapsedHeight=await page.getByRole('article',{name:'Task #1',exact:true}).evaluate(el=>el.getBoundingClientRect().height);
   await expand.click();await older.waitFor();
   assert.equal(new URL(page.url()).pathname,'/projects/1','Expanding does not navigate');
-  assert.ok(await page.getByRole('button',{name:task.title,exact:true}).evaluate(el=>el.getBoundingClientRect().height)>collapsedHeight);
+  assert.ok(await page.getByRole('article',{name:'Task #1',exact:true}).evaluate(el=>el.getBoundingClientRect().height)>collapsedHeight);
   const collapse=page.getByRole('button',{name:'Hide additional linked pull requests'});
   await collapse.focus();await page.keyboard.press('Enter');await older.waitFor({state:'hidden'});
   await expand.focus();await page.keyboard.press('Space');await older.waitFor();
@@ -104,6 +107,7 @@ const assert = require('node:assert/strict');
   popup = await popupPromise;
   await popup.waitForLoadState();
   assert.equal(popup.url(),url);
+  assert.equal(await popup.locator('body').innerText(),'GitHub PR test destination');
   await popup.close();
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);

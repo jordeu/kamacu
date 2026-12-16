@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { Plus, Settings, PanelsTopLeft } from "lucide-react";
 import { useProjects } from "@/api/queries";
@@ -14,8 +14,8 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarTrigger,
-  useSidebar,
 } from "@/components/ui/sidebar";
+import { useSidebar } from "@/components/ui/use-sidebar";
 import {
   Tooltip,
   TooltipContent,
@@ -50,7 +50,7 @@ export function ProjectSidebar() {
 
   // Reveal the current project on initial load, navigation, and sidebar toggles.
   // Ordinary scrolling stays under the user's control between these changes.
-  useEffect(() => {
+  useLayoutEffect(() => {
     activeProjectRef.current?.scrollIntoView({ block: "nearest" });
   }, [projectId, activeWorkspaceId, projects?.length, state, isMobile, openMobile]);
 
@@ -66,15 +66,15 @@ export function ProjectSidebar() {
   }
 
   return (
-    <Sidebar collapsible="icon" className="pb-9">
-      <SidebarHeader className="shrink-0 flex-row items-center justify-between group-data-[collapsible=icon]:justify-center">
+    <Sidebar collapsible="icon" className="pb-9" role="navigation" aria-label="Workspace navigation">
+      <SidebarHeader className="min-h-14 shrink-0 flex-row items-center justify-between border-b group-data-[collapsible=icon]:justify-center">
         {/* Brand lockup (D-07/D-09; D-08 revised at 20-04 UAT): the KamacuMark
             ember spark + "Kamacu" wordmark are EXPANDED-ONLY. When the sidebar is
             collapsed to the icon rail the whole lockup is hidden so the mark can't
             misalign with the toggle button — the rail then shows only the toggle. */}
         <span className="flex items-center gap-2 px-1 group-data-[collapsible=icon]:hidden">
-          <KamacuMark className="size-5 shrink-0" />
-          <span className="text-sm font-medium group-data-[collapsible=icon]:hidden">
+          <KamacuMark className="size-7 shrink-0" />
+          <span className="text-base font-semibold tracking-tight group-data-[collapsible=icon]:hidden">
             Kamacu
           </span>
         </span>
@@ -90,11 +90,12 @@ export function ProjectSidebar() {
         {/* Keep the expanded-only workspace switcher outside the scrolling list. */}
         <div className="shrink-0 group-data-[collapsible=icon]:hidden">
           <WorkspaceSwitcher />
+          <p className="mt-3 px-5 text-xs font-medium text-muted-foreground max-md:hidden">Projects</p>
         </div>
         <nav
           aria-label="Projects"
           tabIndex={0}
-          className="no-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
+          className="no-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain [overflow-anchor:none] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring"
         >
           <SidebarMenu className="gap-1 px-2 py-1 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:gap-1 group-data-[collapsible=icon]:px-0">
             {/* Both sidebar modes share workspace filtering and pinned-first
@@ -114,7 +115,9 @@ export function ProjectSidebar() {
               return (
                 <Fragment key={project.id}>
                   {pinnedCount > 0 && index === pinnedCount && (
-                    <li role="separator" aria-label="Other projects" className="mx-3 my-2 self-stretch border-t border-sidebar-border group-data-[collapsible=icon]:mx-2" />
+                    <li className="mx-3 my-2 self-stretch group-data-[collapsible=icon]:mx-2">
+                      <div role="separator" aria-label="Other projects" className="border-t border-sidebar-border" />
+                    </li>
                   )}
                   <SidebarMenuItem>
                     <SidebarMenuButton
@@ -122,7 +125,7 @@ export function ProjectSidebar() {
                       size="sm"
                       isActive={isActive}
                       tooltip={project.name}
-                      className="min-h-7 px-3 text-sm transition-colors group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-md group-data-[collapsible=icon]:p-0!"
+                      className="min-h-9 px-3 text-sm transition-colors group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-md group-data-[collapsible=icon]:p-0!"
                     >
                       <Link
                         ref={isActive ? attachActiveProject : undefined}
@@ -151,18 +154,19 @@ export function ProjectSidebar() {
                             Hidden in icon mode so only the rail avatar shows. */}
                         <ProjectAvatar
                           size="inline"
+                          aria-hidden="true"
                           letters={project.icon_letters}
                           color={project.icon_color}
                           className="group-data-[collapsible=icon]:hidden"
                         />
                         <span className="min-w-0 flex-1 truncate group-data-[collapsible=icon]:hidden">
                           {project.name}
-                        </span>
+                        </span>{" "}
                         {/* UI-SPEC: chip is static (never pulses) and not
                             independently clickable — the row Link is the action. */}
                         {count > 0 && (
                           <span
-                            aria-label={waitingLabel}
+                            aria-hidden="true"
                             className="ml-auto inline-flex min-w-[18px] shrink-0 items-center justify-center rounded-full bg-amber-400/10 px-1 text-xs font-medium text-amber-400 tabular-nums group-data-[collapsible=icon]:hidden"
                           >
                             {count}
@@ -182,11 +186,11 @@ export function ProjectSidebar() {
         </div>
       </SidebarContent>
 
-      <SidebarFooter className="shrink-0 flex-row items-center gap-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+      <SidebarFooter className="border-t shrink-0 flex-row items-center gap-2 md:flex-col md:items-stretch md:gap-1 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
         <Button
           variant="ghost"
           size="sm"
-          className="flex-1 justify-start group-data-[collapsible=icon]:hidden"
+          className="flex-1 justify-start md:min-h-9 md:flex-none md:px-3 md:text-sm group-data-[collapsible=icon]:hidden"
           onClick={() => setAddOpen(true)}
         >
           <Plus />
@@ -197,7 +201,7 @@ export function ProjectSidebar() {
             <TooltipTrigger asChild>
               <Button asChild variant="ghost" size="icon-sm"
                 className={cn(
-                  "group-data-[collapsible=icon]:size-10 group-data-[collapsible=icon]:rounded-md",
+                  "md:h-9 md:w-full md:justify-start md:gap-2 md:px-3 group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-10 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-md group-data-[collapsible=icon]:p-0",
                   location.pathname === `/workspaces/${activeWorkspaceId}/overview` && "bg-sidebar-accent text-sidebar-accent-foreground",
                 )}
               >
@@ -205,6 +209,7 @@ export function ProjectSidebar() {
                   aria-current={location.pathname === `/workspaces/${activeWorkspaceId}/overview` ? "page" : undefined}
                   onClick={() => setOpenMobile(false)}>
                   <PanelsTopLeft className="size-4" aria-hidden="true" />
+                  <span className="hidden md:inline group-data-[collapsible=icon]:hidden">Workspace overview</span>
                 </Link>
               </Button>
             </TooltipTrigger>
@@ -222,13 +227,14 @@ export function ProjectSidebar() {
               variant="ghost"
               size="icon-sm"
               className={cn(
-                "group-data-[collapsible=icon]:hidden",
+                "md:h-9 md:w-full md:justify-start md:gap-2 md:px-3 group-data-[collapsible=icon]:hidden",
                 location.pathname === "/settings" &&
                   "bg-sidebar-accent text-sidebar-accent-foreground",
               )}
             >
               <Link to="/settings" aria-label="Settings">
                 <Settings className="size-4" />
+                <span className="hidden md:inline">Settings</span>
               </Link>
             </Button>
           </TooltipTrigger>

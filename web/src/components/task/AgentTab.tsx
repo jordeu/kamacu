@@ -1,6 +1,8 @@
+import { MonitoringSetup } from "@/components/settings/MonitoringSetup";
+import { needsMonitoring, useMonitoringConfig } from "@/api/monitoring";
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Ellipsis } from "lucide-react";
+import { ChevronDown, Ellipsis } from "lucide-react";
 import { useTask } from "@/api/queries";
 import { useGlobal } from "@/api/global";
 import { useAgentStatuses } from "@/api/agents";
@@ -38,7 +40,7 @@ import type { PromptInput } from "@/components/terminal/promptInput";
  * engine — sessions are cwd-driven.
  */
 export type AgentTabScope =
-  | { kind: "task"; taskId: number }
+  | { kind: "task"; taskId: number; workspaceId?: number }
   | { kind: "global" };
 
 /**
@@ -58,6 +60,7 @@ export function AgentTab({
   seed,
   autoFocus,
   taskSpawnMutation,
+  sendingDescription = false,
 }: {
   scope: AgentTabScope;
   agentSession: TermSession | undefined;
@@ -65,13 +68,14 @@ export function AgentTab({
   // scope passes none — no description exists there, so that menu item
   // degrades away (D-36).
   description?: string;
-  // PR-review seed: when set, expose the Insert review prompt action.
+  // PR-review seed: when set, expose the Send review prompt action.
   // Task scope only; selecting the action inserts and submits the prompt.
   seed?: string;
   autoFocus?: boolean;
   // Share the task page mutation so automatic startup and manual retries
   // use the same pending and error state.
   taskSpawnMutation?: ReturnType<typeof useSpawnAgent>;
+  sendingDescription?: boolean;
 }) {
   const isTask = scope.kind === "task";
   // Both hook sets are declared unconditionally (rules-of-hooks); the set a
@@ -100,6 +104,9 @@ export function AgentTab({
   // this tab — it early-returns on pending), the global scope reads the ONE
   // ["global"] query the /global shell drives (D-17; both cached app-wide).
   const { data: task } = useTask(taskId);
+  const workspaceId = isTask ? scope.workspaceId : undefined;
+  const monitoring = useMonitoringConfig(false, agentSession?.status !== "running");
+  const setupRequired = needsMonitoring(monitoring.data, workspaceId);
   const { data: globalConfig } = useGlobal();
   const { data: settings } = useSettings();
   const customPrompts = isTask ? parseCustomPrompts(settings?.custom_prompts?.value) : [];
@@ -109,14 +116,15 @@ export function AgentTab({
   // already-polled shared query (Phase 4 dedupe pattern; no new props): the
   // task scope finds its task's entry, the global scope the server's
   // synthesized source === "global" entry (Phase 15; taskId 0).
-  const statusEntries = useAgentStatuses().data ?? [];
+  const statusEntries = useAgentStatuses({ includeResumeFallback: true }).data ?? [];
   const agentStatus = isTask
       ? statusEntries.find((e) => e.taskId === scope.taskId)
       : statusEntries.find((e) => e.source === "global");
   const resumable = agentStatus?.resumable ?? false;
   // Mutual exclusion: while either Resume or Reset is in flight both buttons
   // disable, preventing a double-spawn racing the one-per-task 409 gate.
-  const busy = spawn.isPending || resume.isPending;
+  const busy = spawn.isPending || resume.isPending || sendingDescription;
+  const startupError = spawn.error?.message || resume.error?.message || "Couldn't start a session. Try again.";
 
   // State A — pre-start (task D-40 / global D-41): no agent session has run.
   if (!agentSession) {
@@ -132,17 +140,18 @@ export function AgentTab({
           <p className="max-w-[480px] text-sm text-muted-foreground">
             {agentStatus?.resumeFallback ? `Resume looks for the latest Codex conversation in this directory, if one exists.` : `A previous conversation can be picked up where it left off. Reset starts a fresh session instead.`}
           </p>
+          <MonitoringSetup workspaceId={workspaceId} />
           <div className="flex items-center gap-2">
-            <Button variant="ghost" disabled={busy} onClick={() => spawn.mutate()}>
+            <Button variant={agentStatus?.resumeFallback ? "default" : "ghost"} disabled={busy || setupRequired} onClick={() => spawn.mutate()}>
               {spawn.isPending ? `Starting…` : agentStatus?.resumeFallback ? `Start agent` : `Reset session`}
             </Button>
-            <Button disabled={busy} onClick={() => resume.mutate()}>
+            <Button variant={agentStatus?.resumeFallback ? "outline" : "default"} disabled={busy || setupRequired} onClick={() => resume.mutate()}>
               {resume.isPending ? `Resuming…` : `Resume session`}
             </Button>
           </div>
           {(spawn.isError || resume.isError) && !busy && (
-            <span className="text-xs text-red-500">
-              {`Couldn't start a session. Try again.`}
+            <span role="alert" className="text-sm break-words text-destructive">
+              {startupError}
             </span>
           )}
         </div>
@@ -156,7 +165,7 @@ export function AgentTab({
       const hasWorktree = Boolean(task?.worktree_path);
       const branch = task?.branch ?? "";
       const cta = (
-        <Button disabled={!hasWorktree || spawn.isPending} onClick={() => spawn.mutate()}>
+        <Button disabled={!hasWorktree || setupRequired || busy} onClick={() => spawn.mutate()}>
           {spawn.isPending ? `Starting…` : `Start agent`}
         </Button>
       );
@@ -166,7 +175,7 @@ export function AgentTab({
           {hasWorktree ? (
             <p className="text-sm text-muted-foreground">
               {`Runs the agent in this task's worktree on `}
-              <span className="font-mono">{branch}</span>
+              <span className="font-mono [overflow-wrap:anywhere]">{branch}</span>
               {`.`}
             </p>
           ) : (
@@ -174,6 +183,7 @@ export function AgentTab({
               {`The agent needs a worktree. Use Create worktree above.`}
             </p>
           )}
+          <MonitoringSetup workspaceId={workspaceId} />
           {hasWorktree ? (
             cta
           ) : (
@@ -187,32 +197,30 @@ export function AgentTab({
             </Tooltip>
           )}
           {spawn.isError && !spawn.isPending && (
-            <span className="text-xs text-red-500">
-              {`Couldn't start a session. Try again.`}
+            <span role="alert" className="text-sm break-words text-destructive">
+              {startupError}
             </span>
           )}
         </div>
       );
     }
 
-    // Global branch (D-41): the /global shell only renders this tab in view
-    // states 5/6/7, so the CTA is enabled unconditionally — there is no
-    // worktree concept to gate on. The body names the configured root (mono
-    // span) from the shared ["global"] query.
+    // Scratchpad uses the global monitoring model and runs directly in its root.
     return (
       <div className="flex flex-col items-center gap-2 py-8 text-center">
         <h2 className="text-xl font-medium">{`No agent session`}</h2>
         <p className="text-sm text-muted-foreground">
           {`The agent runs directly in `}
-          <span className="font-mono">{globalConfig?.root_path ?? ""}</span>
+          <span className="font-mono [overflow-wrap:anywhere]">{globalConfig?.root_path ?? ""}</span>
           {`.`}
         </p>
-        <Button disabled={spawn.isPending} onClick={() => spawn.mutate()}>
+        <MonitoringSetup />
+        <Button disabled={spawn.isPending || setupRequired} onClick={() => spawn.mutate()}>
           {spawn.isPending ? `Starting…` : `Start agent`}
         </Button>
         {spawn.isError && !spawn.isPending && (
-          <span className="text-xs text-red-500">
-            {`Couldn't start a session. Try again.`}
+          <span role="alert" className="text-sm break-words text-destructive">
+            {startupError}
           </span>
         )}
       </div>
@@ -239,28 +247,33 @@ export function AgentTab({
   const showInsertDescription = isTask && desc !== "" && running;
   const showInsertSeed = isTask && Boolean(seed) && running;
   const agentMenu = running ? (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="Agent actions">
-          <Ellipsis className="size-4" />
+        <Button variant="ghost" size="sm" aria-label="Agent actions">
+          <span className="hidden md:inline">Agent actions</span>
+          <ChevronDown className="hidden size-4 md:block" />
+          <Ellipsis className="size-4 md:hidden" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-80 max-w-[calc(100vw-2rem)]">
+      <DropdownMenuContent landmarkLabel="Agent actions" align="end" className="w-80 max-w-[calc(100vw-2rem)]">
+        {(showInsertDescription || showInsertSeed || customPrompts.length > 0) && (
+          <p className="px-2 py-1.5 text-xs text-muted-foreground">Select a prompt to send it immediately.</p>
+        )}
         {showInsertDescription && (
-          <DropdownMenuItem onSelect={() => sendPrompt(desc)}>
-            {`Insert description`}
+          <DropdownMenuItem disabled={sendingDescription} onSelect={() => sendPrompt(desc)}>
+            Send description
           </DropdownMenuItem>
         )}
         {showInsertSeed && (
           <DropdownMenuItem
             onSelect={() => sendPrompt(seed as string)}
           >
-            {`Insert review prompt`}
+            Send review prompt
           </DropdownMenuItem>
         )}
         {(showInsertDescription || showInsertSeed) && customPrompts.length > 0 && <DropdownMenuSeparator />}
         {customPrompts.map((prompt, index) => (
-          <DropdownMenuItem key={index} onSelect={() => sendPrompt(prompt.text)}>
+          <DropdownMenuItem key={index} disabled={sendingDescription} onSelect={() => sendPrompt(prompt.text)}>
             <span className="min-w-0 flex-1 truncate" title={prompt.title}>{prompt.title}</span>
           </DropdownMenuItem>
         ))}
@@ -279,29 +292,27 @@ export function AgentTab({
   // frozen, readable, copyable under the banner (D-15) but renders dimmed
   // so the dead agent looks disabled (checkpoint revision).
   //
-  // D-54a within-run exited banner: when resumable, replace the default
-  // single Reset action with the Reset (ghost, left) / Resume (primary,
-  // rightmost) pair — same two mutations as the pre-start variant. When NOT
-  // resumable, exitedActions stays undefined and the Phase 4 contract renders
-  // verbatim (single Reset via exitedPrimaryLabel below). D-56: a failed
-  // resume attaches normally, claude prints its error and exits — the next
-  // poll reports resumable:false and the banner returns Reset-only. No masking
-  // UI of any kind, no silent fallback to a fresh session.
-  const resumePair = resumable ? (
+  // Keep the restart action visible during setup. The setup dialog stays
+  // mounted until the user finishes, including after a model is selected.
+  const restartDisabled = busy || monitoring.isLoading || setupRequired;
+  const restartActions = (
     <>
-      <Button variant="ghost" size="sm" disabled={busy} onClick={() => spawn.mutate()}>
+      <MonitoringSetup workspaceId={workspaceId} compact />
+      <Button variant={resumable ? "ghost" : "default"} size="sm" disabled={restartDisabled} onClick={() => spawn.mutate()}>
         {spawn.isPending ? `Resetting…` : `Reset session`}
       </Button>
-      <Button size="sm" disabled={busy} onClick={() => resume.mutate()}>
-        {resume.isPending ? `Resuming…` : `Resume session`}
-      </Button>
+      {resumable && (
+        <Button size="sm" disabled={restartDisabled} onClick={() => resume.mutate()}>
+          {resume.isPending ? `Resuming…` : `Resume session`}
+        </Button>
+      )}
       {(spawn.isError || resume.isError) && !busy && (
-        <span className="text-xs text-red-500">
-          {`Couldn't start a session. Try again.`}
+        <span role="alert" className="text-sm break-words text-destructive">
+          {startupError}
         </span>
       )}
     </>
-  ) : undefined;
+  );
 
   return (
     <TerminalPane
@@ -311,12 +322,10 @@ export function AgentTab({
       label={`Agent`}
       status={agentSession.status}
       exitCode={agentSession.exitCode}
-      exitedPrimaryLabel={`Reset session`} // D-41 revised: "reset" wording, still a fresh claude
       exitedMessage={`Agent session ended.`} // code-free — users don't know exit codes; codes still drive dot colors
-      exitedActions={resumePair} // D-54a: Reset/Resume pair when resumable; undefined → Phase 4 single-Reset contract
+      exitedActions={restartActions}
       dimWhenExited // exited agent terminal renders visually disabled; bash panes unchanged
       showExitedClose={false} // D-38: permanent tab, no Close
-      onNewTerminal={() => spawn.mutate()} // "Reset session" — FRESH spawn
       onSessionExit={() =>
         // Scoped key either way — both spellings live under the ["sessions"]
         // prefix the scope-blind hooks invalidate (16-01 hook contract).

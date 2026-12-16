@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { Keyboard, Maximize, Minimize } from "lucide-react";
 import type { ReactNode } from "react";
 import { Terminal } from "@xterm/xterm";
@@ -6,6 +6,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import { Button } from "@/components/ui/button";
+import { Delayed } from "@/components/Delayed";
 import { useStopSession } from "@/api/sessions";
 import {
   zincTheme,
@@ -45,7 +46,12 @@ export interface TerminalPaneProps {
  * pane NEVER spawns sessions (StrictMode double-mount would double-spawn).
  * No route coupling (D-12): Phase 3 re-mounts this inside TaskTabs unchanged.
  */
-export function TerminalPane({
+export function TerminalPane(props: TerminalPaneProps) {
+  // A new session gets fresh connection, input and Stop state before paint.
+  return <SessionTerminal key={props.sessionId} {...props} />;
+}
+
+function SessionTerminal({
   sessionId,
   label,
   status,
@@ -70,7 +76,6 @@ export function TerminalPane({
   const keyboardId = useId();
   const [term, setTerm] = useState<Terminal | null>(null);
   const [conn, setConn] = useState<ConnState>({ kind: "connecting" });
-  const [showConnecting, setShowConnecting] = useState(false);
   const [stopping, setStopping] = useState(false);
 
   useEffect(() => {
@@ -91,51 +96,26 @@ export function TerminalPane({
     }
   }, [autoFocus, term, conn.kind, sessionId]);
 
-  const onSessionExitRef = useRef(onSessionExit);
-  onSessionExitRef.current = onSessionExit;
-  // Ref-stabilized like onSessionExit so effect deps never change.
-  const onReadyRef = useRef(onReady);
-  onReadyRef.current = onReady;
-  const onConnectRef = useRef(onConnect);
-  onConnectRef.current = onConnect;
+  const reportReady = useEffectEvent((input: PromptInput | null) => onReady?.(input));
   const promptInputRef = useRef<ReturnType<typeof createPromptInput> | null>(null);
-
-  // Set by the mount effect; lets the conn-state effect force a fit + resize
-  // send after every (re)connect (the forced send triggers the server-side
-  // SIGWINCH jiggle even when dimensions are unchanged).
-  const fitAndSendRef = useRef<(force: boolean) => void>(() => {});
-
-  const handleState = useCallback((s: ConnState) => {
-    promptInputRef.current?.setConnected(s.kind === "connected");
-    setConn(s);
-    if (s.kind === "exited") onSessionExitRef.current?.();
-  }, []);
+  const syncConnection = useRef<(connected: boolean) => void>(() => {});
 
   const { sendResize, retry } = useTerminalSocket({
     sessionId,
     term,
-    onState: handleState,
+    onState: (s) => {
+      syncConnection.current(s.kind === "connected");
+      setConn(s);
+      if (s.kind === "exited") onSessionExit?.();
+      if (s.kind === "connected") onConnect?.();
+    },
   });
-
-  // First-attach "Connecting…" only renders after a 150ms delay (no flash).
-  useEffect(() => {
-    if (conn.kind !== "connecting") {
-      setShowConnecting(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setShowConnecting(true), 150);
-    return () => window.clearTimeout(timer);
-  }, [conn.kind]);
 
   // ONE effect keyed on sessionId creates everything; its cleanup destroys
   // everything. StrictMode setup→cleanup→setup leaks nothing.
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
-
-    // Reset per-session UI state on (re)mount.
-    setConn({ kind: "connecting" });
-    setStopping(false);
 
     const term = new Terminal({
       fontFamily: terminalFontFamily, // literal stack — CSS var() does NOT resolve in the renderer
@@ -205,7 +185,6 @@ export function TerminalPane({
         sendResize(term.cols, term.rows);
       }
     };
-    fitAndSendRef.current = fitAndSend;
     const ro = new ResizeObserver(() => {
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
       debounceTimer = window.setTimeout(() => fitAndSend(false), 75);
@@ -218,40 +197,33 @@ export function TerminalPane({
     setTerm(term);
     const promptInput = createPromptInput(term);
     promptInputRef.current = promptInput;
+    // Keep xterm and prompt submission in sync with the live socket, even
+    // before React paints a disconnect. Scrollback remains readable.
+    syncConnection.current = (connected) => {
+      term.options.disableStdin = !connected;
+      promptInput.setConnected(connected);
+      if (connected) fitAndSend(true); // force server resize on every reconnect
+    };
     // Capture clipboard and soft-keyboard input as well as physical keys.
     // Programmatic term.paste() does not dispatch these DOM events.
     el.addEventListener("paste", promptInput.cancelSubmit, true);
     el.addEventListener("input", promptInput.cancelSubmit, true);
-    onReadyRef.current?.(promptInput);
+    reportReady(promptInput);
 
     return () => {
       promptInput.dispose();
       el.removeEventListener("paste", promptInput.cancelSubmit, true);
       el.removeEventListener("input", promptInput.cancelSubmit, true);
       promptInputRef.current = null;
-      onReadyRef.current?.(null);
+      reportReady(null);
       setTerm(null);
-      fitAndSendRef.current = () => {};
+      syncConnection.current = () => {};
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
       ro.disconnect();
       detachTouchScroll();
       term.dispose(); // disposes loaded addons (fit, webgl) with it
     };
   }, [sessionId, sendResize]);
-
-  // Connection-state side effects on the terminal.
-  useEffect(() => {
-    if (!term) return;
-    if (conn.kind === "connected") {
-      term.options.disableStdin = false;
-      fitAndSendRef.current(true); // re-fit + forced resize → server jiggle
-      onConnectRef.current?.(); // D-45 optimistic waiting-clear hook
-    } else if (conn.kind !== "connecting") {
-      // reconnecting / lost / exited / not-found: input off (the hook's
-      // onData forwarding gates on OPEN+!exited too), scrollback stays usable.
-      term.options.disableStdin = true;
-    }
-  }, [conn, term]);
 
   const stopSession = useStopSession();
   const handleStop = () => {
@@ -427,10 +399,12 @@ export function TerminalPane({
         {/* Reserve touch panning here from the first contact, before a second
             finger arrives. Taps and keyboard focus still use native clicks. */}
         <div ref={viewportRef} className="h-full w-full touch-none" />
-        {conn.kind === "connecting" && showConnecting && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <span className="text-sm text-muted-foreground">Connecting…</span>
-          </div>
+        {conn.kind === "connecting" && (
+          <Delayed>
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <span className="text-sm text-muted-foreground">Connecting…</span>
+            </div>
+          </Delayed>
         )}
       </div>
       {showKeyboard && (

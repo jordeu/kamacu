@@ -22,6 +22,7 @@ const agents = [
 ];
 const client = new QueryClient({defaultOptions: {queries: {staleTime: Infinity, retry: false}}});
 client.setQueryData(['agents'], agents);
+client.setQueryData(['monitor-config'], {profiles: [], default_profile_id: null, workspaces: []});
 client.setQueryData(['projects'], [{id: 1, agent_id: 1}]);
 Object.assign(window, { modelReview: {
   changeDefault: (agentId: number) => client.setQueryData(['projects'], [{id: 1, agent_id: agentId}]),
@@ -60,7 +61,13 @@ injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig
     assert.equal(await model.inputValue(), '', 'Removing the selected curated model must restore Agent default');
     await page.getByPlaceholder('Task title', { exact: true }).fill('Refreshed selection');
     await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/projects/1/tasks')), page.getByRole('button', { name: 'Create task', exact: true }).click()]);
-    assert.deepEqual(created, { title: 'Refreshed selection', description: '', agent_id: 2, model: '' });
+    // The project default remains inherited when the model override is cleared.
+    // Only an explicit agent selection should pin the agent in this case.
+    assert.deepEqual(created, { title: 'Refreshed selection', description: '', model: '' });
+    await page.getByLabel('Agent', { exact: true }).selectOption('2');
+    await page.getByPlaceholder('Task title', { exact: true }).fill('Explicit selection');
+    await Promise.all([page.waitForResponse(response => response.url().endsWith('/api/projects/1/tasks')), page.getByRole('button', { name: 'Create task', exact: true }).click()]);
+    assert.deepEqual(created, { title: 'Explicit selection', description: '', agent_id: 2, model: '' });
     assert.deepEqual(errors, []);
     console.log('Verified project-agent refresh and curated-model removal cannot submit stale model selections.');
   } finally {

@@ -1,11 +1,53 @@
-import { GitBranch } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Copy, GitBranch } from "lucide-react";
 import type { Task } from "@/api/types";
 import { Button } from "@/components/ui/button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+
+function CopyPath({ path }: { path: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
+  useEffect(() => {
+    if (state !== "copied") return;
+    const reset = window.setTimeout(() => setState("idle"), 2000);
+    return () => window.clearTimeout(reset);
+  }, [state]);
+
+  if (state === "manual") {
+    return (
+      <input
+        readOnly
+        autoFocus
+        value={path}
+        aria-label="Worktree path"
+        className="w-40 min-w-0 rounded border bg-card p-1 font-mono text-xs"
+        onFocus={(event) => event.currentTarget.select()}
+        onBlur={() => setState("idle")}
+      />
+    );
+  }
+  return (
+    <Button
+      variant="ghost"
+      size="xs"
+      className="text-muted-foreground"
+      aria-label={state === "copied" ? "Copied" : "Copy path to worktree"}
+      title="Copy worktree path"
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(path);
+          setState("copied");
+        } catch {
+          setState("manual");
+        }
+      }}
+    >
+      {state === "copied" ? <Check /> : <Copy />}
+      <span role="status" className={state === "copied" ? undefined : "max-md:sr-only"}>
+        {state === "copied" ? "Copied" : "Copy path"}
+      </span>
+    </Button>
+  );
+}
 
 /**
  * Worktree presence meta line (D-25/D-26) — single dense row between the
@@ -30,14 +72,13 @@ export function WorktreeMetaLine({
         <GitBranch className="size-3 shrink-0 text-zinc-400" />
         <Tooltip>
           <TooltipTrigger asChild>
-            <span className="truncate text-xs font-mono text-muted-foreground">
-              {task.branch}
-            </span>
+            <span className="truncate text-xs font-mono text-muted-foreground">{task.branch}</span>
           </TooltipTrigger>
-          <TooltipContent className="font-mono">
+          <TooltipContent className="max-w-[85vw] break-all font-mono">
             {task.worktree_path}
           </TooltipContent>
         </Tooltip>
+        <CopyPath key={task.worktree_path} path={task.worktree_path} />
       </div>
     );
   }
@@ -47,15 +88,14 @@ export function WorktreeMetaLine({
   if (task.worktree_error) {
     return (
       <div className="flex min-w-0 items-center gap-2">
-        <span className="truncate text-xs text-red-500">
+        <span
+          role="alert"
+          className="line-clamp-3 text-xs text-red-400 [overflow-wrap:anywhere]"
+          title={task.worktree_error}
+        >
           Couldn't create a worktree: {task.worktree_error}
         </span>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={creating}
-          onClick={onCreate}
-        >
+        <Button variant="outline" size="sm" disabled={creating} onClick={onCreate}>
           {creating ? "Creating…" : "Retry creation"}
         </Button>
       </div>
@@ -66,12 +106,7 @@ export function WorktreeMetaLine({
   return (
     <div className="flex min-w-0 items-center gap-2">
       <span className="text-xs text-muted-foreground">No worktree yet.</span>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={creating}
-        onClick={onCreate}
-      >
+      <Button variant="outline" size="sm" disabled={creating} onClick={onCreate}>
         {creating ? "Creating…" : "Create worktree"}
       </Button>
     </div>

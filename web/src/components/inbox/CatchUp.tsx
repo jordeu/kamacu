@@ -2,50 +2,27 @@ import { replyExample } from "@/api/automations";
 import { RuleShortcut } from "@/components/automations/RuleEditor";
 import { SnoozeMessage } from "./SnoozeMessage";
 import { AutomaticReply } from "./AutomaticReply";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router";
-import { Dialog as DialogPrimitive } from "radix-ui";
 import { CheckCheck, ChevronLeft, Inbox, X } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { setTerminalViewObscured } from "@/presence/activeSessionStore";
-import { CatchUpContext, CatchUpOpenContext } from "@/lib/useCatchUp";
 import { useCatchUpQueue, useCatchUpContext, catchUpSourceText, catchUpHeadline, catchUpReadingText, catchUpActionSucceeded, latestCatchUpMessage } from "@/api/catchUp";
 import { completionActions, feedbackOutcomeMessage, feedbackTaskURL, useFeedbackAction, useInboxMessage, type FeedbackQuestion } from "@/api/inbox";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogPortal, DialogTitle } from "@/components/ui/dialog";
+import { DialogTitle } from "@/components/ui/dialog";
 import { ActionRunDetails } from "./ActionRunDetails";
 import { RuleImprovement } from "./RuleImprovement";
 import { InboxText } from "./InboxText";
 import { CatchUpHistory, CatchUpPRs, CatchUpReferences, CatchUpTasks, contextCard, contextProse } from "./CatchUpContext";
 
-export function CatchUpProvider({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const opener = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    setTerminalViewObscured(open);
-    return () => setTerminalViewObscured(false);
-  }, [open]);
-  function launch() {
-    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setOpen(true);
-  }
-  return <CatchUpContext.Provider value={launch}><CatchUpOpenContext.Provider value={open}><Dialog open={open} onOpenChange={setOpen}>
-    {children}
-    {open && <DialogPortal><DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-background" />
-      <DialogPrimitive.Content aria-describedby={undefined} className="fixed inset-0 z-50 flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-background text-foreground outline-none" onCloseAutoFocus={event => { event.preventDefault(); if (opener.current?.isConnected) opener.current.focus(); }}>
-        <CatchUpSession onClose={() => setOpen(false)} />
-      </DialogPrimitive.Content>
-    </DialogPortal>}
-  </Dialog></CatchUpOpenContext.Provider></CatchUpContext.Provider>;
-}
 function CatchUpHeader({ onClose, progress }: { onClose: () => void; progress?: string }) {
   return <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-card/40 px-4 py-4 sm:px-7">
     <div className="flex items-center gap-3"><Inbox className="size-5 text-orange-300" aria-hidden="true" /><DialogTitle>Catch up</DialogTitle>{progress && <span className="text-xs tabular-nums text-muted-foreground">{progress}</span>}</div>
     <Button variant="ghost" size="sm" onClick={onClose}>Close <X className="size-4" /></Button>
   </header>;
 }
-function CatchUpSession({ onClose }: { onClose: () => void }) {
+export default function CatchUpSession({ onClose }: { onClose: () => void }) {
   const queue = useCatchUpQueue();
   if (!queue.data) return <><CatchUpHeader onClose={onClose} /><div className="p-8">{queue.isError ? <div role="alert">Couldn’t load your catch-up pass. <Button variant="outline" onClick={() => void queue.refetch()}>Retry inbox</Button></div> : <p role="status">Loading your inbox…</p>}</div></>;
   return <CatchUpPass items={queue.data} onClose={onClose} />;

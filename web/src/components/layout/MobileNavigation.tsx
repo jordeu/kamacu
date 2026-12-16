@@ -4,7 +4,8 @@ import { Inbox } from "lucide-react";
 import { useInbox } from "@/api/inbox";
 import { KamacuMark } from "@/components/brand/KamacuMark";
 import { Button } from "@/components/ui/button";
-import { SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
+import { SidebarTrigger } from "@/components/ui/sidebar";
+import { useSidebar } from "@/components/ui/use-sidebar";
 
 export function MobileNavigation() {
   const location = useLocation();

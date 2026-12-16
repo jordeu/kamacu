@@ -1,8 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { del, get, patch, post } from "./client";
 import type { ApiError } from "./client";
 
 export interface TermSession {
+  prompt_delivery?: "delivered" | "not_ready" | "uncertain";
   id: string; // opaque uuid — NEVER parse ("" on a restored orphaned ghost)
   label: string; // "bash #3" (dev), "Bash 3" (task-scoped), "Agent" — server-assigned
   status: "running" | "exited";
@@ -101,11 +102,34 @@ export function useReattachTmux(taskId: number) {
   });
 }
 
+type StartOptions = { sendDescription: true } | void;
+
+// Keep delivery feedback attached to the originating task and session, even
+// when the user visits another page while the server waits for the prompt.
+export function useFirstPromptDelivery(taskId: number, sessionId?: string) {
+  const starts = useMutationState({
+    filters: { mutationKey: ["spawn-task-agent", taskId] },
+    select: ({ state }) => {
+      if (!(state.variables as StartOptions)?.sendDescription) return;
+      if (state.status === "pending") return "pending" as const;
+      const session = state.data as TermSession | undefined;
+      if (!sessionId || (session && session.id !== sessionId)) return;
+      return session?.prompt_delivery ?? "uncertain";
+    },
+  });
+  return starts.at(-1);
+}
+
 export function useSpawnAgent(taskId: number) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () =>
-      post<TermSession>("/api/sessions", { task_id: taskId, kind: "agent" }),
+    mutationKey: ["spawn-task-agent", taskId],
+    mutationFn: (options: StartOptions) =>
+      post<TermSession>("/api/sessions", {
+        task_id: taskId,
+        kind: "agent",
+        ...(options?.sendDescription && { send_description: true }),
+      }),
     onSuccess: (session) => {
       // Same spawn-select race fix as useSpawnSession: write the fresh
       // session into the scoped cache so the pane attaches immediately.

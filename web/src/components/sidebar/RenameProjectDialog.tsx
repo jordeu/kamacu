@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { ApiError } from "@/api/client";
 import { useRenameProject } from "@/api/mutations";
 import type { Project } from "@/api/types";
@@ -23,7 +23,12 @@ function sentenceCase(message: string): string {
   return message.charAt(0).toUpperCase() + message.slice(1);
 }
 
-export function RenameProjectDialog({
+export function RenameProjectDialog(props: RenameProjectDialogProps) {
+  if (!props.open) return null;
+  return <RenameProjectForm key={props.project.id} {...props} />;
+}
+
+function RenameProjectForm({
   project,
   open,
   onOpenChange,
@@ -31,14 +36,6 @@ export function RenameProjectDialog({
   const [name, setName] = useState(project.name);
   const [error, setError] = useState<string | null>(null);
   const renameProject = useRenameProject();
-
-  // Prefill with the current name each time the dialog opens.
-  useEffect(() => {
-    if (open) {
-      setName(project.name);
-      setError(null);
-    }
-  }, [open, project.name]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

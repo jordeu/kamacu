@@ -247,7 +247,9 @@ export function PRStatusOverview({ snapshot, repository, number, reference, titl
             restoreFocus.current = false;
           }}
           className="z-50 max-h-[min(600px,var(--radix-popover-content-available-height))] w-[330px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-lg border border-zinc-600 bg-zinc-800 p-4 text-zinc-100 shadow-xl outline-none">
-          {title && <h3 className="mb-3 break-words text-sm font-semibold">{title}</h3>}
+          <h2 className={title ? "mb-3 break-words text-sm font-semibold" : "sr-only"}>
+            {title || `${repository} PR ${number} status overview`}
+          </h2>
           {previewContent}
           <PRStatusDetails snapshot={snapshot} repository={repository} number={number} projectId={projectId} />
         </Popover.Content>

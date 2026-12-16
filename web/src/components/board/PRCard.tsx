@@ -113,7 +113,7 @@ export function PRCard({
         // natural height; combined with overflow-hidden that clips the 2nd title
         // line and the meta row bleeds into the next card. shrink-0 makes each
         // card keep its content height and the container scroll instead.
-        "relative shrink-0 overflow-hidden rounded-md border border-border bg-card px-3 py-2 cursor-pointer hover:bg-[#27272a]",
+        "relative shrink-0 overflow-hidden rounded-lg border border-border bg-card p-3 cursor-pointer hover:bg-accent",
         openReview.isPending && "opacity-60",
       )}
     >
@@ -178,7 +178,7 @@ export function PRCard({
           aria-label={`Open ${pr.url} on GitHub (opens in a new tab)`}
           // ↗ opens GitHub only — stop the body's open-review handler (D-02).
           onClick={(e) => e.stopPropagation()}
-          className="relative mt-[2px] shrink-0 text-muted-foreground hover:text-foreground"
+          className="relative inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground"
         >
           <ExternalLink className="size-3.5" />
         </a>
@@ -198,7 +198,7 @@ export function PRCard({
             e.stopPropagation();
             visibility.mutate({ number: pr.number, hidden: !pr.hidden });
           }}
-          className="relative mt-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+          className="relative mt-2 inline-flex min-h-6 items-center gap-1 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
         >
           {pr.hidden ? <Eye className="size-3" /> : <EyeOff className="size-3" />}
           {pr.hidden ? "Restore PR" : "Hide PR"}

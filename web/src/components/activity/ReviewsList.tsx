@@ -4,7 +4,7 @@ import type {
   ReviewDoneSummary,
 } from "@/api/types";
 import { formatDateTime } from "@/lib/time";
-import { groupByProject } from "./ActivityList";
+import { groupByProject } from "./groupByProject";
 
 /**
  * Phase 11 — the reviews-done list (CONTEXT D-12, D-13, D-14; ACT-04;

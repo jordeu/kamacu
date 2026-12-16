@@ -88,6 +88,7 @@ function AgentNameForm({
 
   const title = mode === "create" ? "New coding agent" : `Configure ${agent?.name ?? "agent"}`;
   const submitLabel = mode === "create" ? "Create" : "Save";
+  const isClaude = mode === "edit" && agent?.engine === "claude";
   const trimmed = name.trim() === "" || command.trim() === "";
 
   return (
@@ -110,24 +111,28 @@ function AgentNameForm({
           </div>
           <div className="flex flex-col gap-1.5">
             <label htmlFor="agent-command" className="text-xs font-medium">
-              Launch command
+              {isClaude ? "Model discovery executable" : "Launch command"}
             </label>
             <Input
               id="agent-command"
               value={command}
               onChange={(event) => setCommand(event.target.value)}
               className="font-mono text-xs"
-              placeholder="e.g. gemini, or aider --model sonnet"
+              placeholder={isClaude ? "claude" : "e.g. gemini, or aider --model sonnet"}
             />
-            <p className="text-xs text-muted-foreground">
-              {"Runs in the task worktree. Use "}
-              <code className="font-mono">{"{{worktree}}"}</code>
-              {" or "}
-              <code className="font-mono">{"{{session_id}}"}</code>
-              {" to pass the path or an id."}
-            </p>
+            {isClaude ? (
+              <p className="text-xs text-muted-foreground">
+                Kamacu launches Claude Code using <code>claude</code> on the server’s PATH or the
+                server’s <code>--claude-bin</code> option. This field is for model discovery.
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Runs in the task worktree. Use <code>{"{{worktree}}"}</code> or{" "}
+                <code>{"{{session_id}}"}</code> to pass the path or an ID.
+              </p>
+            )}
           </div>
-          {mode === "edit" && agent?.engine === "claude" && (
+          {isClaude && (
             <details className="rounded-md border px-3 py-2">
               <summary className="cursor-pointer text-sm font-medium">Advanced launch settings</summary>
               <div className="mt-3 flex flex-col gap-1.5">
@@ -139,10 +144,10 @@ function AgentNameForm({
                   value={extraParams}
                   onChange={(event) => setExtraParams(event.target.value)}
                   className="font-mono text-xs"
-                  placeholder="--dangerously-skip-permissions"
+                  placeholder="Optional CLI flags"
                 />
                 <p className="text-xs text-muted-foreground">
-                  {"Extra flags appended to every claude spawn. Clear to restore permission prompts."}
+                  {"These flags apply every time Kamacu starts Claude Code. Leave empty to use its defaults."}
                 </p>
               </div>
             </details>

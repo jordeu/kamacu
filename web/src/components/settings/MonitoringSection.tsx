@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { Plus } from "lucide-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, get, post, put } from "@/api/client";
+import { useMonitoringConfig, type Profile, type Usage } from "@/api/monitoring";
+import { useQueryClient } from "@tanstack/react-query";
+import { api, post, put } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -12,31 +13,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
-type Profile = {
-  id: number;
-  name: string;
-  backend: string;
-  model: string;
-  endpoint: string;
-  executable: string;
-  credential_env: string;
-  revision: number;
-};
-type Usage = {
-  calls: number;
-  failures: number;
-  timeouts: number;
-  last_latency_ms: number;
-  input_tokens: number;
-  output_tokens: number;
-  token_reports: number;
-};
-type Config = {
-  usage?: Record<number, Usage>;
-  profiles: Profile[];
-  default_profile_id: number | null;
-  workspaces: { id: number; name: string; profile_id: number | null }[];
-};
 const blank: Profile = {
   id: 0,
   name: "",
@@ -54,18 +30,14 @@ const backendNames: Record<string, string> = {
   anthropic_api: "Anthropic API",
 };
 const control =
-  "h-9 rounded-md border border-input bg-background px-3 text-sm w-full";
+  "min-h-11 md:min-h-9 rounded-md border border-input bg-background px-3 text-sm w-full";
 export function MonitoringSection({ workspaceId, view = "selection" }: {
   workspaceId?: number;
   view?: "selection" | "profiles";
 }) {
   const editingProfiles = view === "profiles";
   const client = useQueryClient();
-  const config = useQuery({
-    queryKey: ["monitor-config"],
-    refetchInterval: editingProfiles ? false : 15000,
-    queryFn: () => get<Config>("/api/monitor"),
-  });
+  const config = useMonitoringConfig(!editingProfiles);
   const [draft, setDraft] = useState<Profile>(blank);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -161,7 +133,7 @@ export function MonitoringSection({ workspaceId, view = "selection" }: {
             <h2 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Terminal monitoring</h2>
           )}
           <p className="text-sm text-muted-foreground">
-            Detects agent status and requests for input from terminal output.
+            The selected model receives terminal text to detect questions and completed work.
             Notifications stay quiet while you view the terminal. Model changes also
             apply to running sessions.
           </p>

@@ -11,7 +11,7 @@ export function HelperKeyboard({ id, disabled, applicationCursorKeys, onInput }:
     <div id={id} role="group" aria-label="Terminal helper keyboard" className="max-h-[40%] shrink-0 overflow-y-auto overscroll-contain border-t border-border bg-background p-1">
       <p className="px-1 text-xs text-muted-foreground md:hidden">Swipe rows for more keys</p>
       {helperKeyRows.map((row, index) => (
-        <div key={index} className="flex gap-1 overflow-x-auto py-1" aria-label={index === 1 ? "Shortcuts and navigation (scroll for more keys)" : undefined}>
+        <div key={index} className="flex gap-1 overflow-x-auto py-1" role="group" aria-label={index === 1 ? "Shortcuts and navigation (scroll for more keys)" : "Editing and arrow keys"}>
           {row.map((key) => (
             <Button
               key={key.name}

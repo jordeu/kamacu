@@ -30,7 +30,7 @@ export default function AutomationsPage() {
     setParams(next);
   }
   return (
-    <main className="h-full overflow-y-auto p-4 sm:p-8">
+    <div className="h-full overflow-y-auto p-4 sm:p-8">
       <div className="mx-auto max-w-3xl space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-semibold">Automations</h1>
@@ -76,7 +76,7 @@ export default function AutomationsPage() {
           <Activity key={board} board={board} />
         )}
       </div>
-    </main>
+    </div>
   );
 }
 function Manage({ kind, board }: { kind: AutomationKind; board: number }) {

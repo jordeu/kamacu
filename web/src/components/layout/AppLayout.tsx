@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from "react";
-import { Outlet } from "react-router";
+import { Outlet, useLocation } from "react-router";
+import { ContentBoundary } from "@/components/ContentBoundary";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ProjectSidebar } from "@/components/sidebar/ProjectSidebar";
@@ -9,13 +10,14 @@ import { usePresenceBeacon } from "@/presence/usePresenceBeacon";
 import { useSessionEvents } from "@/api/sessionEvents";
 
 import { MobileNavigation } from "@/components/layout/MobileNavigation";
-import { CatchUpProvider } from "@/components/inbox/CatchUp";
+import { CatchUpProvider } from "@/components/inbox/CatchUpProvider";
 import { InboxSidebar } from "@/components/layout/InboxSidebar";
 import { BrowserNotifications } from "@/components/layout/BrowserNotifications";
 
 const SIDEBAR_STORAGE_KEY = "kamacu.sidebar";
 
 export function AppLayout() {
+  const { pathname } = useLocation();
   // Presence beacon (get_user_activity / MCP): one mount on the shell beats
   // the current route + focused session + visibility on every route. It has
   // no UI — the surface exists for the agents reading the snapshot.
@@ -63,7 +65,9 @@ export function AppLayout() {
             <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pb-[calc(2.75rem+env(safe-area-inset-bottom))] md:pb-9">
               <MobileNavigation />
               <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
-                <Outlet />
+                <ContentBoundary key={pathname}>
+                  <Outlet />
+                </ContentBoundary>
               </div>
             </main>
             {/* D-13: mounted once outside <main>/<Outlet/> so the bar is present on

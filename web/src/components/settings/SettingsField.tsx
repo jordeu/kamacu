@@ -47,17 +47,13 @@ export function SettingsField({
 }: SettingsFieldProps) {
   const id = useId();
   const save = useSaveSetting(settingKey);
-  const [draft, setDraft] = useState(entry.value);
+  // Follow the server value while idle. Never overwrite newer typing when an
+  // earlier save finishes or another tab refreshes the settings cache.
+  const [edit, setDraft] = useState<string | null>(null);
+  const draft = edit ?? entry.value;
   const [error, setError] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
   const flashTimer = useRef<number | null>(null);
-
-  // After a successful save the cache-replaced entry.value is the new revert
-  // target — sync the draft to it. A 400 leaves the cache untouched, so the
-  // draft survives in place for correction.
-  useEffect(() => {
-    setDraft(entry.value);
-  }, [entry.value]);
 
   // Clear any pending Saved-flash timer on unmount.
   useEffect(
@@ -70,6 +66,7 @@ export function SettingsField({
   function commit(value: string) {
     save.mutate(value, {
       onSuccess: () => {
+        setDraft(current => current === value ? null : current);
         setError(null);
         setSavedFlash(true);
         if (flashTimer.current !== null) {
@@ -92,8 +89,13 @@ export function SettingsField({
   }
 
   function commitDraft() {
-    // Unchanged draft: no request, no feedback.
-    if (draft === entry.value) return;
+    // Ignore blur after Escape or reset, even if a save is still running.
+    if (edit === null) return;
+    // The user may deliberately restore the old value during a save.
+    if (!save.isPending && draft === entry.value) {
+      setDraft(null);
+      return;
+    }
     // Same value already in flight (Enter then blur): don't double-send.
     if (save.isPending && save.variables === draft) return;
     commit(draft);
@@ -105,26 +107,29 @@ export function SettingsField({
     } else if (e.key === "Escape") {
       // Revert to the last saved value, keep focus (field-level only).
       e.preventDefault();
-      setDraft(entry.value);
+      setDraft(null);
       setError(null);
     }
   }
 
   return (
-    <div className="flex flex-col gap-1">
+    <div id={`setting-${settingKey}`} tabIndex={-1} className="flex scroll-mt-28 flex-col gap-1 rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring">
       <div className="flex items-center gap-2">
         <Label htmlFor={id} className="text-sm font-medium">
           {label}
         </Label>
-        {savedFlash && (
-          <span className="text-xs text-muted-foreground">{`Saved`}</span>
+        {savedFlash && edit === null && (
+          <span role="status" className="text-xs text-green-400">{`Saved`}</span>
         )}
         {entry.value !== entry.default && (
           <button
             type="button"
             className="ml-auto text-xs text-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
             disabled={save.isPending}
-            onClick={() => commit(entry.default)}
+            onClick={() => {
+              setDraft(null);
+              commit(entry.default);
+            }}
           >
             {`Reset to default`}
           </button>
@@ -139,8 +144,7 @@ export function SettingsField({
             commit(value);
           }}
         >
-          {/* UI-SPEC: shell select is a compact fixed 240px. */}
-          <SelectTrigger id={id} className="w-[240px]">
+          <SelectTrigger id={id} className="w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -166,7 +170,7 @@ export function SettingsField({
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               e.preventDefault();
-              setDraft(entry.value);
+              setDraft(null);
               setError(null);
             }
           }}
@@ -186,9 +190,9 @@ export function SettingsField({
         />
       )}
       {error !== null ? (
-        <p className="text-xs text-destructive">{error}</p>
+        <p role="alert" className="text-xs text-destructive">{error}</p>
       ) : (
-        <p className="text-xs text-muted-foreground">{help}</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{help}</p>
       )}
     </div>
   );

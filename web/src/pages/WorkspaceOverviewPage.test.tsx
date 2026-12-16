@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   visibility: vi.fn(),
 }));
 vi.mock("@/api/queries", () => ({
+  useAgents: () => ({ data: [{ id: 1, name: "Claude Code" }, { id: 2, name: "Codex" }] }),
   useWorkspaces: () => ({ data: [{ id: 1, name: "Seqera" }] }),
   useProjects: () => ({
     data: [
@@ -19,6 +20,7 @@ vi.mock("@/api/queries", () => ({
         id: 1,
         workspace_id: 1,
         name: "sched",
+        agent_id: 1,
         github_repo: "org/sched",
         icon_letters: "SC",
         icon_color: "#84689e",
@@ -115,6 +117,7 @@ it("renders three board columns using project task cards and project badges", ()
     html.indexOf('id="overview-prs-heading"'),
   );
   expect(html).toContain('aria-label="Restore task · sched"');
+  expect(html).toContain("Claude Code");
   expect(html).toContain(
     'aria-label="Change status of Restore task · sched: In Progress"',
   );
@@ -122,6 +125,23 @@ it("renders three board columns using project task cards and project badges", ()
   expect(html).not.toContain("Show all");
   expect(html).toContain(pr.url);
   expect(html).toContain('aria-label="Hide PR #17"');
+});
+
+it("shows a task's selected agent instead of the project default", () => {
+  mocks.tasks.mockReturnValue({
+    data: [{
+      id: 11,
+      project_id: 1,
+      title: "Test alternate agent",
+      agent_id: 2,
+      source: "manual",
+      status: "in_progress",
+      updated_at: pr.updatedAt,
+    }],
+  });
+  const html = render();
+  expect(html).toContain("Codex");
+  expect(html).not.toContain("Claude Code");
 });
 
 it("distinguishes matching task titles and PR numbers across projects", () => {

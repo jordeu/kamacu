@@ -153,7 +153,7 @@ const { execFileSync } = require('node:child_process');
     assert.equal(await frame.locator('output').textContent(), '2');
     // User title changes survive subsequent agent replacement.
     await tab.locator('span').first().dblclick();
-    const titleInput = page.getByRole('tab').getByRole('textbox');
+    const titleInput = page.getByRole('textbox', { name: 'Rename Calculator' });
     await titleInput.fill('My calculator');
     await titleInput.press('Enter');
     await page.getByRole('tab', { name: 'My calculator', exact: true }).waitFor();
@@ -191,10 +191,10 @@ const { execFileSync } = require('node:child_process');
       await page.setViewportSize({ width: 1440, height: 900 });
     }
     // Worktree is absent throughout this test; previews remain available.
-    await bundleTab.getByRole('button', { name: 'Remove Bundle', exact: true }).click();
+    await page.getByRole('button', { name: 'Remove Bundle', exact: true }).click();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     await bundleTab.waitFor();
-    await bundleTab.getByRole('button', { name: 'Remove Bundle', exact: true }).click();
+    await page.getByRole('button', { name: 'Remove Bundle', exact: true }).click();
     await page.getByRole('button', { name: 'Remove artifact', exact: true }).click();
     await bundleTab.waitFor({ state: 'detached' });
     assert.equal(await page.getByRole('tab', { name: 'My calculator', exact: true }).getAttribute('aria-selected'), 'true');

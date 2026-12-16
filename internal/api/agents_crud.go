@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os/exec"
+	"path/filepath"
 	"strings"
 
+	"kamacu/internal/session"
 	"kamacu/internal/settings"
 )
 
@@ -22,6 +25,7 @@ type Agent struct {
 	ID                    int64    `json:"id"`
 	Name                  string   `json:"name"`
 	Command               string   `json:"command"`
+	CommandAvailable      *bool    `json:"command_available,omitempty"`
 	Engine                string   `json:"engine"`
 	// ExtraParams is claude-engine only (M001 gate follow-up): extra argv flags
 	// appended after the fixed claude flags at spawn. Custom agents ignore it.
@@ -57,7 +61,37 @@ func scanAgent(row interface{ Scan(...any) error }) (Agent, error) {
 // agentCRUDHandlers is the /api/agents CRUD surface, mirroring workspaceHandlers.
 // The pre-existing agentHandlers (agents.go) owns the STATUS endpoint; this type
 // owns the configuration CRUD -- distinct concerns, distinct types.
-type agentCRUDHandlers struct{ db *sql.DB }
+type agentCRUDHandlers struct {
+	db  *sql.DB
+	mgr *session.Manager
+}
+
+// Check the same executable Spawn will use without running an agent or
+// exposing the server's resolved path. A worktree-dependent executable
+// can't be checked until a task exists. Leave its availability unknown.
+func (h *agentCRUDHandlers) commandAvailable(a Agent) *bool {
+	var executable string
+	if a.Engine == "claude" {
+		if h.mgr != nil {
+			executable = h.mgr.ClaudeBinaryOverride()
+		}
+		if executable == "" {
+			executable = "claude"
+		}
+	} else {
+		args := settings.Tokenize(a.Command)
+		if len(args) == 0 || strings.Contains(args[0], "{{") {
+			return nil
+		}
+		executable = args[0]
+	}
+	if strings.ContainsRune(executable, filepath.Separator) && !filepath.IsAbs(executable) {
+		return nil
+	}
+	_, err := exec.LookPath(executable)
+	available := err == nil
+	return &available
+}
 
 // list handles GET /api/agents -- every agent, default-first then name-sorted
 // (COLLATE NOCASE). Default-first so the UI can surface the default at the top
@@ -77,6 +111,7 @@ func (h *agentCRUDHandlers) list(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		a.CommandAvailable = h.commandAvailable(a)
 		agents = append(agents, a)
 	}
 	if err := rows.Err(); err != nil {

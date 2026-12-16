@@ -1,15 +1,17 @@
 # Terminal monitoring and inbox
 
-Kamacu observes each running agent's terminal, including custom agents and Scratchpad. Terminal activity drives the working indicator. A configured LLM detects questions, permission dialogs, blocking errors, and completed responses. No status hook or feedback tool call is required. Process exit is still determined directly from the process.
+Kamacu monitors each running agent’s terminal, including custom agents and Scratchpad. The working indicator follows terminal activity. A model detects questions, permission dialogs, blocking errors and completed responses. Start with the [visual guide to answering a question](tour.md#answer-a-question).
 
-Messages relay the agent’s response directly in its own voice. The existing monitoring and notification model calls also write a separate decision explanation: short, plain sentences that preserve why the message matters, what changed or is proposed, and what needs a decision or action. Substantive responses retain their problem, solution and rationale as well as risks, tradeoffs, limits and open checks; simple questions and permission requests stay short. A brief example is included only when it helps explain the choice. Full context is kept separately; no extra model call runs when opening Catch up. The existing summary field now holds a short event headline: what happened or what is new, usually 6–12 plain words and at most 160 characters. Details and next steps remain in explanation/context. Existing stored summaries are preserved. The headline is used for the compact preview; Catch up shows the relevant description, rationale, links, verification, and limitations needed to respond. PR descriptions are preserved as message content, including details available in recent terminal history, instead of being replaced with narration about what the agent is doing.
+The Inbox shows a short headline for each message. Expand one to see the agent’s request, its reasoning and what needs a decision. For pull requests this may include the description from the terminal. If the explanation looks incomplete, choose **Open task** and read the original output before replying. **Catch up** shows the stored details without an extra model call.
 
 ## Setup
 
-1. Open **Settings → Agents → Monitoring agent → Add monitoring model**.
+See the [illustrated first run](getting-started.md#choose-a-monitoring-model) for a walkthrough.
+
+1. Open **Settings → Agents → Model profiles → Add model profile**.
 2. Choose **Installed Claude Code login** or **Installed Codex login** to reuse the CLI's authentication on the Kamacu server. Sign in using that CLI first. Leave Model empty to use its default, or specify a model available to your account. Kamacu invokes the unmodified CLI; it does not copy OAuth tokens. Existing environment authentication overrides and provider subscription limits still apply.
 3. Alternatively choose **OpenAI-compatible API or local endpoint**, or **Anthropic API**. Enter a base URL including its API version, such as `http://localhost:11434/v1` or `https://api.anthropic.com/v1`, and a model ID. For authenticated endpoints, name an environment variable containing the API key on the Kamacu server. Leave it empty for unauthenticated local endpoints. Keys are not stored in these settings or returned to the browser.
-4. Use **Test connection**, save, and select the global default. Scratchpad uses this default. Choose a workspace override under **Workspace models** or **Manage workspaces → Monitoring model**.
+4. Use **Test connection**, save, then select the global default under **Settings → Agents → Terminal monitoring**. Scratchpad uses this default. Choose a workspace override under **Workspace overrides** or **Manage workspaces → Monitoring model**.
 
 A model must be configured before starting new agents. A workspace without an override inherits the global default. A failing explicit override stays unavailable; Kamacu never silently sends its terminal text to another provider. Changes apply to running sessions. The selected model receives rendered terminal text, so choose its endpoint accordingly.
 
@@ -241,7 +243,7 @@ The live corpus is opt-in and submits only synthetic fixtures to the current Cla
 
 ## External notification sources
 
-Add GitHub under Settings → Notifications. Collection uses the server's bound
+Add a source under **Settings → GitHub → Notification sources**. Collection uses the server's bound
 `gh` account and repositories linked to registered projects. Polling, collection,
 and manual archiving do not invoke a model or change GitHub read state. Pausing a
 source retains its checkpoint; disconnecting retains its history.

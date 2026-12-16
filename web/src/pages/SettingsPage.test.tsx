@@ -37,7 +37,7 @@ describe("settings categories", () => {
       agents: ["Agent controls", "Integration controls", "Profile controls", "Scratchpad controls", "Monitor controls", "Notification model controls", "Notification rules controls", "Inbox agent controls"],
       prompts: ["Custom prompts", "Add prompt"],
       github: ["GitHub integration", "Notification controls"],
-      cleanup: ["Done session TTL", "Cleanup controls"],
+      cleanup: ["Done session timeout", "Cleanup controls"],
     };
     const panels = html.split('role="tabpanel"').slice(1);
     expect(panels).toHaveLength(5);

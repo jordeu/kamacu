@@ -29,6 +29,9 @@ export function useSettings() {
 export function useSaveSetting(key: string) {
   const qc = useQueryClient();
   return useMutation<SettingEntry, ApiError, string>({
+    // Consecutive edits to one field must reach the server in order. Other
+    // settings can still save independently.
+    scope: { id: `setting-${key}` },
     mutationFn: (value) => put<SettingEntry>(`/api/settings/${key}`, { value }),
     onSuccess: (entry) => {
       qc.setQueryData<Settings>(

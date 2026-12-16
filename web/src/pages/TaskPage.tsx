@@ -12,6 +12,8 @@ import { usePullRequestDetail } from "@/api/pullRequests";
 import { useAgents, useProjects, useTask } from "@/api/queries";
 import type { Task } from "@/api/types";
 import { useUpdateTask } from "@/api/mutations";
+import { useMoveWorkspaceTask } from "@/api/workspaceTaskMove";
+import { TaskStatusDropdown } from "@/components/overview/TaskStatusDropdown";
 import { useCreateWorktree } from "@/api/worktrees";
 import { useAgentStatuses } from "@/api/agents";
 import { useSettings } from "@/api/settings";
@@ -22,6 +24,7 @@ import {
   useSessions,
   useSpawnSession,
   useSpawnAgent,
+  useFirstPromptDelivery,
   useStopSession,
 } from "@/api/sessions";
 import { Button } from "@/components/ui/button";
@@ -43,6 +46,8 @@ import { StatusDot } from "@/components/StatusDot";
 import { setActiveSession } from "@/presence/activeSessionStore";
 import { QuotaIndicator } from "@/components/quota/QuotaIndicator";
 import { AgentTab } from "@/components/task/AgentTab";
+import { FirstPromptNotice } from "@/components/task/FirstPromptNotice";
+import { AgentCommandWarning } from "@/components/AgentCommandWarning";
 import { CleanupWorktreeDialog } from "@/components/task/CleanupWorktreeDialog";
 import { DeleteTaskDialog } from "@/components/task/DeleteTaskDialog";
 import { DescriptionTab } from "@/components/task/DescriptionTab";
@@ -141,7 +146,9 @@ function TaskPageContent({ task }: { task: Task }) {
     autoStartAttempt.current = taskId;
     navigate(location.pathname + location.search + location.hash, { replace: true, state: null });
     // Provisioning failures are already explained by the worktree banner.
-    if (task.worktree_path) startAgent.mutate();
+    if (task.worktree_path) {
+      startAgent.mutate(location.state.sendDescription === true ? { sendDescription: true } : undefined);
+    }
   }, [location, task, taskId, navigate, startAgent]);
 
   // Bash session lifecycle (D-27..D-30) — the server is tab truth (D-28).
@@ -181,6 +188,7 @@ function TaskPageContent({ task }: { task: Task }) {
 
   // Newest agent session (server list is newest-first).
   const agentSession = (sessions ?? []).find((s) => s.kind === "agent");
+  const delivery = useFirstPromptDelivery(taskId, agentSession?.id);
 
   const [activeTab, setActiveTab] = useState("agent");
   const observedAgent = useRef<ViewedAgent | null>(null);
@@ -256,7 +264,8 @@ function TaskPageContent({ task }: { task: Task }) {
 
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [cleanup, setCleanup] = useState<"menu" | "done" | null>(null);
+  const moveTask = useMoveWorkspaceTask(project?.workspace_id ?? 0);
   const cancelTitleEditRef = useRef(false);
   // tmux names already reattached this mount (TMUX-05): the 5s poll keeps
   // surfacing an orphaned ghost until the live session replaces it, and
@@ -473,10 +482,15 @@ function TaskPageContent({ task }: { task: Task }) {
       content: (
         <div className="flex h-full min-h-0 w-full flex-col">
           {feedbackSession && agentSession?.id !== feedbackSession && <p role="status" className="mb-3 text-sm text-muted-foreground">The agent session that asked this question is no longer available. Resume the task’s agent to continue.</p>}
+          {delivery && <FirstPromptNotice key={`${taskId}-${agentSession?.id}-${delivery}`} delivery={delivery} />}
+          {agentSession?.status !== "running" && activeAgent?.command_available === false && (
+            <AgentCommandWarning agent={activeAgent} />
+          )}
           <AgentTab
-            scope={{ kind: "task", taskId: task.id }}
+            scope={{ kind: "task", taskId: task.id, workspaceId: project?.workspace_id }}
             agentSession={agentSession}
             taskSpawnMutation={startAgent}
+            sendingDescription={delivery === "pending"}
             description={task.description}
             seed={seed}
             autoFocus={feedbackSession === agentSession?.id}
@@ -634,21 +648,23 @@ function TaskPageContent({ task }: { task: Task }) {
             // Read-only PR title (D-08): same box/typography as the editable
             // title so there is zero layout shift, but NOT a button — no hover
             // surface, no onClick, no Edit affordance. Reads as a label.
-            <span
+            <h1
               className="min-w-0 flex-1 truncate px-1 py-0.5 text-left text-base font-medium"
               title={prTitle}
             >
               {prTitle}
-            </span>
+            </h1>
           ) : titleDraft === null ? (
-            <button
-              type="button"
-              className="min-w-0 flex-1 truncate rounded-md px-1 py-0.5 text-left text-base font-medium hover:bg-muted/50"
-              title="Edit title"
-              onClick={() => setTitleDraft(task.title)}
-            >
-              {task.title}
-            </button>
+            <h1 className="min-w-0 flex-1">
+              <button
+                type="button"
+                className="block w-full truncate rounded-md px-1 py-0.5 text-left text-base font-medium hover:bg-muted/50"
+                title="Edit title"
+                onClick={() => setTitleDraft(task.title)}
+              >
+                {task.title}
+              </button>
+            </h1>
           ) : (
             <Input
               autoFocus
@@ -694,7 +710,7 @@ function TaskPageContent({ task }: { task: Task }) {
                     `Delete task` stays the menu's only red item. */}
                 {task.worktree_path && (
                   <>
-                    <DropdownMenuItem onSelect={() => setCleanupOpen(true)}>
+                    <DropdownMenuItem onSelect={() => setCleanup("menu")}>
                       Clean up worktree
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
@@ -731,15 +747,38 @@ function TaskPageContent({ task }: { task: Task }) {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => setCleanupOpen(true)}>
+                <DropdownMenuItem onSelect={() => setCleanup("menu")}>
                   Clean up worktree
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           )}
         </header>
-        {task.agent_id != null && activeAgent && (
-          <p className="text-xs text-muted-foreground">{activeAgent.name} · {task.model || "Agent default"}</p>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          {!isPR && project && (
+            <TaskStatusDropdown
+              task={task}
+              projectName={project.name}
+              surface="task"
+              disabled={moveTask.isPending}
+              onMove={(task, status) => {
+                moveTask.mutate({ task, status }, {
+                  onSuccess: (updated) => {
+                    if (updated.status === "done" && updated.worktree_path) setCleanup("done");
+                  },
+                });
+              }}
+            />
+          )}
+          {!isPR && <span className="font-mono">#{task.id}</span>}
+          {activeAgent && (
+            <span className="min-w-0 truncate">{activeAgent.name} · {task.model || "Agent default"}</span>
+          )}
+        </div>
+        {moveTask.isError && (
+          <p role="alert" className="text-sm text-destructive">
+            Could not move task. {moveTask.error.message}
+          </p>
         )}
         {updateRecurrence.isError && (
           <p role="alert" className="text-sm text-destructive">
@@ -803,7 +842,7 @@ function TaskPageContent({ task }: { task: Task }) {
                   <button
                     type="button"
                     className="font-medium underline underline-offset-2 hover:no-underline"
-                    onClick={() => setCleanupOpen(true)}
+                    onClick={() => setCleanup("menu")}
                   >
                     Clean up worktree
                   </button>
@@ -837,12 +876,12 @@ function TaskPageContent({ task }: { task: Task }) {
       />
 
       <CleanupWorktreeDialog
-        open={cleanupOpen}
-        onOpenChange={setCleanupOpen}
+        open={cleanup !== null}
+        onOpenChange={(open) => { if (!open) setCleanup(null); }}
         taskId={task.id}
         taskTitle={task.title}
         projectId={projectId}
-        trigger="menu"
+        trigger={cleanup ?? "menu"}
       />
 
       <DeleteTaskDialog

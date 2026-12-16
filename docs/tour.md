@@ -1,0 +1,107 @@
+# A visual tour of Kamacu
+
+[Quick start](getting-started.md) · [Settings](settings.md) · [Documentation](README.md)
+
+These screenshots show Kamacu running with sample projects, pull requests and terminal output. Follow **Atlas Maps**, a team building offline trail maps, from the first task to a reviewed change.
+
+## Find the next task
+
+Open a project in the left sidebar. Each card shows its task number and assigned coding agent. On this board, two agents are working and one needs a decision about offline storage. Select **Needs input** to narrow the list to agents waiting for you or reporting an error. Open a card to return to its terminal.
+
+![Atlas Maps board with the active sessions bar expanded to show tasks across repositories](images/sessions.png)
+
+- **Find a task** by title, branch name or task ID in the search box. You can combine search and **Needs input**. Select **Clear filters** to get back to the full board and reorder cards.
+- **Track progress** by dragging a card between columns. With the keyboard, focus a card and press **Enter** to open it. To move it, press **Space**, use the arrow keys, then press **Space** to drop or **Esc** to cancel. Press **N** to add work. Starting an agent on a To Do task moves it into progress.
+- **Set work aside** with **Snooze** on an In Progress or In Review task. Look under **Snoozed** in To Do until it returns. For repeated work, choose **⋯ → Make task recurrent**. Moving that task to Done creates its successor.
+- **Switch sessions** with the bottom bar. Expand the counts to see live agents across projects. Use **What’s pending?** to ask eligible agents for a progress update. This sends prompts and can resume conversations. [Read the selection rules](operations.md#session-checks-and-usage).
+- **Explore an idea** in **Scratchpad** when you don’t need a project task. Check its root directory in Settings first. The agent runs directly there.
+
+## Work in a task
+
+The **Agent** tab is a live terminal. Use your CLI’s usual commands, answer permission prompts and come back later. Closing a browser tab leaves the session on the server. Use **Agent actions → Stop** when you intend to stop the process.
+
+![A sample agent session awaiting a choice about offline map downloads](images/terminal.png)
+
+| Control | What to do |
+| --- | --- |
+| **Description** | Record the goal and acceptance checks. Stop a running agent before changing its agent or model. |
+| **Agent actions** (⋯ on a phone) | Submit the saved description, a configured prompt or a review prompt. These commands send immediately. |
+| **+** | Open a shell alongside the agent. Run tests or inspect the Git status in the same worktree. |
+| **Context** | Inspect the instructions and skills selected for this task. Expand an entry to read it. |
+| **Diff** | Compare changed files to the base branch and track what you’ve reviewed. |
+
+### Give the agent project knowledge
+
+In this example, the project memory tells the agent to use a mock tile server. A project skill explains how to test on a slow connection. Check the guidance at the top of **Context** to see whether the selected agent receives these files. Install the [agent integration](agent-integration.md#enable) to pass them on start or resume.
+
+![Expanded project memory with global, workspace and project skill support](images/context.png)
+
+### Try an interactive preview
+
+With the optional MCP integration, an agent can publish an [HTML artifact](install-mcp.md#html-artifacts). Try asking it to build a small calculator for a decision you’re making.
+
+> Create a self-contained HTML page comparing offline storage for 1 to 10 trips. Each route uses 0.8 MB and its map tiles add 40 MB. Add a slider for the number of trips. Publish it as a task artifact called Storage estimate.
+
+Select **Storage estimate** in the tab strip. Move the slider to compare the options. Use the expand button for a full-screen view. To rename the preview, double-click the tab title or focus the tab and press **F2**.
+
+![An HTML preview comparing storage for five saved routes with and without downloadable map tiles](images/artifact.png)
+
+## Answer a question
+
+Open **Inbox** on the right, or use the Inbox link on a phone. Expand a pending message and check the decision context. Here, offline map tiles are much larger than route lines. Choose **Use Wi-Fi only** to send that choice immediately, or type a different policy and select **Send answer**.
+
+![Inbox showing the decision, storage costs, two reply choices and a free-text answer](images/inbox.png)
+
+**Open task** takes you to the source. **Snooze** puts the message aside until later. Use **Catch up** to go through pending work in sequence. For completed work, choose the next action offered, such as moving the task to review and closing its session. See [Inbox behavior and delivery limits](inbox.md).
+
+### From a phone
+
+Swipe between board columns. Press and hold a card before dragging it. Open the navigation menu for projects and Settings. For access from another device, use a [private proxy](operations.md#access-through-a-trusted-proxy) or set up [Telegram](inbox.md#telegram-inbox).
+
+In the **Agent** tab, tap **Full screen terminal**. Scroll through terminal history with two fingers. Tap **Show helper keyboard** to get arrow keys, **Escape** and other keys that phone keyboards often leave out.
+
+<p>
+  <img src="images/mobile.png" width="260" alt="Phone board with search and Needs input">
+  <img src="images/mobile-inbox.png" width="260" alt="A pending Inbox question and reply options on a phone">
+  <img src="images/mobile-terminal.png" width="260" alt="Full-screen agent terminal with a helper keyboard on a phone">
+</p>
+
+## Review the patch
+
+Open **Diff**. The totals show additions, deletions and local changes against the base. Choose a file in the tree to jump to it. Mark it **Viewed** when you finish. If its content changes, it needs review again. Use the refresh button after the agent edits more files.
+
+![Diff showing a local cache lookup and its offline regression test](images/diff.png)
+
+Run the tests and use Git or your agent to commit, push or open a pull request. When you’re ready for review, choose the current status under the task title and select **In Review**. This changes the card on the board without closing the terminal.
+
+![The task status menu with In Progress selected and In Review available](images/task-status.png)
+
+Once you’re satisfied, choose **Done**. If the task still has a worktree, Kamacu asks about cleanup. Select **Keep worktree** if you need the files. Review the [cleanup options](settings.md#cleanup) before removing anything.
+
+### Check a linked pull request
+
+The **Export a route as GPX** card has a linked pull request. Select the PR number to open GitHub. Hover over the adjacent status icon or select it to inspect checks, human reviews and bot feedback in Kamacu. In this example the checks passed and a reviewer approved, but the bot still has two open findings.
+
+![Pull request overview showing passing checks, approval and two open bot findings](images/pull-request.png)
+
+## Review work across projects
+
+Choose **Workspace overview** in the sidebar. It brings together tasks in progress, tasks in review and incoming GitHub review requests. Click a project badge to focus on one repository, or use search and sort. A task’s status menu lets you move it without opening its terminal. **Undo** is available after a move.
+
+![Workspace overview across maps, routes and notes with GitHub review requests on the right](images/overview.png)
+
+On a [linked project](settings.md#github), select a PR in **Review** to open its own review worktree. **In Review** holds your task cards. **Review** holds incoming requests. Use the external link to visit GitHub. **Hide PR** clears a request from the default views without changing GitHub. To bring it back, choose **Hidden PRs → Restore PR** on the project board.
+
+## Handle repeated decisions
+
+Open **Automations**. Choose the board first, then select **Triage notifications** for incoming events or **Handle inbox messages** for replies. Start with a narrow rule and preview an example when available. Choose **Edit** to adjust or disable it. Review **Activity** here to see what happened to each message.
+
+![Automation rules with one enabled and one disabled example](images/automations.png)
+
+Reply automation needs a model and an enabled rule. Rules can send replies or take available actions on your behalf. Review [scope, permissions and examples](inbox.md#workflow-automations) before turning one on.
+
+## Look back at completed work
+
+Select **Activity** in the bottom bar. Choose a workspace or project and switch between **Week** and **Month**. Hover over a bar for daily counts. Review the cycle time and time spent in each stage, then open a completed task or follow a review link.
+
+![Activity chart with task and review totals, time statistics and completed work](images/activity.png)

@@ -32,7 +32,7 @@ export function InboxAgentSection() {
     <div className="space-y-3 rounded border p-3">
       <h3 className="text-sm font-medium">Inbox rules · revision {config.revision}</h3>
       <p className="text-xs text-muted-foreground">Specify the exact trigger, repository/project, relevant user, required evidence and response or action. Missing or ambiguous facts leave the message for you. Rules apply only to new publications; saving does not process your existing queue.</p>
-      {config.rules.length === 0 && <p className="text-xs text-muted-foreground">No rules yet. Examples: start a rereview only when you previously approved that PR; start a seqeralabs-renovate request in a named repository; approve a release request only for a named author and project.</p>}
+      {config.rules.length === 0 && <p className="text-xs text-muted-foreground">No rules yet. Try a narrow instruction such as “When asked which test suite to run on the Maps board, choose offline tests if available.”</p>}
       {config.rules.map((rule, i) => <div key={rule.id || `new-${i}`} className="space-y-2 rounded bg-muted/40 p-3">
         <div className="flex items-center justify-between gap-2">
           <label className="text-xs"><input type="checkbox" checked={rule.enabled} disabled={save.isPending} onChange={e => change({ ...config, rules: config.rules.map((r, j) => j === i ? { ...r, enabled: e.target.checked } : r) })} /> {rule.id || "New inbox rule"} · {rule.project_id ? `Board ${rule.project_id}` : "All boards"}</label>

@@ -5,7 +5,7 @@ export function cursorKey(direction: "A" | "B" | "C" | "D" | "H" | "F", applicat
 
 export const helperKeyRows = [
   [
-    { label: "Esc", name: "Escape", data: "\x1b" },
+    { label: "Escape", name: "Escape", data: "\x1b" },
     { label: "Tab", name: "Tab", data: "\t" },
     { label: "←", name: "Arrow left", cursor: "D" },
     { label: "↓", name: "Arrow down", cursor: "B" },
@@ -28,8 +28,8 @@ export const helperKeyRows = [
     { label: "Ctrl+W", name: "Ctrl+W: delete previous word", data: "\x17" },
     { label: "Home", name: "Home", cursor: "H" },
     { label: "End", name: "End", cursor: "F" },
-    { label: "PgUp", name: "Page up", data: "\x1b[5~" },
-    { label: "PgDn", name: "Page down", data: "\x1b[6~" },
-    { label: "Del", name: "Delete", data: "\x1b[3~" },
+    { label: "Page up", name: "Page up", data: "\x1b[5~" },
+    { label: "Page down", name: "Page down", data: "\x1b[6~" },
+    { label: "Delete", name: "Delete", data: "\x1b[3~" },
   ],
 ] as const;

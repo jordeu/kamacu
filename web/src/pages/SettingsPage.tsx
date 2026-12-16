@@ -1,5 +1,8 @@
-import { useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Bot, FolderGit2, GitPullRequest, MessageSquareText, Eraser } from "lucide-react";
+import { SettingsSearch } from "@/components/settings/SettingsSearch";
+import { GuideLink } from "@/components/shared/GuideLink";
+import { useLocation, useSearchParams } from "react-router";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -45,11 +48,11 @@ function withMono(text: string, tokens: string[]): ReactNode {
 
 const WORKTREE_HELP = `New task worktrees are created under this directory. Existing worktrees stay where they are.`;
 const SHELL_HELP = `Used when opening a new bash tab.`;
-const BRANCH_HELP = `Tokens: {slug}, {id}, {title}. Applied when a task is created — e.g. task/fix-login-42.`;
-const DONE_TTL_HELP = `Sessions of tasks left in Done are killed after this idle time. Use a duration like 24h or 90m; clear the field or enter never to disable. Worktrees are never removed.`;
-const GITHUB_INTEGRATION_HELP = `Show GitHub features across Kamacu. Turn off to hide all GitHub UI.`;
-const GITHUB_GH_MISSING_HELP = `Install the GitHub CLI (gh) before enabling GitHub integration.`;
-const PR_REVIEW_SEED_HELP = `Prefilled (not sent) into the agent when you Start a review. Use <n> for the PR number and <title> for the PR title. Leave blank to start with no prompt.`;
+const BRANCH_HELP = `Combine {slug}, {id} and {title} to name new branches. For example, task/fix-login-42.`;
+const DONE_TTL_HELP = `Stop idle sessions for completed tasks after a duration like 24h or 90m. Enter never to keep sessions open. This leaves worktrees in place.`;
+const GITHUB_INTEGRATION_HELP = `Run gh auth login on the Kamacu host to clone repositories, import issues and review pull requests.`;
+const GITHUB_GH_MISSING_HELP = `Install the GitHub CLI (gh), sign in with gh auth login and restart Kamacu to enable GitHub features.`;
+const PR_REVIEW_SEED_HELP = `Choose Agent actions → Send review prompt in the terminal to send this text. Use <n> for the PR number and <title> for the PR title. Leave blank to hide the action.`;
 
 /**
  * The GitHub integration on/off Switch (GHSET-01/GHSET-03). A Switch has no
@@ -67,13 +70,7 @@ const PR_REVIEW_SEED_HELP = `Prefilled (not sent) into the agent when you Start 
  * still-loading or errored status query is treated as "not available" so the
  * toggle never falsely shows on before availability is known.
  */
-function GithubSection({
-  enabled,
-  settings,
-}: {
-  enabled: boolean;
-  settings: Settings;
-}) {
+function GithubSection({ enabled, settings }: { enabled: boolean; settings: Settings }) {
   const save = useSaveSetting("github_integration");
   const [error, setError] = useState<string | null>(null);
   const { data: ghStatus } = useGithubStatus();
@@ -86,6 +83,7 @@ function GithubSection({
       <div className="flex items-center gap-2">
         <Switch
           id="github-integration"
+          disabled={save.isPending}
           aria-label={`GitHub integration`}
           checked={effectiveEnabled}
           onCheckedChange={(checked) => {
@@ -129,23 +127,62 @@ function GithubSection({
 }
 
 const SETTINGS_GROUPS = [
-  { id: "workspace", label: "Workspace", description: "Choose where tasks run and how shells and branches are created." },
-  { id: "agents", label: "Agents", description: "Configure coding agents, integrations, and Kamacu automation." },
-  { id: "prompts", label: "Prompts", description: "Manage reusable prompts for your tasks." },
-  { id: "github", label: "GitHub", description: "Manage GitHub integration, review prompts, and notification sources." },
-  { id: "cleanup", label: "Cleanup", description: "Control idle sessions and clean up task worktrees." },
+  {
+    id: "workspace",
+    icon: FolderGit2,
+    label: "Workspace",
+    description: "Choose where tasks run and how shells and branches are created.",
+  },
+  {
+    id: "agents",
+    icon: Bot,
+    label: "Agents",
+    description: "Configure coding agents, integrations, and Kamacu automation.",
+  },
+  {
+    id: "prompts",
+    icon: MessageSquareText,
+    label: "Prompts",
+    description: "Manage reusable prompts for your tasks.",
+  },
+  {
+    id: "github",
+    icon: GitPullRequest,
+    label: "GitHub",
+    description: "Manage GitHub integration, review prompts, and notification sources.",
+  },
+  {
+    id: "cleanup",
+    icon: Eraser,
+    label: "Cleanup",
+    description: "Control idle sessions and clean up task worktrees.",
+  },
 ] as const;
 
 export default function SettingsPage() {
   const { data: settings, isLoading, isError, refetch } = useSettings();
   const [params, setParams] = useSearchParams();
+  const { key: locationKey } = useLocation();
   const requestedGroup = params.get("section") === "monitoring" ? "agents" : params.get("section");
-  const activeGroup = SETTINGS_GROUPS.find(group => group.id === requestedGroup)?.id ?? "workspace";
+  const activeGroup = SETTINGS_GROUPS.find((group) => group.id === requestedGroup)?.id ?? "workspace";
 
-  function selectGroup(value: string) {
-    setParams(previous => {
+  const scroll = useRef<HTMLDivElement>(null);
+  const destination = useRef<string | null>(null);
+  useEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = 0;
+    if (destination.current) {
+      const element = document.getElementById(destination.current);
+      destination.current = null;
+      element?.focus({ preventScroll: true });
+      element?.scrollIntoView({ block: "nearest" });
+    }
+  }, [locationKey]);
+
+  function selectGroup(value: string, agent?: string) {
+    setParams((previous) => {
       const next = new URLSearchParams(previous);
       next.set("section", value);
+      if (agent) next.set("agent", agent);
       return next;
     });
   }
@@ -163,13 +200,25 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="h-full overflow-y-auto p-4">
-      <div className={`mx-auto w-full ${activeGroup === "agents" ? "max-w-5xl" : "max-w-[640px]"}`}>
-        <h1 className="text-base font-medium">{`Settings`}</h1>
-        {/* SET-03 stated once for the whole page, never per field. */}
-        <p className="mt-1 text-xs text-muted-foreground">
-          {`Inline fields save when you leave them; switches and menus save immediately. Use the save controls in dialogs. Monitoring changes apply immediately; session and worktree defaults apply to new sessions and worktrees.`}
-        </p>
+    <div ref={scroll} className="h-full overflow-y-auto p-4 md:p-7">
+      <div className="mx-auto w-full max-w-5xl">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="flex-1 basis-72">
+            <div className="flex flex-wrap items-center gap-x-4">
+              <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+              <GuideLink guide="settings" />
+            </div>
+            <p className="mt-2 max-w-lg text-sm leading-relaxed text-muted-foreground">
+              Text fields save when you leave them. Switches apply immediately. Use Save where shown.
+            </p>
+          </div>
+          <SettingsSearch
+            onSelect={(section, agent, target) => {
+              destination.current = target ?? "settings-content";
+              selectGroup(section, agent);
+            }}
+          />
+        </div>
         {isLoading || !settings ? (
           <div className="mt-6 flex flex-col gap-6">
             {[0, 1, 2, 3].map((i) => (
@@ -180,88 +229,144 @@ export default function SettingsPage() {
             ))}
           </div>
         ) : (
-          <Tabs value={activeGroup} onValueChange={selectGroup} activationMode="manual" className="mt-6 gap-6">
-            <TabsList aria-label="Settings categories" className="sticky top-0 z-10 h-auto! w-full flex-wrap justify-start gap-1 border bg-background shadow-sm">
-              {SETTINGS_GROUPS.map(group => (
-                <TabsTrigger key={group.id} value={group.id} className="min-h-9 px-3">
+          <Tabs
+            value={activeGroup}
+            onValueChange={selectGroup}
+            activationMode="manual"
+            className="mt-6 gap-5"
+          >
+            <TabsList
+              aria-label="Settings categories"
+              className="sticky -top-4 z-10 h-auto! w-full flex-wrap justify-start gap-1 border bg-sidebar p-1 shadow-sm md:-top-7"
+            >
+              {SETTINGS_GROUPS.map((group) => (
+                <TabsTrigger
+                  key={group.id}
+                  value={group.id}
+                  className="min-h-10 px-2 dark:data-active:bg-accent dark:data-active:text-primary"
+                >
+                  <group.icon className="hidden sm:block" aria-hidden="true" />
                   {group.label}
                 </TabsTrigger>
               ))}
             </TabsList>
-            {/* Keep panels mounted so drafts and save feedback survive tab changes. */}
-            <TabsContent value="workspace" forceMount hidden={activeGroup !== "workspace"} className="space-y-6">
-              <p className="text-sm text-muted-foreground">{SETTINGS_GROUPS.find(group => group.id === "workspace")?.description}</p>
-              <BrowserNotificationsSection settings={settings} />
-              <TelegramSection active={activeGroup === "workspace"} />
-              <section className="flex flex-col gap-3">
-                <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{`Worktrees`}</h2>
-                <SettingsField
-                  settingKey="worktree_base"
-                  label={`Worktree base directory`}
-                  entry={settings.worktree_base}
-                  mono
-                  help={WORKTREE_HELP}
+            <div id="settings-content" tabIndex={-1} className="min-w-0 scroll-mt-28 outline-none">
+              {/* Keep panels mounted so drafts and save feedback survive tab changes. */}
+              <TabsContent
+                value="workspace"
+                forceMount
+                hidden={activeGroup !== "workspace"}
+                className="space-y-6"
+              >
+                <div className="@container">
+                  <div className="grid items-start gap-5 @3xl:grid-cols-2">
+                    <section
+                      id="execution"
+                      tabIndex={-1}
+                      className="grid min-w-0 scroll-mt-28 gap-5 rounded-xl border bg-card/60 p-5"
+                    >
+                      <div>
+                        <h2 className="text-lg font-semibold">Task defaults</h2>
+                        <p className="mt-1 text-sm text-muted-foreground">
+                          These settings apply to new worktrees and shell tabs across projects.
+                        </p>
+                      </div>
+                      <SettingsField
+                        settingKey="worktree_base"
+                        label={`Worktree base directory`}
+                        entry={settings.worktree_base}
+                        mono
+                        help={WORKTREE_HELP}
+                      />
+                      {/* Dropdown options come from entry.options in the API payload —
+                        never a frontend constant (the SHELL-02 seam). */}
+                      <SettingsField
+                        settingKey="shell"
+                        label={`Shell`}
+                        entry={settings.shell}
+                        control="select"
+                        help={SHELL_HELP}
+                      />
+                      <SettingsField
+                        settingKey="branch_template"
+                        label={`Branch name template`}
+                        entry={settings.branch_template}
+                        mono
+                        help={withMono(BRANCH_HELP, [`{slug}`, `{id}`, `{title}`, `task/fix-login-42`])}
+                      />
+                    </section>
+                    <div
+                      id="delivery"
+                      tabIndex={-1}
+                      className="grid min-w-0 scroll-mt-28 gap-5 rounded-xl border bg-card/60 p-5"
+                    >
+                      <h2 className="text-lg font-semibold">Inbox delivery</h2>
+                      <BrowserNotificationsSection settings={settings} />
+                      <div className="border-t pt-5">
+                        <TelegramSection active={activeGroup === "workspace"} />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </TabsContent>
+              <TabsContent
+                value="agents"
+                forceMount
+                hidden={activeGroup !== "agents"}
+                className="space-y-6"
+              >
+                <AgentSettings active={activeGroup === "agents"} />
+              </TabsContent>
+              <TabsContent
+                value="prompts"
+                forceMount
+                hidden={activeGroup !== "prompts"}
+                className="space-y-6 rounded-xl border bg-card/50 p-5"
+              >
+                <p className="text-sm text-muted-foreground">
+                  {SETTINGS_GROUPS.find((group) => group.id === "prompts")?.description}
+                </p>
+                <CustomPromptsSection settings={settings} />
+              </TabsContent>
+              <TabsContent
+                value="github"
+                forceMount
+                hidden={activeGroup !== "github"}
+                className="space-y-6 rounded-xl border bg-card/50 p-5"
+              >
+                <p className="text-sm text-muted-foreground">
+                  {SETTINGS_GROUPS.find((group) => group.id === "github")?.description}
+                </p>
+                <GithubSection
+                  enabled={settings.github_integration?.value === "on"}
+                  settings={settings}
                 />
-              </section>
-              <section className="flex flex-col gap-3">
-                <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{`Bash tabs`}</h2>
-                {/* Dropdown options come from entry.options in the API payload —
-                    never a frontend constant (the SHELL-02 seam). */}
-                <SettingsField
-                  settingKey="shell"
-                  label={`Shell`}
-                  entry={settings.shell}
-                  control="select"
-                  help={SHELL_HELP}
-                />
-              </section>
-              <section className="flex flex-col gap-3">
-                <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{`Branches`}</h2>
-                <SettingsField
-                  settingKey="branch_template"
-                  label={`Branch name template`}
-                  entry={settings.branch_template}
-                  mono
-                  help={withMono(BRANCH_HELP, [
-                    `{slug}`,
-                    `{id}`,
-                    `{title}`,
-                    `task/fix-login-42`,
-                  ])}
-                />
-              </section>
-            </TabsContent>
-            <TabsContent value="agents" forceMount hidden={activeGroup !== "agents"} className="space-y-6">
-              <AgentSettings active={activeGroup === "agents"} />
-            </TabsContent>
-            <TabsContent value="prompts" forceMount hidden={activeGroup !== "prompts"} className="space-y-6">
-              <p className="text-sm text-muted-foreground">{SETTINGS_GROUPS.find(group => group.id === "prompts")?.description}</p>
-              <CustomPromptsSection settings={settings} />
-            </TabsContent>
-            <TabsContent value="github" forceMount hidden={activeGroup !== "github"} className="space-y-6">
-              <p className="text-sm text-muted-foreground">{SETTINGS_GROUPS.find(group => group.id === "github")?.description}</p>
-              <GithubSection
-                enabled={settings.github_integration?.value === "on"}
-                settings={settings}
-              />
-              <NotificationsSection settings={settings} />
-            </TabsContent>
-            <TabsContent value="cleanup" forceMount hidden={activeGroup !== "cleanup"} className="space-y-6">
-              <p className="text-sm text-muted-foreground">{SETTINGS_GROUPS.find(group => group.id === "cleanup")?.description}</p>
-              <section className="flex flex-col gap-3">
-                <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{`Cleanup`}</h2>
-                {/* REAP-01/D-91: read-at-use TTL; "never"/empty/0 disable reaping
+                <NotificationsSection settings={settings} />
+              </TabsContent>
+              <TabsContent
+                value="cleanup"
+                forceMount
+                hidden={activeGroup !== "cleanup"}
+                className="space-y-6 rounded-xl border bg-card/50 p-5"
+              >
+                <p className="text-sm text-muted-foreground">
+                  {SETTINGS_GROUPS.find((group) => group.id === "cleanup")?.description}
+                </p>
+                <section className="flex flex-col gap-3">
+                  <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{`Cleanup`}</h2>
+                  {/* REAP-01/D-91: read-at-use TTL; "never"/empty/0 disable reaping
                     (the disable copy here mirrors ParseDoneSessionTTL semantics). */}
-                <SettingsField
-                  settingKey="done_session_ttl"
-                  label={`Done session TTL`}
-                  entry={settings.done_session_ttl}
-                  mono
-                  help={DONE_TTL_HELP}
-                />
-              </section>
-              <WorktreeCleanupSection />
-            </TabsContent>
+                  <SettingsField
+                    settingKey="done_session_ttl"
+                    label="Done session timeout"
+                    entry={settings.done_session_ttl}
+                    mono
+                    help={DONE_TTL_HELP}
+                  />
+                </section>
+                <WorktreeCleanupSection />
+              </TabsContent>
+            </div>
           </Tabs>
         )}
       </div>

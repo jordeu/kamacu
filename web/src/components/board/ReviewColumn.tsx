@@ -8,7 +8,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { formatAgo } from "@/lib/time";
+import { formatDateTime } from "@/lib/time";
 import { useProjects } from "@/api/queries";
 import { useSettings } from "@/api/settings";
 import {
@@ -88,7 +88,7 @@ function ReviewColumnInner({ projectId }: { projectId: number }) {
         role="button"
         aria-label={`Expand review column (${count ?? 0} PRs)`}
         onClick={toggle}
-        className="flex w-10 shrink-0 flex-col items-center gap-2 rounded-md bg-[#101013] p-2"
+        className="flex w-10 shrink-0 flex-col items-center gap-2 rounded-md bg-sidebar p-2"
       >
         <Button
           variant="ghost"
@@ -118,7 +118,7 @@ function ReviewColumnInner({ projectId }: { projectId: number }) {
   // droppable ring (this is NOT a droppable). ---
   return (
     <div className="flex min-h-0 w-[calc(100vw-3rem)] min-w-0 shrink-0 snap-start md:w-auto md:min-w-[260px] md:flex-1 flex-col">
-      <div className="flex items-baseline gap-2 px-3 pb-2">
+      <div className="flex items-center gap-2 px-2 pb-2">
         <Button
           variant="ghost"
           size="icon-sm"
@@ -129,7 +129,7 @@ function ReviewColumnInner({ projectId }: { projectId: number }) {
         >
           <ChevronDown className="size-3.5" />
         </Button>
-        <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <span className="text-sm font-semibold">
           Review
         </span>
         <span className="text-xs font-medium text-muted-foreground">
@@ -159,7 +159,7 @@ function ReviewColumnInner({ projectId }: { projectId: number }) {
           </SelectContent>
         </Select>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto rounded-md bg-[#101013] p-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto rounded-xl border border-white/5 bg-sidebar p-2">
         <ReviewStates
           data={data}
           prs={prs}
@@ -201,13 +201,10 @@ function ReviewStates({
     );
   }
 
-  // Hoisted to clear the carried Date.now()-in-render advisory (D-50, non-blocking).
-  const now = Date.now();
-
   const stale = data.stale === true;
   const staleFooter = stale ? (
     <div className="text-xs text-amber-400">
-      error · {formatAgo(data.fetchedAt, now)} old
+      Couldn’t refresh.{data.fetchedAt && ` Last updated ${formatDateTime(data.fetchedAt)}.`}
     </div>
   ) : null;
 
