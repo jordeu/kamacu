@@ -17,20 +17,21 @@ to step 6 with its task ID.
 
    If you get `kamacu bridge: response exceeds 1048576 bytes`, search that
    board directly. Until `list_tasks` supports filtering, use this fallback
-   with the project ID and distinctive search terms:
+   with the project ID and one or more distinctive literal search terms.
 
    ```bash
    set -o pipefail
    curl -fsS "$KAMACU_HOOK_BASE/api/projects/<id>/tasks" |
-     jq -r --arg pattern '<keyword1>|<keyword2>' '
-       .[] | select((.title + " " + (.description // "")) | test($pattern; "i"))
-       | "\(.id) \(.status) \(.title)"'
+     jq -r --args '
+       .[] | (.title + " " + (.description // "") | ascii_downcase) as $text
+       | select(any($ARGS.positional[] | ascii_downcase; . as $term | $text | contains($term)))
+       | "\(.id) \(.status) \(.title)"' '<keyword1>' '<keyword2>'
    ```
 
    Inspect likely matches with `get_task`. If the check fails, report it
    and stop before creating a task. If an open task already covers the work,
-   point the user to it. If a completed task is related, mention it in the
-   new description and explain what remains.
+   point the user to it and skip creation for that work. If a completed task
+   is related, mention it in the new description and explain what remains.
 3. Write a short imperative title and a description that another agent can
    use without this conversation. Include the problem, relevant files or
    links, and observable completion criteria. Include scope limits the user
