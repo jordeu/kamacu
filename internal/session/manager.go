@@ -15,6 +15,7 @@ import (
 
 	"kamacu/internal/observation"
 	"kamacu/internal/pi"
+	"kamacu/internal/projectcontext"
 
 	"github.com/armon/circbuf"
 	"github.com/creack/pty"
@@ -208,6 +209,7 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 
 	var cmd *exec.Cmd
 	var claudeSessionID, contextDir string
+	var cleanupPlugin func()
 	var tc *tmux.Client // non-nil only on the tmux spawn branch
 	if kind == KindAgent {
 		m.mu.Lock()
@@ -353,8 +355,17 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 			}
 		}
 		if isClaude {
-			if hasClaudeSkills(contextDir) {
-				cmd.Args = append(cmd.Args, "--plugin-dir", contextDir)
+			plugin, cleanup, err := projectcontext.ClaudePlugin(contextDir)
+			if err != nil {
+				slog.Warn("Claude skill discovery unavailable", "task", opts.TaskID, "error", err)
+			} else if plugin != "" {
+				cmd.Args = append(cmd.Args, "--plugin-dir", plugin)
+				cleanupPlugin = cleanup
+				defer func() {
+					if resultErr != nil {
+						cleanup()
+					}
+				}()
 			}
 			cmd.Args = append(cmd.Args, opts.ExtraArgs...)
 		}
@@ -504,7 +515,12 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 		s.killer = func() error { return tc.KillSession(context.Background(), opts.TmuxName) }
 	}
 
-	s.onExit = m.notifyChange
+	s.onExit = func() {
+		if cleanupPlugin != nil {
+			cleanupPlugin()
+		}
+		m.notifyChange()
+	}
 	m.mu.Lock()
 	m.sessions[s.id] = s
 	m.notifyChangeLocked()

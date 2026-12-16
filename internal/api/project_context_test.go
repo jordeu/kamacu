@@ -62,9 +62,14 @@ func TestProjectContextOnStartAndResume(t *testing.T) {
 	const script = `#!/bin/sh
 set -eu
 test "$3" = --plugin-dir
-test "$4" = "$KAMACU_PROJECT_CONTEXT"
+test "$(basename "$4")" = context
+test ! -e "$4/memory"
+if test -e "$KAMACU_PROJECT_CONTEXT/skills/selected/SKILL.md"; then
+	test ! -e "$4/skills/selected"
+fi
 for skill in find-project new-task; do
 	test -s "$KAMACU_PROJECT_CONTEXT/skills/$skill/SKILL.md"
+	test "$4/skills/$skill/SKILL.md" -ef "$KAMACU_PROJECT_CONTEXT/skills/$skill/SKILL.md"
 done
 cat "$KAMACU_PROJECT_CONTEXT/memory/project.md" > "$FAKE_CLAUDE_ARGS_FILE"
 exec sleep 60

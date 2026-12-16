@@ -110,18 +110,22 @@ receive no context variable.
 
 ### Claude Code skill discovery
 
-On Start and Resume, Kamacu passes the task folder to Claude Code as a
-[session plugin](https://code.claude.com/docs/en/plugins) with `--plugin-dir`.
-Claude can match later prompts against the selected skill names and descriptions,
-including after `/compact`. It loads a skill’s instructions when invoked. For
-example, you can invoke a selected `task-status` skill as `/context:task-status`.
-This uses the existing skill links and writes nothing to the worktree.
+On Start and Resume, Kamacu gives Claude Code a private
+[session plugin](https://code.claude.com/docs/en/plugins) via `--plugin-dir`.
+The plugin links to selected skills with an explicit, nonempty `description`
+in their YAML front matter. Claude can match later prompts against the skill
+names and descriptions, including after `/compact`. It loads instructions on
+invocation. For example, you can invoke a selected `task-status` skill as
+`/context:task-status`.
 
-Kamacu skips the plugin for empty skill lists or if the task folder contains
-anything besides the generated `memory/` and `skills/` directories. This avoids
-loading unrelated plugin components such as hooks. The project context
-instructions still apply. Codex, OpenCode and Pi continue to discover skills
-through those instructions.
+[Claude can use the first body line](https://code.claude.com/docs/en/skills)
+when a description is missing. To keep body text out of the list, skills without
+usable descriptions remain available through `KAMACU_PROJECT_CONTEXT` only.
+The plugin contains no memories or hooks. Kamacu removes the temporary links
+when the session exits and writes nothing to the worktree.
+
+Codex, OpenCode and Pi continue to discover skills through the project context
+instructions.
 
 ### Bundled skills and upgrades
 

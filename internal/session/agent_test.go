@@ -323,25 +323,37 @@ func TestSpawnAgentInjectsMCPEnv(t *testing.T) {
 	}
 }
 
-func TestHasClaudeSkills(t *testing.T) {
+func TestClaudePluginCleanup(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("TMPDIR", root)
 	dir := t.TempDir()
-	skills := filepath.Join(dir, "skills")
-	if err := os.Mkdir(skills, 0700); err != nil {
+	skill := filepath.Join(dir, "skills", "selected")
+	if err := os.MkdirAll(skill, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if hasClaudeSkills(dir) {
-		t.Fatal("empty selection should not load a plugin")
-	}
-	if err := os.Symlink(t.TempDir(), filepath.Join(skills, "selected")); err != nil {
+	if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("---\ndescription: test\n---\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if !hasClaudeSkills(dir) {
-		t.Fatal("expected linked skill to enable plugin")
-	}
-	if err := os.Mkdir(filepath.Join(dir, "hooks"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if hasClaudeSkills(dir) {
-		t.Fatal("unexpected plugin components should prevent plugin loading")
+	m := NewManager()
+	for _, bin := range []string{"/bin/true", filepath.Join(dir, "missing")} {
+		cfg := testAgentConfig(bin)
+		cfg.ProjectContext = func(int64, string) (string, error) { return dir, nil }
+		m.SetAgentConfig(cfg)
+		s, err := m.Spawn(SpawnOpts{Kind: KindAgent, Cwd: dir, TaskID: 1, ProjectID: 1})
+		if bin == "/bin/true" {
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-s.Done():
+			case <-time.After(5 * time.Second):
+				t.Fatal("agent did not exit")
+			}
+		} else if err == nil {
+			t.Fatal("missing binary started")
+		}
+		if paths, err := filepath.Glob(filepath.Join(root, "kamacu-claude-*")); err != nil || len(paths) != 0 {
+			t.Fatalf("leftover plugins after %s: %v, %v", bin, paths, err)
+		}
 	}
 }
