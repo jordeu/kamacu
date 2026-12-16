@@ -218,61 +218,6 @@ func provisionWorktree(ctx context.Context, db *sql.DB, wt *worktree.Service, ta
 	return "", "", err
 }
 
-// list handles GET /api/tasks, optionally filtered by workspace_id and repeated
-// status parameters. Without filters it remains the unscoped manual task list
-// used by MCP. PR review workspaces are always excluded.
-func (h *taskHandlers) list(w http.ResponseWriter, r *http.Request) {
-	// GHREV-04: the unscoped list is MANUAL tasks only — PR reviews
-	// (source='github_pr') own a worktree/agent/diff but never render as cards.
-	query := `SELECT ` + taskColumns + ` FROM tasks WHERE source = 'manual'`
-	var args []any
-	if raw := r.URL.Query().Get("workspace_id"); raw != "" {
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || id <= 0 {
-			writeError(w, http.StatusBadRequest, "invalid workspace_id")
-			return
-		}
-		query += ` AND project_id IN (SELECT id FROM projects WHERE workspace_id = ?)`
-		args = append(args, id)
-	}
-	if statuses := r.URL.Query()["status"]; len(statuses) > 0 {
-		placeholders := make([]string, 0, len(statuses))
-		for _, status := range statuses {
-			if !validStatuses[status] {
-				writeError(w, http.StatusBadRequest, "invalid status")
-				return
-			}
-			placeholders = append(placeholders, "?")
-			args = append(args, status)
-		}
-		query += ` AND status IN (` + strings.Join(placeholders, ",") + `)`
-	}
-	rows, err := h.db.QueryContext(r.Context(), query+` ORDER BY status, position ASC`, args...)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	defer rows.Close()
-	tasks := []Task{}
-	for rows.Next() {
-		t, err := scanTask(rows)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		tasks = append(tasks, t)
-	}
-	if err := rows.Err(); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := h.attachPRLinks(r.Context(), tasks); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, tasks)
-}
-
 // listByProject handles GET /api/projects/{id}/tasks — the board fetch.
 func (h *taskHandlers) listByProject(w http.ResponseWriter, r *http.Request) {
 	pid, ok := pathID(w, r)
@@ -288,25 +233,132 @@ func (h *taskHandlers) listByProject(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	// GHREV-04: the board lists MANUAL tasks only — PR reviews
-	// (source='github_pr') own a worktree/agent/diff but never render as cards.
-	rows, err := h.db.Query(`SELECT `+taskColumns+` FROM tasks WHERE project_id = ? AND source = 'manual' ORDER BY status, position ASC`, pid)
+	h.listTasks(w, r, &pid)
+}
+
+// list handles GET /api/tasks across projects.
+func (h *taskHandlers) list(w http.ResponseWriter, r *http.Request) {
+	h.listTasks(w, r, nil)
+}
+
+type compactTask struct {
+	ID        int64  `json:"id"`
+	ProjectID int64  `json:"project_id"`
+	Title     string `json:"title"`
+	Status    string `json:"status"`
+}
+
+func (h *taskHandlers) listTasks(w http.ResponseWriter, r *http.Request, projectID *int64) {
+	params := r.URL.Query()
+	compact := false
+	if params.Has("compact") {
+		var err error
+		compact, err = strconv.ParseBool(params.Get("compact"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid compact")
+			return
+		}
+	}
+	limit, offset := 0, 0
+	if params.Has("limit") {
+		var err error
+		limit, err = strconv.Atoi(params.Get("limit"))
+		if err != nil || limit <= 0 {
+			writeError(w, http.StatusBadRequest, "limit must be a positive integer")
+			return
+		}
+	}
+	if params.Has("offset") {
+		var err error
+		offset, err = strconv.Atoi(params.Get("offset"))
+		if err != nil || offset < 0 {
+			writeError(w, http.StatusBadRequest, "offset must be a non-negative integer")
+			return
+		}
+	}
+
+	needle := strings.ToLower(params.Get("query"))
+	columns := taskColumns
+	if compact {
+		columns = "id, project_id, title, status, ''"
+		if needle != "" {
+			columns = "id, project_id, title, status, description"
+		}
+	}
+	query := `SELECT ` + columns + ` FROM tasks WHERE source = 'manual'`
+	var args []any
+	if projectID != nil {
+		query += " AND project_id = ?"
+		args = append(args, *projectID)
+	} else if raw := params.Get("workspace_id"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid workspace_id")
+			return
+		}
+		query += ` AND project_id IN (SELECT id FROM projects WHERE workspace_id = ?)`
+		args = append(args, id)
+	}
+	if statuses := params["status"]; len(statuses) > 0 {
+		placeholders := make([]string, 0, len(statuses))
+		for _, status := range statuses {
+			if !validStatuses[status] {
+				writeError(w, http.StatusBadRequest, "invalid status")
+				return
+			}
+			placeholders = append(placeholders, "?")
+			args = append(args, status)
+		}
+		query += ` AND status IN (` + strings.Join(placeholders, ",") + `)`
+	}
+	rows, err := h.db.QueryContext(r.Context(), query+` ORDER BY status, position, id`, args...)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	defer rows.Close()
 	tasks := []Task{}
+	summaries := []compactTask{}
 	for rows.Next() {
-		t, err := scanTask(rows)
+		var t Task
+		if compact {
+			err = rows.Scan(&t.ID, &t.ProjectID, &t.Title, &t.Status, &t.Description)
+		} else {
+			t, err = scanTask(rows)
+		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		tasks = append(tasks, t)
+		// SQLite lower() only folds ASCII. Match literal Unicode text before
+		// counting the page, including description hits in compact results.
+		if needle != "" && !strings.Contains(strings.ToLower(t.Title), needle) &&
+			!strings.Contains(strings.ToLower(t.Description), needle) {
+			continue
+		}
+		if offset > 0 {
+			offset--
+			continue
+		}
+		if compact {
+			summaries = append(summaries, compactTask{t.ID, t.ProjectID, t.Title, t.Status})
+		} else {
+			tasks = append(tasks, t)
+		}
+		if limit > 0 && len(tasks)+len(summaries) == limit {
+			break
+		}
+	}
+	if err := rows.Close(); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	if err := rows.Err(); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if compact {
+		writeJSON(w, http.StatusOK, summaries)
 		return
 	}
 	if err := h.attachPRLinks(r.Context(), tasks); err != nil {

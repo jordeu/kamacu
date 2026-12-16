@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +22,8 @@ const defaultBase = "http://127.0.0.1:7333"
 // bounds a runaway Kamacu server's response so a tool handler can't OOM the
 // subcommand. Bumpable in one line if a Phase 07+ tool returns more.
 const maxBodyBytes = 1 << 20
+
+var errResponseTooLarge = errors.New("kamacu bridge: response exceeds")
 
 // bridge is the per-process HTTP client the MCP tool handlers use to call the
 // running Kamacu HTTP API. The bridge is plain HTTP (not WS) in Phase 06; all
@@ -109,7 +112,7 @@ func (b *bridge) call(ctx context.Context, method, path string, body io.Reader) 
 		return nil, fmt.Errorf("kamacu %s %s: read body: %w", method, path, err)
 	}
 	if int64(len(respBody)) > limit {
-		return nil, fmt.Errorf("kamacu bridge: response exceeds %d bytes", limit)
+		return nil, fmt.Errorf("%w %d bytes", errResponseTooLarge, limit)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("kamacu %s %s: HTTP %d: %s", method, path, resp.StatusCode, string(respBody))

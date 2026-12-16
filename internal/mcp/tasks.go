@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strconv"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -48,7 +51,7 @@ func registerTaskTools(s *mcp.Server, b *bridge) {
 	s.AddTool(
 		&mcp.Tool{
 			Name:        "list_tasks",
-			Description: "List tasks on the Kamacu board. Returns the raw JSON array from GET /api/tasks (all manual tasks across all projects) when project_id is omitted, or GET /api/projects/{id}/tasks (the board fetch for that project) when project_id is supplied. Ordered by status then position ASC.",
+			Description: "List manual board tasks ordered by status, position, then id. Before creating a task, check for duplicates in one call with project_id, query (a distinctive phrase from the issue), and compact=true. Searches titles and descriptions across all statuses by default. Use limit and offset to page through matches.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -56,6 +59,15 @@ func registerTaskTools(s *mcp.Server, b *bridge) {
 						"type":        "integer",
 						"description": "Optional project id. When supplied, lists tasks for that project via GET /api/projects/{id}/tasks. When omitted, lists all manual tasks across all projects via GET /api/tasks.",
 					},
+					"status": map[string]any{
+						"type": "array", "minItems": 1,
+						"items":       map[string]any{"type": "string", "enum": []string{"todo", "in_progress", "in_review", "done"}},
+						"description": "Include tasks with any of these statuses.",
+					},
+					"query":   map[string]any{"type": "string", "description": "Case-insensitive literal substring of the title or description."},
+					"compact": map[string]any{"type": "boolean", "description": "Return only id, project_id, title and status."},
+					"limit":   map[string]any{"type": "integer", "minimum": 1, "description": "Maximum number of matches to return."},
+					"offset":  map[string]any{"type": "integer", "minimum": 0, "description": "Number of matches to skip."},
 				},
 			},
 		},
@@ -201,7 +213,12 @@ func registerTaskTools(s *mcp.Server, b *bridge) {
 // handling half to bridge.call.
 func (b *bridge) listTasks(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var args struct {
-		ProjectID *int64 `json:"project_id"`
+		ProjectID *int64   `json:"project_id"`
+		Status    []string `json:"status"`
+		Query     string   `json:"query"`
+		Compact   bool     `json:"compact"`
+		Limit     *int     `json:"limit"`
+		Offset    *int     `json:"offset"`
 	}
 	// Only unmarshal when there are arguments — an empty/nil Arguments slice
 	// would error on json.Unmarshal, but the MCP SDK may deliver a request
@@ -211,10 +228,37 @@ func (b *bridge) listTasks(ctx context.Context, req *mcp.CallToolRequest) (*mcp.
 			return nil, fmt.Errorf("list_tasks: invalid arguments: %w", err)
 		}
 	}
+	path := "/api/tasks"
 	if args.ProjectID != nil {
-		return b.call(ctx, http.MethodGet, fmt.Sprintf("/api/projects/%d/tasks", *args.ProjectID), nil)
+		path = fmt.Sprintf("/api/projects/%d/tasks", *args.ProjectID)
 	}
-	return b.call(ctx, http.MethodGet, "/api/tasks", nil)
+	params := url.Values{}
+	for _, status := range args.Status {
+		params.Add("status", status)
+	}
+	if args.Query != "" {
+		params.Set("query", args.Query)
+	}
+	if args.Compact {
+		params.Set("compact", "true")
+	}
+	if args.Limit != nil {
+		params.Set("limit", strconv.Itoa(*args.Limit))
+	}
+	if args.Offset != nil {
+		params.Set("offset", strconv.Itoa(*args.Offset))
+	}
+	if len(params) > 0 {
+		path += "?" + params.Encode()
+	}
+	result, err := b.call(ctx, http.MethodGet, path, nil)
+	if errors.Is(err, errResponseTooLarge) {
+		return &mcp.CallToolResult{
+			IsError: true,
+			Content: []mcp.Content{&mcp.TextContent{Text: "Too many task details to return. Retry with compact=true, narrow by project_id, query or status, or page with limit and offset."}},
+		}, nil
+	}
+	return result, err
 }
 
 // getTask is the body of the get_task tool handler (MCPTASK-02). It calls
