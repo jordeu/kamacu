@@ -70,6 +70,7 @@ const assert = require('node:assert/strict');
       else if (url.pathname === '/api/workspaces') data = [{ id: 1, name: 'Work' }];
       else if (url.pathname === '/api/notifications/status') data = { pending_count: 0, processing: null };
       else if (url.pathname === '/api/notifications/rules') data = [{ id: 'rules', revision: 1, status: 'active', rules: [] }];
+      else if (url.pathname === '/api/inbox-agent/config') data = { profile_id: null, revision: 1, rules: [], context_bytes: 1500000, output_tokens: 4000, timeout_seconds: 300 };
       else if (url.pathname === '/api/worktrees') data = { counts: { total: 0, orphaned: 0 }, projects: [] };
       else if (url.pathname === '/api/monitor') data = { profiles: [], default_profile_id: null, workspaces: [], usage: {} };
       await route.fulfill({ json: data ?? {} });

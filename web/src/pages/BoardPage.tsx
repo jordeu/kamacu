@@ -1,4 +1,4 @@
-import { ChevronDown, ExternalLink } from "lucide-react";
+import { ChevronDown, ExternalLink, Plus } from "lucide-react";
 import { useSettings } from "@/api/settings";
 import {
   DropdownMenu,
@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAgents, useProjects, useTasks } from "@/api/queries";
 import { STATUSES } from "@/api/types";
-import { Board } from "@/components/board/Board";
+import { ProjectTasks } from "@/components/board/ProjectTasks";
 import { NewTaskDialog } from "@/components/board/NewTaskDialog";
 import { QuotaIndicator } from "@/components/quota/QuotaIndicator";
 
@@ -80,7 +80,7 @@ export default function BoardPage() {
     <div className="flex h-full flex-col">
       <header className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 md:px-6 md:py-4">
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <h1 className="truncate text-base font-medium">{project?.name ?? ""}</h1>
+          <h1 className="truncate text-lg font-semibold tracking-tight md:text-xl">{project?.name ?? ""}</h1>
           {project?.github_repo && (
             <Button
               asChild
@@ -102,13 +102,13 @@ export default function BoardPage() {
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 md:gap-3">
           {isClaudeAgent ? <QuotaIndicator /> : null}
-          {/* The only inverted high-contrast element on the page (UI-SPEC focal point). */}
           <div className="flex">
             <Button
               className={githubEnabled ? "rounded-r-none" : undefined}
+              aria-keyshortcuts="n"
               onClick={() => setDialogOpen(true)}
             >
-              New task
+              <Plus /> New task <kbd aria-hidden="true" className="ml-1 hidden rounded border border-current/25 px-1 text-xs lg:inline">N</kbd>
             </Button>
             {githubEnabled && (
               <DropdownMenu>
@@ -151,7 +151,7 @@ export default function BoardPage() {
           {STATUSES.map((status) => (
             <div
               key={status}
-              className="flex w-[calc(100vw-3rem)] min-w-0 shrink-0 flex-col gap-2 md:w-auto md:min-w-[260px] md:flex-1 rounded-md bg-[#101013] p-3"
+              className="flex w-[calc(100vw-3rem)] min-w-0 shrink-0 flex-col gap-2 md:w-auto md:min-w-[260px] md:flex-1 rounded-xl border border-white/5 bg-sidebar p-2"
             >
               <Skeleton className="h-14 w-full" />
               <Skeleton className="h-14 w-full" />
@@ -167,7 +167,7 @@ export default function BoardPage() {
           </Button>
         </div>
       ) : (
-        <Board tasks={tasks ?? []} projectId={projectId} />
+        <ProjectTasks key={projectId} tasks={tasks ?? []} projectId={projectId} onCreate={() => setDialogOpen(true)} />
       )}
       {importOpen && githubEnabled && project?.github_repo && (
         <ImportGithubIssueDialog

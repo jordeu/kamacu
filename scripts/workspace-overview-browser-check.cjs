@@ -302,7 +302,7 @@ const { expect } = require(
       "1",
     );
     await expect.poll(() => activeStatusReads).toBeGreaterThan(0);
-    const progressCard = taskCard(tasks[0]);
+    const progressCard = section("progress").getByRole("article", { name: `Task #${tasks[0].id}` });
     await progressCard
       .getByRole("link", { name: /org\/sched PR #55/ })
       .waitFor();
@@ -389,7 +389,7 @@ const { expect } = require(
     await expect
       .poll(() => lane("review").evaluate((el) => el.scrollTop))
       .toBe(beforeTask);
-    await progressCard.focus();
+    await taskCard(tasks[0]).focus();
     await page.keyboard.press("Enter");
     await page.waitForURL("**/projects/1/tasks/101");
     await page.goBack();

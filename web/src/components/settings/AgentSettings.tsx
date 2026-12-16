@@ -10,7 +10,7 @@ import { ScratchpadSection } from "./ScratchpadSection";
 import { NotificationSchedule } from "@/components/inbox/NotificationSchedule";
 
 const categories = [
-  { id: "coding", name: "Coding agents", description: "Choose what launches in project task tabs." },
+  { id: "coding", name: "Coding agents", description: "Install your CLI and sign in on the Kamacu server. Kamacu checks for the executable only. Commands that depend on the worktree are checked at launch." },
   { id: "integrations", name: "Kamacu integrations", description: "Connect installed agents to project context and Kamacu tools." },
   { id: "monitoring", name: "Terminal monitoring" },
   { id: "notifications", name: "Notifications", description: "Configure how Kamacu processes and sends notifications." },
@@ -55,7 +55,12 @@ export function AgentSettings({ active }: { active: boolean }) {
     monitoring: <><MonitoringSection view="selection" />{manageProfiles}</>,
     notifications: <><Link className="text-sm underline" to="/automations?view=triage">Manage triage rules by board</Link><NotificationModel />{manageProfiles}<NotificationRules /><NotificationSchedule /></>,
     inbox: <><Link className="text-sm underline" to="/automations?view=reply">Manage reply rules by board</Link><InboxAgentSection />{manageProfiles}</>,
-    profiles: <MonitoringSection view="profiles" />,
+    profiles: <>
+      <MonitoringSection view="profiles" />
+      <Link className="inline-flex min-h-9 items-center text-sm font-medium text-primary underline-offset-4 hover:underline" to={categoryLink("monitoring")}>
+        Choose a terminal monitoring model
+      </Link>
+    </>,
     scratchpad: <ScratchpadSection />,
   };
 

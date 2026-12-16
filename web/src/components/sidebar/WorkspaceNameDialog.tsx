@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { ApiError } from "@/api/client";
 import { useCreateWorkspace, useRenameWorkspace } from "@/api/mutations";
 import type { Workspace } from "@/api/types";
@@ -34,7 +34,12 @@ function sentenceCase(message: string): string {
  * (`name UNIQUE COLLATE NOCASE`, migration 00012) arrives as `ApiError.message`
  * and renders sentence-cased inline; Save is disabled while pending or empty.
  */
-export function WorkspaceNameDialog({
+export function WorkspaceNameDialog(props: WorkspaceNameDialogProps) {
+  if (!props.open) return null;
+  return <WorkspaceNameForm key={props.workspace?.id ?? props.mode} {...props} />;
+}
+
+function WorkspaceNameForm({
   mode,
   workspace,
   open,
@@ -48,15 +53,6 @@ export function WorkspaceNameDialog({
   // The active mutation drives the pending/disabled state.
   const pending =
     mode === "create" ? createWorkspace.isPending : renameWorkspace.isPending;
-
-  // Prefill each time the dialog opens: current name for rename, empty for
-  // create. Clear any prior error.
-  useEffect(() => {
-    if (open) {
-      setName(mode === "rename" ? (workspace?.name ?? "") : "");
-      setError(null);
-    }
-  }, [open, mode, workspace?.name]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

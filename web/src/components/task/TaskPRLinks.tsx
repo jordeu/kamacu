@@ -39,7 +39,7 @@ function LinkedTaskPRLinks({ task, links, className, compact, activeOnly }: {
           onMouseDown={(event) => event.stopPropagation()}
           onTouchStart={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
-          className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-sm font-medium hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex min-h-6 min-w-0 max-w-full items-center gap-1 rounded-sm font-medium hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <PRLifecycleIcon state={snapshot?.lifecycle} />
           <span className="truncate">{multipleRepos ? `${link.repository} ` : ""}PR #{link.number}</span>

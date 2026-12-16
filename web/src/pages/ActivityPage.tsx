@@ -38,8 +38,8 @@ export default function ActivityPage() {
 
   return (
     <div className="h-full overflow-y-auto p-4">
-      <div className="max-w-[640px]">
-        <h1 className="text-base font-medium">{`Activity`}</h1>
+      <div className="mx-auto max-w-4xl md:py-3">
+        <h1 className="text-2xl font-semibold tracking-tight">{`Activity`}</h1>
         {isLoading || !data ? (
           <div className="mt-6 flex flex-col gap-6">
             {[0, 1, 2, 3].map((i) => (

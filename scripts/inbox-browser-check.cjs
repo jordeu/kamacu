@@ -59,24 +59,24 @@ const path = require('node:path');
       barEntry(13,'idle',true),barEntry(14,'error',true),barEntry(15,'exited',false),
       barEntry(16,'working',false)];
     await page.reload();
-    await page.getByRole('button',{name:'Active agent sessions: 1 working, 1 waiting, 1 idle, 1 need attention — expand',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Active agent sessions: 1 working, 1 waiting, 1 idle, 1 needs attention — expand',exact:true}).waitFor();
     await page.getByRole('button',{name:'Expand active sessions',exact:true}).click();
     for (const id of [11,12,13,14]) {
-      await page.getByRole('button',{name:`Open Open terminal ${id} in Kamacu`,exact:true}).waitFor();
+      await page.getByRole('button',{name:`Kamacu Open terminal ${id}`,exact:false}).waitFor();
     }
     for (const id of [15,16]) {
-      assert.equal(await page.getByRole('button',{name:`Open Open terminal ${id} in Kamacu`,exact:true}).count(),0);
+      assert.equal(await page.getByRole('button',{name:`Kamacu Open terminal ${id}`,exact:false}).count(),0);
     }
     agentEntries[0].status = 'error';
     agentEntries[1].status = 'idle';
     agentEntries[2].status = 'working';
     agentEntries[3].status = 'waiting';
-    await page.getByRole('button',{name:'Active agent sessions: 1 working, 1 waiting, 1 idle, 1 need attention — collapse',exact:true}).waitFor();
+    await page.getByRole('button',{name:'Active agent sessions: 1 working, 1 waiting, 1 idle, 1 needs attention — collapse',exact:true}).waitFor();
     // Wait for a poll containing changed counts as well as changed row states.
     agentEntries[1].status = 'error';
     await page.getByRole('button',{name:'Active agent sessions: 1 working, 1 waiting, 0 idle, 2 need attention — collapse',exact:true}).waitFor();
     for (const id of [11,12,13,14]) {
-      await page.getByRole('button',{name:`Open Open terminal ${id} in Kamacu`,exact:true}).waitFor();
+      await page.getByRole('button',{name:`Kamacu Open terminal ${id}`,exact:false}).waitFor();
     }
     agentEntries = [];
     await page.getByRole('button',{name:'Collapse active sessions',exact:true}).click();
@@ -218,7 +218,8 @@ const path = require('node:path');
         if (scenario === 'background-tab') await setWindowVisibility(true);
         // Let the UI render the exit, then confirm revisiting the tab stays quiet.
         await page.getByRole('tab',{name:'Agent',exact:true}).click();
-        await page.getByRole('button',{name:'Reset session',exact:true}).waitFor();
+        await page.getByRole('button',{name:'Set up monitoring',exact:true}).waitFor();
+        assert.ok(await page.getByRole('button',{name:'Reset session',exact:true}).isDisabled(), 'Reset must wait for monitoring setup');
         assert.ok(new URL(page.url()).pathname === '/projects/1/tasks/1','external/background exit navigated away');
         assert.equal(await page.getByRole('dialog',{name:'Agent session ended',exact:true}).count(),0);
       }
@@ -300,10 +301,12 @@ const path = require('node:path');
     assert.equal(observedState.answer,'1. Yes, continue.');
     await page.goto(base + '/settings?section=monitoring');
     const monitoring = page.getByRole('region', {name:'Terminal monitoring'});
-    await monitoring.getByText('No monitoring models yet', {exact:true}).waitFor();
+    await monitoring.getByRole('link',{name:'Manage model profiles'}).click();
+    const profiles = page.getByRole('region', {name:'Model profiles',exact:true});
+    await profiles.getByText('No model profiles yet', {exact:true}).waitFor();
     assert.equal(await page.getByRole('dialog').count(), 0);
-    await monitoring.getByRole('button', {name:'Add monitoring model'}).click();
-    const modelDialog = page.getByRole('dialog', {name:'Add monitoring model',exact:true});
+    await profiles.getByRole('button', {name:'Add model profile'}).click();
+    const modelDialog = page.getByRole('dialog', {name:'Add model profile',exact:true});
     await modelDialog.getByLabel('Name', {exact:true}).fill('Installed Codex');
     await modelDialog.getByLabel('Connection', {exact:true}).selectOption('codex_cli');
     await modelDialog.getByRole('button', {name:'Test connection'}).click();
@@ -315,18 +318,19 @@ const path = require('node:path');
     }), 'monitoring dialog fits mobile viewport');
     await modelDialog.getByRole('button', {name:'Save',exact:true}).click();
     await modelDialog.waitFor({state:'hidden'});
-    assert.ok(await monitoring.getByRole('button', {name:'Add monitoring model'}).evaluate(el => el === document.activeElement), 'save restores focus to Add');
-    const models = monitoring.getByRole('list', {name:'Monitoring models'});
+    assert.ok(await profiles.getByRole('button', {name:'Add model profile'}).evaluate(el => el === document.activeElement), 'save restores focus to Add');
+    const models = profiles.getByRole('list', {name:'Configured model profiles'});
     await models.getByText('Installed Codex', {exact:true}).waitFor();
     await models.getByRole('button', {name:'Edit Installed Codex',exact:true}).click();
-    const editDialog = page.getByRole('dialog', {name:'Edit monitoring model',exact:true});
+    const editDialog = page.getByRole('dialog', {name:'Edit model profile',exact:true});
     assert.equal(await editDialog.getByLabel('Name', {exact:true}).inputValue(), 'Installed Codex');
     await editDialog.getByRole('button', {name:'Cancel',exact:true}).click();
     await editDialog.waitFor({state:'hidden'});
     assert.ok(await models.getByRole('button', {name:'Edit Installed Codex',exact:true}).evaluate(el => el === document.activeElement), 'cancel restores focus to Edit');
-    await monitoring.getByLabel('Global default (including Scratchpad)').selectOption({label:'Installed Codex'});
+    await page.getByLabel('Agent settings category').selectOption('monitoring');
+    await monitoring.getByLabel('Global monitoring model (including Scratchpad)').selectOption({label:'Installed Codex'});
     await monitoring.getByText('Monitoring model updated.', {exact:true}).waitFor();
-    await monitoring.locator('summary').filter({hasText:'Workspace models'}).click();
+    await monitoring.locator('summary').filter({hasText:'Workspace overrides'}).click();
     const workspaceSelect=monitoring.locator('select[id="monitor-scope-1"]');
     await workspaceSelect.selectOption({label:'Installed Codex'});
     await monitoring.getByText('Monitoring model updated.', {exact:true}).waitFor();
@@ -336,10 +340,13 @@ const path = require('node:path');
     assert.ok(cfg.default_profile_id);
     assert.equal(cfg.workspaces[0].profile_id,null);
     if(directory) await page.screenshot({path:path.join(directory,'monitoring-mobile.png'),fullPage:true});
-    await page.getByRole('tab',{name:'Agents',exact:true}).click();
+    await page.getByLabel('Agent settings category').selectOption('integrations');
     await page.getByRole('button', {name: 'Enable Claude Code integration', exact: true}).click();
+    const claude = page.getByRole('listitem',{name:'Claude Code integration',exact:true});
+    await claude.getByText('Enabled', {exact:true}).waitFor();
+    await claude.getByText('Manage integration', {exact:true}).click();
     await page.getByRole('button', {name: 'Repair Claude Code integration', exact: true}).waitFor();
-    await page.getByText('Enabled · MCP registered.', {exact:true}).waitFor();
+    await claude.getByText('Project context and Kamacu tools are ready.', {exact:true}).waitFor();
     await page.setViewportSize({width:1440,height:1000});
     if (directory) await page.screenshot({path:path.join(directory,'integration-desktop.png'),fullPage:true});
     await page.setViewportSize({width:390,height:844});

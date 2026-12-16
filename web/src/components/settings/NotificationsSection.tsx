@@ -13,7 +13,7 @@ export function NotificationsSection({ settings }: { settings: Settings }) {
   const [name, setName] = useState("GitHub");
   const githubEnabled = settings.github_integration?.value === "on";
   return <section className="flex flex-col gap-3" aria-labelledby="notifications-heading">
-    <h2 id="notifications-heading" className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Notification sources</h2>
+    <h2 id="notifications-heading" tabIndex={-1} className="scroll-mt-28 text-xs font-medium tracking-wide text-muted-foreground uppercase">Notification sources</h2>
     <p className="text-xs text-muted-foreground">Activity in registered repositories is collected using your GitHub CLI login. Choose Process pending or enable automatic processing on the Notifications page to let the notification model read your rules and context and propose important Inbox messages. Your reply or a clearly matching Inbox agent rule authorizes task actions. GitHub read state stays unchanged.</p>
     {!githubEnabled && <p className="text-xs text-muted-foreground">GitHub collection and actions are paused while GitHub integration is off.</p>}
     {sources.isLoading && <p className="text-sm">Loading sources…</p>}

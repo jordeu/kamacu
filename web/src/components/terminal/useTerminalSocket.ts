@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef } from "react";
 import type { Terminal } from "@xterm/xterm";
 
 /**
@@ -40,9 +40,8 @@ export function useTerminalSocket(opts: {
 }): { sendResize: (cols: number, rows: number) => void; retry: () => void } {
   const { sessionId, term } = opts;
 
-  // Latest callback without re-running the effect.
-  const onStateRef = useRef(opts.onState);
-  onStateRef.current = opts.onState;
+  // Use the latest committed callback without reconnecting the socket.
+  const onState = useEffectEvent(opts.onState);
 
   // Imperative escape hatches into the current effect instance.
   const sendResizeRef = useRef<(cols: number, rows: number) => void>(() => {});
@@ -62,7 +61,7 @@ export function useTerminalSocket(opts: {
     let reconnectTimer: number | null = null;
 
     const emit = (s: ConnState) => {
-      if (!disposed) onStateRef.current(s);
+      if (!disposed) onState(s);
     };
 
     const scheduleReconnect = () => {

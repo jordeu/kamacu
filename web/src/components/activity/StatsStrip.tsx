@@ -58,7 +58,7 @@ function TimeStatRow({
         </span>
       )}
       <span className="text-xs text-muted-foreground">
-        {`over ${stat.n} tasks`}
+        {`over ${stat.n} ${stat.n === 1 ? "task" : "tasks"}`}
       </span>
     </div>
   );
@@ -73,16 +73,17 @@ export function StatsStrip({ stats }: { stats: StatsBlock }) {
           <span className="text-2xl font-semibold tabular-nums">
             {stats.taskCount}
           </span>
-          <span className="text-xs text-muted-foreground">{`tasks`}</span>
+          <span className="text-xs text-muted-foreground">{stats.taskCount === 1 ? "task" : "tasks"}</span>
         </div>
         <div className="flex items-baseline gap-2">
           <span className="text-2xl font-semibold tabular-nums">
             {stats.reviewCount}
           </span>
-          <span className="text-xs text-muted-foreground">{`reviews`}</span>
+          <span className="text-xs text-muted-foreground">{stats.reviewCount === 1 ? "review" : "reviews"}</span>
         </div>
       </div>
       <div className="flex flex-col gap-1">
+        <p className="mb-1 text-xs text-muted-foreground">Fastest · median · slowest</p>
         <TimeStatRow
           label={`Cycle`}
           stat={stats.cycle}

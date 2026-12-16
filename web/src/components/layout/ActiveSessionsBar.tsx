@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { ChevronUp, ChevronDown, Globe, Activity } from "lucide-react";
 import { useAgentStatuses, type AgentStatusEntry } from "@/api/agents";
-import { dotMeta } from "@/components/StatusDot";
+import { dotMeta, statusLabels } from "@/lib/agentStatus";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { PendingDialog } from "./PendingDialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
@@ -99,6 +100,7 @@ export function ActiveSessionsBar() {
   const idle = taskLive.filter((e) => e.status === "idle").length;
   const errors = taskLive.filter((e) => e.status === "error").length;
   const total = taskLive.length;
+  const compact = useIsMobile(1024);
 
   // --- Sorted list (SBAR-05 / D-05), attention-first, STABLE within a state
   // (Array.prototype.sort is stable in modern engines, so equal-rank rows keep
@@ -136,16 +138,22 @@ export function ActiveSessionsBar() {
 
   // --- Collapsed-bar aria-label describing current counts (mirror ReviewColumn /
   // ProjectSidebar pluralized count aria). ---
-  const barAriaLabel = `Active agent sessions: ${working} working, ${waiting} waiting, ${idle} idle, ${errors} need attention — ${
+  const attention = waiting + errors;
+  const summary = `${total} ${total === 1 ? "session" : "sessions"}`;
+  const attentionLabel = `${attention} ${attention === 1 ? "needs" : "need"} input`;
+  const details = `${working} working, ${waiting} waiting, ${idle} idle, ${errors} ${errors === 1 ? "needs" : "need"} attention`;
+  const counts = loading ? "Loading" : total === 0 ? "No active sessions" :
+    compact ? summary + (attention ? ", " + attentionLabel : "") : details;
+  const barAriaLabel = `Active agent sessions: ${counts} — ${
     collapsed ? "expand" : "collapse"
   }`;
 
   return (
-    <div ref={barRef} className="fixed inset-x-0 bottom-0 z-30 flex flex-col">
+    <div role="region" aria-label="Agent sessions" ref={barRef} className="fixed inset-x-0 bottom-0 z-30 flex flex-col">
       {/* Expanded panel — rendered ABOVE the collapsed bar so it floats UP over
           content (overlay; never reflows the xterm terminals, D-03). */}
       {!collapsed && (
-        <div className="max-h-[50dvh] overflow-y-auto overscroll-contain md:max-h-80 border-t border-border bg-[#101013] p-3 transition-[max-height,opacity] duration-150 ease-out motion-reduce:transition-none">
+        <div className="max-h-[50dvh] overflow-y-auto overscroll-contain md:max-h-80 border-t border-border bg-sidebar p-3 transition-[max-height,opacity] duration-150 ease-out motion-reduce:transition-none">
           {total === 0 ? (
             <div className="flex flex-col gap-1 py-6 text-center">
               <div className="text-sm text-muted-foreground">
@@ -179,28 +187,18 @@ export function ActiveSessionsBar() {
         </div>
       )}
 
-      {/* Collapsed bar — always rendered; the WHOLE bar is the toggle (D-04). */}
+      {/* Separate actions so keyboard users can reach the counts, links and menu independently. */}
       <div
-        role="button"
-        aria-expanded={!collapsed}
-        aria-label={barAriaLabel}
-        onClick={toggle}
-        className="flex h-[calc(2.75rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] md:h-9 md:pb-0 cursor-pointer items-center gap-2 border-t border-border bg-[#101013] px-3"
+        className="flex h-[calc(2.75rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] md:h-9 md:pb-0 items-center gap-2 border-t border-border bg-sidebar px-3"
       >
-        {/* Globe — ALWAYS visible, ahead of every counter (D-12 flip): opens
-            /global. stopPropagation keeps the click from toggling the bar
-            (same idiom as the chevron). */}
         <Button
           variant="ghost"
           size="icon-sm"
           aria-label={globeAria}
           title="Scratchpad"
-          onClick={(e) => {
-            e.stopPropagation();
-            navigate("/global");
-          }}
+          onClick={() => navigate("/global")}
           className={cn(
-            "text-muted-foreground",
+            "text-muted-foreground lg:w-auto lg:gap-1.5 lg:px-2",
             onGlobal && "bg-sidebar-accent text-sidebar-accent-foreground",
           )}
         >
@@ -216,38 +214,51 @@ export function ActiveSessionsBar() {
               />
             )}
           </span>
+          <span className="hidden text-xs lg:inline">Scratchpad</span>
         </Button>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button asChild variant="ghost" size="icon-sm"
-              onClick={(event) => event.stopPropagation()}
-              className={cn("text-muted-foreground", location.pathname === "/activity" && "bg-sidebar-accent text-sidebar-accent-foreground")}>
+              className={cn("text-muted-foreground lg:w-auto lg:gap-1.5 lg:px-2", location.pathname === "/activity" && "bg-sidebar-accent text-sidebar-accent-foreground")}>
               <Link to="/activity" aria-label="Activity" aria-current={location.pathname === "/activity" ? "page" : undefined}>
                 <Activity className="size-3.5" aria-hidden="true" />
+                <span className="hidden text-xs lg:inline">Activity</span>
               </Link>
             </Button>
           </TooltipTrigger>
           <TooltipContent side="top">Activity</TooltipContent>
         </Tooltip>
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto [scrollbar-width:none]">
+        <button
+          type="button"
+          aria-expanded={!collapsed}
+          aria-label={barAriaLabel}
+          aria-description={compact && total ? details : undefined}
+          onClick={toggle}
+          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-x-auto rounded-md focus-visible:outline-2 focus-visible:outline-ring [scrollbar-width:none]"
+        >
           {loading ? (
             <Skeleton className="h-3 w-24" />
           ) : total === 0 ? (
             <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
               No active sessions
             </span>
+          ) : compact ? (
+            <span className="flex flex-col items-start gap-x-3 whitespace-nowrap text-xs font-medium text-muted-foreground tabular-nums sm:flex-row">
+              <span>{summary}</span>{" "}
+              {attention > 0 && <span className="text-amber-400">{attentionLabel}</span>}
+            </span>
           ) : (
             <>
               {/* Working count */}
-              <CountGroup status="working" count={working} />
+              <CountGroup status="working" count={working} />{" "}
               {/* Waiting count — amber-emphasized + pulsing ONLY when > 0 */}
-              <CountGroup status="waiting" count={waiting} />
+              <CountGroup status="waiting" count={waiting} />{" "}
               {/* Idle count */}
-              <CountGroup status="idle" count={idle} />
+              <CountGroup status="idle" count={idle} />{" "}
               {errors > 0 && <CountGroup status="error" count={errors} />}
             </>
           )}
-        </div>
+        </button>
 
         {/* Chevron — up = will expand (collapsed), down = will collapse. */}
         <Button
@@ -256,10 +267,8 @@ export function ActiveSessionsBar() {
           aria-label={
             collapsed ? "Expand active sessions" : "Collapse active sessions"
           }
-          onClick={(e) => {
-            e.stopPropagation();
-            toggle();
-          }}
+          aria-expanded={!collapsed}
+          onClick={toggle}
           className="text-muted-foreground"
         >
           {collapsed ? (
@@ -302,7 +311,7 @@ function CountGroup({
       )}
     >
       <span className={cn("size-2 rounded-full", dotClassName)} />
-      {count}
+      {count} <span>{status === "error" ? count === 1 ? "needs attention" : "need attention" : status}</span>
     </span>
   );
 }
@@ -324,19 +333,12 @@ function SessionRow({
 }) {
   const { className: dotClassName, tooltip } = dotMeta(entry);
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      aria-label={`Open ${entry.taskTitle} in ${entry.projectName}`}
+    <button
+      type="button"
+      aria-description={tooltip}
       onClick={onOpen}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpen();
-        }
-      }}
       className={cn(
-        "flex min-h-9 items-center gap-2 rounded-md px-2 py-1.5 text-sm cursor-pointer hover:bg-muted/50",
+        "flex min-h-11 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm cursor-pointer hover:bg-muted/50 md:min-h-9",
         isCurrent && "bg-sidebar-accent text-sidebar-accent-foreground",
       )}
     >
@@ -344,18 +346,26 @@ function SessionRow({
         title={tooltip}
         className={cn("size-2 rounded-full shrink-0", dotClassName)}
       />
-      <span className="max-w-[30%] shrink-0 truncate text-muted-foreground">
-        {entry.projectName}
-      </span>
-      <span className="text-muted-foreground">·</span>
-      <span className="min-w-0 flex-1 truncate" title={entry.taskTitle}>
-        {entry.taskTitle}
+      <span className="flex min-w-0 flex-1 flex-col items-start gap-x-3 md:flex-row md:items-center">
+        <span className="w-full truncate text-xs text-muted-foreground md:w-40 md:shrink-0 md:text-sm">
+          {entry.projectName}
+        </span>
+        <span className="w-full min-w-0 truncate md:flex-1" title={entry.taskTitle}>
+          {entry.taskTitle}
+        </span>
       </span>
       {entry.source === "github_pr" && entry.prNumber != null && (
         <span className="shrink-0 rounded-full bg-card px-1.5 text-xs font-medium text-muted-foreground tabular-nums">
           #{entry.prNumber}
         </span>
       )}
-    </div>
+      <span className={cn(
+        "shrink-0 text-xs text-muted-foreground md:w-32",
+        entry.status === "waiting" && "text-amber-300",
+        entry.status === "error" && "text-red-400",
+      )}>
+        {statusLabels[entry.status]}
+      </span>
+    </button>
   );
 }

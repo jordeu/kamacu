@@ -3,18 +3,14 @@ import { Loader2 } from "lucide-react";
 import { useNavigate } from "react-router";
 import { ApiError } from "@/api/client";
 import { useCreateProject } from "@/api/mutations";
+import { useAgents, useWorkspaces } from "@/api/queries";
+import { AgentCommandWarning } from "@/components/AgentCommandWarning";
 import { useSettings } from "@/api/settings";
 import { useActiveWorkspace } from "@/lib/useActiveWorkspace";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { SegmentedChoice } from "@/components/ui/SegmentedChoice";
 
 export interface AddProjectDialogProps {
   open: boolean;
@@ -28,30 +24,18 @@ function sentenceCase(message: string): string {
   return message.charAt(0).toUpperCase() + message.slice(1);
 }
 
-/**
- * Derive the project-name suggestion from a typed `owner/name` ref: the segment
- * after the last "/". Pure local string parse — no `gh`/network call (D-09).
- * Returns "" when there's no usable name segment.
- */
-function deriveName(ownerName: string): string {
-  const trimmed = ownerName.trim();
-  const slash = trimmed.lastIndexOf("/");
-  if (slash === -1) return "";
-  return trimmed.slice(slash + 1);
-}
-
 export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) {
   const { data: settings } = useSettings();
   const integrationOn = settings?.github_integration?.value === "on";
 
-  // Repo-first is the default selection when integration is on (D-01); folder
-  // is the only mode when integration is off (D-02).
-  const [mode, setMode] = useState<Mode>("repo");
+  const { data: agents } = useAgents();
+  const defaultAgent = agents?.find((agent) => agent.is_default);
+  const [agent, setAgent] = useState("");
+  const [mode, setMode] = useState<Mode>("folder");
   const [ownerName, setOwnerName] = useState("");
   const [repoPath, setRepoPath] = useState("");
   const [name, setName] = useState("");
-  // Tracks whether the user has typed in the Name field, so the owner/name
-  // prefill never clobbers an edit (mirrors ProjectSettingsDialog's repoEdited).
+  // Keep a manually edited name when switching sources.
   const [nameEdited, setNameEdited] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,36 +45,31 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
   // Null (unresolved) → omit workspace_id so the backend falls back to the
   // Personal default (plan 02).
   const { activeWorkspaceId } = useActiveWorkspace();
+  const { data: workspaces } = useWorkspaces();
+  const workspaceAgentId = workspaces?.find((item) => item.id === activeWorkspaceId)?.default_agent_id;
+  const selectedAgent = agent
+    ? agents?.find((item) => item.id === (agent === "workspace" ? workspaceAgentId : Number(agent)))
+    : defaultAgent;
 
   // The effective mode: when integration is off the dialog is folder-only, so
   // the repo-first branch never mounts regardless of `mode`.
   const activeMode: Mode = integrationOn ? mode : "folder";
 
-  // Reset state on each open (and prefill the Name from a valid-looking
-  // owner/name) by adjusting state during render keyed on the values that
-  // changed — React's "adjust state on prop change" pattern, so no
-  // setState-in-effect. `prevOpen`/`prevOwnerName` are the change trackers.
+  const source = activeMode === "repo" ? ownerName : repoPath;
+  const suggestedName = source.trim().replace(/\/+$/, "").split("/").pop() ?? "";
+  const displayName = nameEdited ? name : suggestedName;
+
   const [prevOpen, setPrevOpen] = useState(open);
-  const [prevOwnerName, setPrevOwnerName] = useState(ownerName);
   if (open !== prevOpen) {
     setPrevOpen(open);
-    setPrevOwnerName(ownerName);
     if (open) {
-      // Reset each time the dialog opens. Default to repo mode when integration
-      // is on; folder is the only mode when it's off.
-      setMode("repo");
+      setMode("folder");
+      setAgent("");
       setOwnerName("");
       setRepoPath("");
       setName("");
       setNameEdited(false);
       setError(null);
-    }
-  } else if (ownerName !== prevOwnerName) {
-    setPrevOwnerName(ownerName);
-    // Prefill the Name from the owner/name's name segment while the user hasn't
-    // edited it (D-04). Pure local parse, never clobbers a user edit.
-    if (!nameEdited) {
-      setName(deriveName(ownerName));
     }
   }
 
@@ -99,8 +78,8 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
     onOpenChange(next);
   }
 
-  function handleModeChange(next: string) {
-    setMode(next as Mode);
+  function handleModeChange(next: Mode) {
+    setMode(next);
     setError(null);
   }
 
@@ -108,21 +87,15 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
     event.preventDefault();
     setError(null);
     try {
-      const project = await createProject.mutateAsync(
-        activeMode === "repo"
-          ? {
-              repo: ownerName.trim(),
-              name: name.trim() || undefined,
-              workspace_id: activeWorkspaceId ?? undefined,
-            }
-          : {
-              repo_path: repoPath.trim(),
-              name: name.trim() || undefined,
-              workspace_id: activeWorkspaceId ?? undefined,
-            },
-      );
+      const project = await createProject.mutateAsync({
+        ...(activeMode === "repo" ? { repo: ownerName.trim() } : { repo_path: repoPath.trim() }),
+        name: nameEdited ? name.trim() || undefined : undefined,
+        workspace_id: activeWorkspaceId ?? undefined,
+        // Omitted pins the default for new projects. Null follows the workspace.
+        agent_id: agent === "workspace" ? null : agent ? Number(agent) : undefined,
+      });
       onOpenChange(false);
-      setMode("repo");
+      setMode("folder");
       setOwnerName("");
       setRepoPath("");
       setName("");
@@ -148,9 +121,7 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
 
   const submitDisabled =
     createProject.isPending ||
-    (activeMode === "repo"
-      ? ownerName.trim() === ""
-      : repoPath.trim() === "");
+    (activeMode === "repo" ? ownerName.trim() === "" : repoPath.trim() === "");
 
   // Blocking clone-in-progress affordance (repo mode only): a muted spinner +
   // "Cloning <owner/name>…" while the synchronous create runs (D-06).
@@ -164,18 +135,13 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           {integrationOn && (
-            <Tabs value={mode} onValueChange={handleModeChange}>
-              <TabsList aria-label="Project source" className="w-full">
-                <TabsTrigger
-                  value="repo"
-                  disabled={createProject.isPending}
-                >GitHub repo</TabsTrigger>
-                <TabsTrigger
-                  value="folder"
-                  disabled={createProject.isPending}
-                >Local folder</TabsTrigger>
-              </TabsList>
-            </Tabs>
+            <SegmentedChoice
+              label="Project source"
+              value={mode}
+              onChange={handleModeChange}
+              disabled={createProject.isPending}
+              options={[{ value: "folder", label: "Local folder" }, { value: "repo", label: "GitHub repo" }]}
+            />
           )}
 
           {activeMode === "repo" ? (
@@ -194,12 +160,15 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
               />
               {/* Exactly one of {error | help} shows. */}
               {error !== null ? (
-                <p className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                <p
+                  role="alert"
+                  className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                >
                   {error}
                 </p>
               ) : (
                 <p className="text-xs text-muted-foreground">
-                  {`Enter a GitHub repo to clone — `}
+                  {`Sign in with gh auth login, then enter a repository to clone as `}
                   <span className="font-mono">owner/name</span>
                   {`.`}
                 </p>
@@ -212,6 +181,7 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
               </label>
               <Input
                 id="add-project-path"
+                aria-describedby="path-hint"
                 className="font-mono"
                 placeholder="/home/you/code/my-repo"
                 value={repoPath}
@@ -219,8 +189,15 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
                 disabled={createProject.isPending}
                 autoFocus
               />
+              <p id="path-hint" className="text-xs leading-relaxed text-muted-foreground">
+                Run <code>git rev-parse --show-toplevel</code> in your checkout and paste the full path
+                here. Kamacu uses the existing folder.
+              </p>
               {error !== null && (
-                <p className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                <p
+                  role="alert"
+                  className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                >
                   {error}
                 </p>
               )}
@@ -233,12 +210,8 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
             </label>
             <Input
               id="add-project-name"
-              placeholder={
-                activeMode === "repo"
-                  ? "Defaults to repo name"
-                  : "Defaults to folder name"
-              }
-              value={name}
+              placeholder={activeMode === "repo" ? "Defaults to repo name" : "Defaults to folder name"}
+              value={displayName}
               onChange={(event) => {
                 setNameEdited(true);
                 setName(event.target.value);
@@ -246,6 +219,38 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
               disabled={createProject.isPending}
             />
           </div>
+
+          {!!agents?.length && (
+            <div className="flex min-w-0 flex-col gap-1.5">
+              <label htmlFor="add-project-agent" className="text-xs font-medium">
+                Coding agent
+              </label>
+              <select
+                id="add-project-agent"
+                value={agent}
+                disabled={createProject.isPending}
+                onChange={(event) => setAgent(event.target.value)}
+                className="h-11 w-full min-w-0 rounded-md border border-input bg-background px-2 md:h-9"
+              >
+                <option value="">
+                  Default for new projects{defaultAgent ? ` (${defaultAgent.name})` : ""}
+                </option>
+                <option value="workspace">Follow workspace default</option>
+                {agents.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+              {selectedAgent?.command_available === false ? (
+                <AgentCommandWarning agent={selectedAgent} />
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Choose a CLI installed on the Kamacu server. You can override it for each task.
+                </p>
+              )}
+            </div>
+          )}
 
           {cloning && (
             <p className="flex items-center gap-2 text-sm text-muted-foreground">

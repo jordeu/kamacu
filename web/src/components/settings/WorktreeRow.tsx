@@ -29,6 +29,15 @@ function prSuffix(state: WorktreeRowData["pr_state"]): string {
   return state ? ` · ${state}` : "";
 }
 
+// Git may report a relative path, or the backend may only know the worktree
+// root. Only build a command for a specific directory inside the worktree.
+function removalHint(root: string, blocked: string | null) {
+  if (!root.startsWith("/") || !blocked?.startsWith(root + "/")) return null;
+  if (blocked.split("/").slice(1).some(part => !part || part === "." || part === "..")) return null;
+  if (/[\p{Cc}\p{Cf}]/u.test(blocked)) return null;
+  return `sudo rm -rf -- '${blocked.replaceAll("'", "'\\''")}'`;
+}
+
 /**
  * One worktree row in the cleanup panel (WTREE-01). Layout:
  * `[classification] [path (flex-1, truncate)] [flag chips] [association] [action]`.
@@ -52,7 +61,7 @@ export function WorktreeRow({ row }: WorktreeRowProps) {
   );
   const [removeOpen, setRemoveOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
 
   const isStale = row.classification === "stale";
 
@@ -68,16 +77,19 @@ export function WorktreeRow({ row }: WorktreeRowProps) {
     <Badge variant="outline">{`Stale pointer`}</Badge>
   );
 
-  // The copyable sudo hint's path: the offending dir if the server named one,
-  // else the worktree path itself.
-  const hintPath = blockedPath ?? row.path;
+  const command = removalHint(row.path, blockedPath);
 
   async function copyHint() {
     // D-01 / T-23-12: pure text to the clipboard — the app NEVER spawns, evals,
     // or shells the command.
-    await navigator.clipboard.writeText(`sudo rm -rf ${hintPath}`);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
+    if (!command) return;
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopyState("copied");
+      window.setTimeout(() => setCopyState("idle"), 1500);
+    } catch {
+      setCopyState("failed");
+    }
   }
 
   return (
@@ -88,11 +100,11 @@ export function WorktreeRow({ row }: WorktreeRowProps) {
           : undefined
       }
     >
-      <div className="flex min-h-[40px] items-center gap-2 px-1 py-2 hover:bg-muted/50">
+      <div className="flex min-h-[40px] flex-wrap items-center gap-2 px-1 py-2 hover:bg-muted/50">
         {classificationBadge}
 
         <span
-          className="flex-1 truncate font-mono text-sm"
+          className="min-w-0 basis-full break-all font-mono text-xs md:flex-1 md:basis-52"
           title={row.path}
         >
           {row.path}
@@ -114,7 +126,7 @@ export function WorktreeRow({ row }: WorktreeRowProps) {
 
         {/* Association: Task/PR text for referenced rows; nothing for orphans. */}
         {row.association && (
-          <span className="text-sm text-muted-foreground whitespace-nowrap">
+          <span className="max-w-full break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">
             {row.association}
             {row.pr_state !== null && prSuffix(row.pr_state)}
           </span>
@@ -148,25 +160,27 @@ export function WorktreeRow({ row }: WorktreeRowProps) {
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
           <div className="min-w-0 space-y-2">
             <p className="text-sm">
-              {`Blocked — needs manual removal. A directory inside this worktree is owned by another user and can't be removed by Kamacu.`}
+              Kamacu couldn’t remove this directory. Check its ownership and save any files you need.
+              {command && " Review the full path before using this command. It permanently deletes the directory and its contents."}
             </p>
             <div className="flex items-center gap-2">
-              <code className="min-w-0 flex-1 truncate font-mono text-xs">
-                {`sudo rm -rf ${hintPath}`}
+              <code className="min-w-0 flex-1 select-all whitespace-pre-wrap break-all font-mono text-xs">
+                {command ?? blockedPath ?? row.path}
               </code>
-              <Button
+              {command && <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label={`Copy command`}
+                aria-label={copyState === "copied" ? "Command copied" : "Copy command"}
                 onClick={() => void copyHint()}
               >
-                {copied ? (
+                {copyState === "copied" ? (
                   <Check className="size-4" />
                 ) : (
                   <Copy className="size-4" />
                 )}
-              </Button>
+              </Button>}
             </div>
+            {copyState === "failed" && <p role="status" className="text-sm">Select the command above and copy it manually.</p>}
           </div>
         </div>
       )}

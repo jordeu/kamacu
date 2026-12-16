@@ -80,7 +80,7 @@ injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig
       await page.evaluate(engine => window.renderAgent(engine), engine);
       await page.locator('.xterm-helper-textarea').waitFor({state: 'attached'});
       await page.waitForTimeout(150);
-      for (const [title, text] of [['Insert description', description], ['Insert review prompt', review], ...prompts.map(prompt => [prompt.title, prompt.text])]) {
+      for (const [title, text] of [['Send description', description], ['Send review prompt', review], ...prompts.map(prompt => [prompt.title, prompt.text])]) {
         frames = [];
         await page.getByRole('button', {name: 'Agent actions', exact: true}).click();
         await page.getByRole('menuitem', {name: title, exact: true}).click();

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -91,22 +91,11 @@ export function Board({ tasks, projectId }: BoardProps) {
     status: Status;
     index: number;
   } | null>(null);
-  // Local mirror of board order — dnd-kit needs synchronous reorders.
-  const [columns, setColumns] = useState<Record<Status, Task[]>>(() =>
-    groupTasks(tasks),
-  );
-
-  // Single derivation path: columns derive ONLY from query data, and the
-  // derivation is FROZEN while a drag is active so a query invalidation
-  // mid-drag never clobbers the local order (Pitfall 6). The optimistic cache
-  // write in useMoveTask.onMutate keeps the post-drop order stable until
-  // onSettled invalidation brings server truth; on error the mutation's
-  // snapshot rollback restores the cache and the derived columns revert.
-  useEffect(() => {
-    if (activeTask === null && !moveTask.isPending) {
-      setColumns(groupTasks(tasks));
-    }
-  }, [tasks, activeTask, moveTask.isPending]);
+  // Capture a preview only while dragging or saving a move. Otherwise use
+  // query data directly so refreshes and failed moves never paint stale cards.
+  const board = useMemo(() => groupTasks(tasks), [tasks]);
+  const [preview, setColumns] = useState(board);
+  const columns = activeTask || moveTask.isPending ? preview : board;
 
   function findColumnOf(taskId: number): Status | null {
     for (const status of STATUSES) {
@@ -128,6 +117,7 @@ export function Board({ tasks, projectId }: BoardProps) {
     const status = findColumnOf(activeId);
     if (status === null) return;
     const index = columns[status].findIndex((t) => t.id === activeId);
+    setColumns(columns);
     setActiveTask(columns[status][index] ?? null);
     setOrigin({ status, index });
   }

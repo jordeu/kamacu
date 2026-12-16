@@ -11,6 +11,7 @@ export function useCreateProject() {
       name?: string;
       repo_path?: string;
       repo?: string;
+      agent_id?: number | null;
       // v1.9: create into the active workspace (WSPROJ-02). Omitted/undefined
       // falls back to the Personal default server-side, so passing undefined is
       // always safe.

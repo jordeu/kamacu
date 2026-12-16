@@ -18,8 +18,8 @@ export default function InboxPage() {
   const [notice, setNotice] = useState("");
   const inbox = useInbox(view, offset);
   const activeView = messageID && selected.data ? (selected.data.status === "pending" ? (selected.data.snoozed_until ? "snoozed" : "pending") : "archived") : view;
-  return <main className="h-full overflow-y-auto p-4 sm:p-6">
-    <div className="w-full">
+  return <div className="h-full overflow-y-auto p-4 sm:p-6">
+    <div className="mx-auto w-full max-w-5xl">
       <div className="flex items-center justify-between gap-3"><h1 className="text-2xl font-semibold tracking-tight">Inbox</h1><Button variant="outline" onClick={openCatchUp}>Catch up</Button></div>
       <p className="mt-1 text-sm text-muted-foreground">Questions and completed work, across all your tasks.</p>
       <div className="mt-6 flex flex-wrap gap-2 border-b border-border pb-3" role="group" aria-label="Inbox view">
@@ -49,5 +49,5 @@ export default function InboxPage() {
         </nav>}
       </>)}
     </div>
-  </main>;
+  </div>;
 }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Plus } from "lucide-react";
+import { CheckCircle2, Plus, RefreshCw, TriangleAlert } from "lucide-react";
 import { useProjects, useAgents } from "@/api/queries";
 import { useDeleteAgent, useSetDefaultAgent } from "@/api/mutations";
 import type { Agent } from "@/api/types";
@@ -60,7 +60,10 @@ export function AgentsSection() {
   return (
     <>
       <div className="space-y-4">
-        <div className="flex justify-end">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button variant="outline" disabled={agentsQuery.isFetching} onClick={() => agentsQuery.refetch()}>
+            <RefreshCw /> {agentsQuery.isFetching ? "Checking…" : "Check commands"}
+          </Button>
           <Button onClick={openCreate}><Plus /> New agent</Button>
         </div>
         {agentsQuery.isPending && <p role="status" className="text-sm text-muted-foreground">Loading coding agents…</p>}
@@ -124,9 +127,19 @@ export function AgentsSection() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="break-all text-sm font-medium">{agent.name}</span>
                       <Badge variant="secondary">{agent.is_system ? "Built-in" : "Custom"}</Badge>
+                      {agent.command_available === true && (
+                        <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                          <CheckCircle2 className="size-3.5 text-green-400" /> Command found
+                        </span>
+                      )}
+                      {agent.command_available === false && (
+                        <span className="inline-flex items-center gap-1 text-xs text-amber-400">
+                          <TriangleAlert className="size-3.5" /> Command missing
+                        </span>
+                      )}
                     </div>
                     <p className="break-all text-xs text-muted-foreground">
-                      <code>{agent.command}</code> · {models > 0 ? `${models} ${models === 1 ? "model" : "models"}` : "Uses CLI default"}
+                      <code>{agent.engine === "claude" ? "claude" : agent.command}</code> · {models > 0 ? `${models} ${models === 1 ? "model" : "models"}` : "Uses CLI default"}
                     </p>
                     {!agent.is_system && count > 0 && (
                       <p className="text-xs text-muted-foreground">Reassign {count} {count === 1 ? "project" : "projects"} before deleting.</p>

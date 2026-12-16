@@ -12,7 +12,8 @@ const promptActions = vi.hoisted(() => ({
 
 vi.mock("@/api/queries", () => ({ useTask: () => ({ data: { worktree_path: "/worktree", branch: "task" } }) }));
 vi.mock("@/api/global", () => ({ useGlobal: () => ({}) }));
-vi.mock("@/api/agents", () => ({ useAgentStatuses: () => ({ data: [] }) }));
+const statusEntries = vi.hoisted(() => vi.fn());
+vi.mock("@/api/agents", () => ({ useAgentStatuses: statusEntries }));
 vi.mock("@/api/settings", () => ({ useSettings: () => ({ data: {
   custom_prompts: { value: JSON.stringify([{ title: "Explain changes", text: "Explain these changes.\nGive examples." }]) },
 } }) }));
@@ -40,15 +41,16 @@ vi.mock("@/components/ui/dropdown-menu", () => {
 });
 
 type Spawn = ReturnType<typeof useSpawnAgent>;
-function show(state: Partial<Spawn>, session?: TermSession) {
+function show(state: Partial<Spawn>, session?: TermSession, client = new QueryClient()) {
   const shared = { mutate: vi.fn(), ...state } as unknown as Spawn;
   return renderToStaticMarkup(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <AgentTab scope={{ kind: "task", taskId: 1 }} agentSession={session} taskSpawnMutation={shared} />
     </QueryClientProvider>,
   );
 }
 beforeEach(() => {
+  statusEntries.mockReturnValue({ data: [] });
   promptActions.sendPrompt.mockClear();
   promptActions.sendPrompt.mockReturnValue(true);
   promptActions.items.clear();
@@ -72,6 +74,20 @@ describe("custom prompt insertion", () => {
   });
 });
 describe("shared automatic and manual agent startup", () => {
+  it("offers monitoring setup before both starting and resuming Codex", () => {
+    const client = new QueryClient();
+    client.setQueryData(["monitor-config"], { default_profile_id: null, profiles: [], workspaces: [] });
+    statusEntries.mockReturnValue({ data: [{ taskId: 1, resumable: true, resumeFallback: true }] });
+    const html = show({}, undefined, client);
+    expect(html).toContain("Set up monitoring");
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Start agent/);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Resume session/);
+    client.clear();
+  });
+  it("shows the server's explanation when an agent cannot start", () => {
+    const html = show({ isError: true, error: new Error("Missing executable <codex>") });
+    expect(html).toContain("Missing executable &lt;codex&gt;");
+  });
   it("disables manual startup while the automatic request is pending", () => {
     const html = show({ isPending: true });
     expect(html).toContain("Starting…");

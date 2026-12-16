@@ -86,10 +86,11 @@ export function PendingDialog() {
           aria-haspopup="dialog"
           aria-expanded={open}
           title={progressTitle}
-          className="gap-1.5 px-1.5 text-muted-foreground sm:gap-2 sm:px-2.5"
+          className="gap-1.5 px-1.5 text-muted-foreground sm:gap-2 sm:px-2.5 lg:w-auto"
           onClick={(e) => e.stopPropagation()}
         >
           <CircleHelp className="size-3.5" />
+          {!showProgress && <span className="hidden text-xs lg:inline">What’s pending?</span>}
           {showProgress && (
             <>
               <span aria-hidden="true" className="h-1.5 w-8 overflow-hidden rounded-full bg-muted sm:w-20">

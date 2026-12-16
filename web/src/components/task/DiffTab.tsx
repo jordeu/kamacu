@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
+import { Delayed } from "@/components/Delayed";
 import { PanelLeft, RefreshCw } from "lucide-react";
 import { useTaskDiff } from "@/api/diffs";
 import { Button } from "@/components/ui/button";
@@ -35,9 +36,6 @@ export function DiffTab({ taskId }: { taskId: number }) {
   const { data, isPending, isError, error, isFetching, refetch } =
     useTaskDiff(taskId);
 
-  // First-load "Loading diff…" only renders after a 150ms delay (no flash —
-  // mirrors the TerminalPane showConnecting pattern).
-  const [showLoading, setShowLoading] = useState(false);
   // Tree pane visibility, toggled by the PanelLeft button.
   const [treeVisible, setTreeVisible] = useState(true);
   // The right-pane scroll container: IntersectionObserver root + scroll target.
@@ -52,15 +50,6 @@ export function DiffTab({ taskId }: { taskId: number }) {
     scrollRef,
     files.map((f) => `${f.path}:${f.hash}`).join("\n"),
   );
-
-  useEffect(() => {
-    if (!(isPending && !data)) {
-      setShowLoading(false);
-      return;
-    }
-    const timer = window.setTimeout(() => setShowLoading(true), 150);
-    return () => window.clearTimeout(timer);
-  }, [isPending, data]);
 
   // Scroll-only jump to a file's diff (UI-SPEC Decision 1). CSS.escape guards
   // paths with special characters (T-22-08). Never mutates collapse or Viewed.
@@ -102,9 +91,9 @@ export function DiffTab({ taskId }: { taskId: number }) {
   if (isPending && !data) {
     return (
       <div className="flex h-full min-h-0 items-center justify-center px-4 py-8 text-center">
-        {showLoading && (
+        <Delayed key={taskId}>
           <p className="text-sm text-muted-foreground">{`Loading diff…`}</p>
-        )}
+        </Delayed>
       </div>
     );
   }

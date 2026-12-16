@@ -2,11 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /**
  * The task view's tab strip is the architectural seam for the whole product
@@ -69,7 +65,10 @@ export function TaskTabs({
   useEffect(() => {
     const strip = stripRef.current;
     if (!strip) return;
-    const revealSelected = () => strip.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const revealSelected = () =>
+      strip
+        .querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
     revealSelected();
     const observer = new ResizeObserver(revealSelected);
     observer.observe(strip);
@@ -96,137 +95,120 @@ export function TaskTabs({
   if (tabs.length === 0) return null;
 
   return (
-    <Tabs
-      value={value}
-      onValueChange={onValueChange}
-      className="min-h-0 min-w-0 flex-1 gap-3 md:gap-6"
-    >
-      {/* Visible strip even with a single tab — the seam must be visible.
-          Never wraps: scrolls horizontally when bash tabs exceed the width. */}
-      <TabsList
+    <Tabs value={value} onValueChange={onValueChange} className="min-h-0 min-w-0 flex-1 gap-3 md:gap-6">
+      {/* The close buttons and rename editor share columns with their tabs
+          without becoming children of a button or the ARIA tab list. */}
+      <div
         ref={stripRef}
-        variant="line"
-        className="min-h-14 md:min-h-0 w-full shrink-0 justify-start overflow-x-auto border-b border-border"
+        className="grid min-h-14 shrink-0 auto-cols-max grid-rows-1 items-center gap-x-1 overflow-x-auto border-b border-border md:min-h-8"
       >
-        {tabs.map((tab) =>
-          tab.disabled ? (
-            // Disabled tab (no worktree): the trigger swallows pointer events,
-            // so the explanation tooltip fires on a wrapping span — mirror of
-            // the bash `+` disabled pattern. Label goes zinc-600 (disabled).
-            <Tooltip key={tab.id}>
-              <TooltipTrigger asChild>
-                <span className="inline-flex">
-                  <TabsTrigger
-                    value={tab.id}
-                    aria-label={tab.label}
-                    disabled
-                    className="min-h-11 flex-none px-3 md:min-h-0 md:px-2 data-active:after:bg-blue-500"
-                  >
-                    <span className="flex items-center gap-1">
-                      {tab.leading}
-                      <span className="text-zinc-600">{tab.label}</span>
-                    </span>
-                  </TabsTrigger>
-                </span>
-              </TooltipTrigger>
-              {tab.disabledTooltip && (
-                <TooltipContent>{tab.disabledTooltip}</TooltipContent>
-              )}
-            </Tooltip>
-          ) : (
-            <TabsTrigger
-              key={tab.id}
-              value={tab.id}
-              aria-label={tab.label}
-              className="min-h-11 flex-none px-3 md:min-h-0 md:px-2 data-active:after:bg-blue-500"
-            >
-              {/* dot + 4px gap + label (UI-SPEC) — trigger height unchanged */}
-              <span className="flex items-center gap-1">
-                {tab.leading}
-                {renamingId === tab.id ? (
-                  // Inline rename editor (TABS-01, D-01) — copies the TaskPage
-                  // title contract: Enter→blur (commit), Esc→cancelRef+blur
-                  // (no save), blur→commit. Lives INSIDE TabsTrigger next to
-                  // the × span, so — like the × (span[role=button], not a real
-                  // <button>) — pointer/click events stopPropagation to keep
-                  // the Radix trigger's select from firing while typing.
-                  <Input
-                    autoFocus
-                    aria-label={`Rename ${tab.label}`}
-                    maxLength={tab.renameMaxLength}
-                    value={draft}
-                    className="h-6 w-32 px-1 py-0 text-sm"
-                    onChange={(e) => setDraft(e.target.value)}
-                    onBlur={(e) => commitRename(tab, e.currentTarget.value)}
-                    onClick={(e) => e.stopPropagation()}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === "Enter") {
-                        e.currentTarget.blur();
-                      } else if (e.key === "Escape") {
-                        cancelRenameRef.current = true;
-                        e.currentTarget.blur();
-                      }
-                    }}
-                  />
-                ) : (
+        <TabsList
+          variant="line"
+          aria-label="Session tabs"
+          className="row-start-1 grid w-full grid-cols-subgrid justify-start px-0"
+          style={{ gridColumn: `1 / span ${tabs.length}` }}
+        >
+          {tabs.map((tab) => {
+            const rename = () => {
+              if (!tab.onRename) return;
+              setDraft(tab.label);
+              setRenamingId(tab.id);
+            };
+            const trigger = (
+              <TabsTrigger
+                key={tab.id}
+                value={tab.id}
+                aria-label={tab.label}
+                aria-keyshortcuts={tab.onRename ? "F2" : undefined}
+                disabled={tab.disabled}
+                className={`min-h-11 flex-none px-3 md:min-h-0 md:px-2 data-active:after:bg-blue-500 ${tab.onClose ? "pr-12 md:pr-8" : ""}`}
+                onKeyDown={(event) => {
+                  if (tab.onRename && event.key === "F2") {
+                    event.preventDefault();
+                    rename();
+                  }
+                }}
+              >
+                <span className="flex items-center gap-1">
+                  {tab.leading}
                   <span
-                    className={tab.muted ? "text-muted-foreground" : undefined}
-                    // Double-click enters rename mode (D-01) only when the tab
-                    // offers `onRename` (bash/tmux — D-02). stopPropagation so
-                    // the double-click does not also toggle selection; a
-                    // single-click still selects via the Radix trigger.
-                    onDoubleClick={
-                      tab.onRename
-                        ? (e) => {
-                            e.stopPropagation();
-                            setDraft(tab.label);
-                            setRenamingId(tab.id);
-                          }
-                        : undefined
+                    className={
+                      renamingId === tab.id
+                        ? "invisible w-32"
+                        : tab.muted
+                          ? "text-muted-foreground"
+                          : undefined
                     }
+                    onDoubleClick={tab.onRename ? rename : undefined}
                   >
                     {tab.label}
                   </span>
-                )}
-              </span>
-              {tab.onClose && (
-              <Tooltip>
+                </span>
+              </TabsTrigger>
+            );
+            if (!tab.disabled || !tab.disabledTooltip) return trigger;
+            return (
+              <Tooltip key={tab.id}>
                 <TooltipTrigger asChild>
-                  {/* span[role=button], NOT <button> — button-in-button is
-                      invalid HTML inside the TabsTrigger. Never red: closing
-                      a bash tab is routine (D-29), not destructive. */}
-                  <span
-                    role="button"
-                    tabIndex={0}
+                  <span className="inline-flex">{trigger}</span>
+                </TooltipTrigger>
+                <TooltipContent>{tab.disabledTooltip}</TooltipContent>
+              </Tooltip>
+            );
+          })}
+        </TabsList>
+        {tabs.map(
+          (tab, index) =>
+            tab.onClose && (
+              <Tooltip key={tab.id}>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
                     aria-label={tab.closeLabel ?? `Stop ${tab.label} and close tab`}
-                    className="ml-1 inline-flex size-11 shrink-0 items-center justify-center rounded-sm p-0.5 md:size-auto text-zinc-400 outline-none hover:bg-[#27272a] hover:text-zinc-50 focus-visible:ring-2 focus-visible:ring-blue-500"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      tab.onClose?.();
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        tab.onClose?.();
-                      }
-                    }}
+                    disabled={tab.disabled}
+                    className="relative row-start-1 inline-flex size-11 items-center justify-center justify-self-end rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:mr-1 md:size-6"
+                    style={{ gridColumn: index + 1 }}
+                    onClick={tab.onClose}
                   >
                     <X className="size-3" />
-                  </span>
+                  </button>
                 </TooltipTrigger>
                 <TooltipContent>{tab.closeLabel ?? "Stop and close"}</TooltipContent>
               </Tooltip>
-            )}
-            </TabsTrigger>
-          ),
+            ),
+        )}
+        {tabs.map(
+          (tab, index) =>
+            renamingId === tab.id && (
+              <Input
+                key={tab.id}
+                autoFocus
+                aria-label={`Rename ${tab.label}`}
+                maxLength={tab.renameMaxLength}
+                value={draft}
+                className="relative row-start-1 ml-2 h-7 w-32 bg-background px-1 py-0 text-sm"
+                style={{ gridColumn: index + 1 }}
+                onChange={(event) => setDraft(event.target.value)}
+                onBlur={(event) => commitRename(tab, event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  event.stopPropagation();
+                  if (event.nativeEvent.isComposing || (event.key !== "Escape" && event.key !== "Enter"))
+                    return;
+                  cancelRenameRef.current = event.key === "Escape";
+                  event.currentTarget.blur();
+                  stripRef.current
+                    ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+                    ?.focus();
+                }}
+              />
+            ),
         )}
         {trailing != null && (
-          <div className="ml-2 flex items-center">{trailing}</div>
+          <div className="row-start-1 ml-1 flex items-center" style={{ gridColumn: tabs.length + 1 }}>
+            {trailing}
+          </div>
         )}
-      </TabsList>
+      </div>
       {tabs.map((tab) =>
         tab.keepMounted ? (
           // forceMount + hidden-when-inactive: switching tabs never unmounts

@@ -47,21 +47,24 @@ function ProjectAvatar({
   const isRail = size === "rail";
   // The waiting dot is a rail-only visual (inline ignores it per D-07).
   const showWaiting = isRail && waiting;
+  const decorative = props["aria-hidden"] === true || props["aria-hidden"] === "true";
 
   return (
     <div
       data-slot="project-avatar"
+      data-initials={decorative ? letters : undefined}
       aria-label={showWaiting ? waitingLabel : undefined}
       style={{ backgroundColor: color }}
       className={cn(
         "flex shrink-0 items-center justify-center rounded-full font-medium leading-none text-white",
         isRail ? "size-6 text-xs" : "size-5 text-[10px]",
         showWaiting && "relative",
+        decorative && "before:content-[attr(data-initials)]",
         className,
       )}
       {...props}
     >
-      {letters}
+      {!decorative && letters}
       {showWaiting ? (
         <span
           aria-hidden="true"

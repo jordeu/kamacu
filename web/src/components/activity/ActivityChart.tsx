@@ -103,9 +103,18 @@ export function ActivityChart({
   );
 
   return (
-    <section className="flex flex-col gap-3">
-      <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{`Daily activity`}</h2>
+    <section className="flex flex-col gap-3 rounded-xl border bg-card/60 p-4">
+      <div className="flex flex-wrap items-center gap-4">
+        <h2 className="mr-auto text-base font-semibold">Daily activity</h2>
+        {Object.values(chartConfig).map(series => (
+          <span key={series.label} className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="size-2.5 rounded-sm" style={{ backgroundColor: series.color }} />
+            {series.label}
+          </span>
+        ))}
+      </div>
       <ChartContainer
+        role="group"
         config={chartConfig}
         className="h-48 w-full"
         aria-label={`Daily activity chart, ${dayBuckets.length} days`}

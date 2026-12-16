@@ -8,7 +8,8 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { InboxText, InboxTextAction } from "./InboxText";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button-variants";
 import { Textarea } from "@/components/ui/textarea";
 import {
   useContinueNotification,
@@ -107,11 +108,11 @@ export function InboxMessage({
   const content = (
     <article
       aria-labelledby={`question-${q.id}`}
-      className={dialog ? "py-2" : "border-t border-border px-4 py-6 sm:px-12"}
+      className={dialog ? "py-2" : "border-t border-border px-4 py-4 sm:px-12 sm:py-6"}
     >
       <div className="min-w-0">
-        <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
-          <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-start justify-between gap-2 sm:flex-nowrap">
+          <div className="min-w-0 basis-full sm:flex-1">
             <p className="break-words text-sm text-muted-foreground">
               {notification
                 ? q.source_name || "Notification"
@@ -195,7 +196,7 @@ export function InboxMessage({
         {notification && !operational && <RuleImprovement questionID={q.id} />}
         <AutomaticReply question={q} />
         {pending ? (
-          <div className="mt-6 space-y-6">
+          <div className="mt-3 space-y-4 sm:mt-6 sm:space-y-6">
             <div>
               <h3 className="mb-2 text-sm font-medium text-muted-foreground">
                 What happened
@@ -489,7 +490,6 @@ export function InboxMessage({
       className="group/message border-b border-border last:border-0 open:bg-muted/20"
     >
       <summary
-        aria-label={`Open question: ${q.question}`}
         className="flex cursor-pointer list-none items-start gap-3 px-3 py-4 outline-none transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:items-center sm:px-5 [&::-webkit-details-marker]:hidden"
       >
         <ChevronRight
@@ -509,7 +509,7 @@ export function InboxMessage({
           </span>
           <span className="min-w-0">
             <span
-              className={`block truncate text-sm ${pending ? "font-semibold" : "font-medium"}`}
+              className={`line-clamp-3 text-sm [overflow-wrap:anywhere] ${pending ? "font-semibold" : "font-medium"}`}
             >
               <InboxText text={q.question} />
             </span>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useActiveWorkspace } from "@/lib/useActiveWorkspace";
 import { useProjects } from "@/api/queries";
 import { useWorkspaces } from "@/api/queries";
@@ -30,12 +30,12 @@ export type ActivityWindow = "week" | "month";
 
 /**
  * Read and validate the saved scope against the parseScope grammar.
- * Stale/missing/tampered values fall back to the caller-provided default.
+ * A missing selection follows the active workspace. Invalid values use global.
  */
-function readScope(fallback: ActivityScope): ActivityScope {
+function readScope(): ActivityScope | null {
   const raw = localStorage.getItem(ACTIVITY_SCOPE_KEY);
   if (raw === null) {
-    return fallback;
+    return null;
   }
   if (
     raw === "global" ||
@@ -44,7 +44,7 @@ function readScope(fallback: ActivityScope): ActivityScope {
   ) {
     return raw as ActivityScope;
   }
-  return fallback;
+  return "global";
 }
 
 /**
@@ -77,29 +77,14 @@ export function useActivityView() {
   const { activeWorkspaceId } = useActiveWorkspace();
   const { data: workspaces } = useWorkspaces();
   const { data: projects } = useProjects();
-  const [savedScope, setSavedScope] = useState<ActivityScope>(() =>
-    readScope("global"),
-  );
+  const [selection, setSavedScope] = useState(readScope);
   const [window, setWindowState] = useState<ActivityWindow>(readWindow);
 
-  // Adopt the active workspace as the default scope on first open (D-05).
-  // The `localStorage.getItem(...) === null` guard ensures we never overwrite a
-  // user's explicit saved scope (Pitfall 6).
-  useEffect(() => {
-    if (
-      activeWorkspaceId !== null &&
-      localStorage.getItem(ACTIVITY_SCOPE_KEY) === null
-    ) {
-      setSavedScope(`workspace:${activeWorkspaceId}`);
-    }
-  }, [activeWorkspaceId]);
-
-  const scopeResolved = useMemo(
-    () =>
-      localStorage.getItem(ACTIVITY_SCOPE_KEY) !== null ||
-      activeWorkspaceId !== null,
-    [activeWorkspaceId],
-  );
+  // Use the workspace on the first resolved render. An explicit selection
+  // stays independent of workspace switches.
+  const scopeResolved = selection !== null || activeWorkspaceId !== null;
+  const savedScope: ActivityScope =
+    selection ?? (activeWorkspaceId === null ? "global" : `workspace:${activeWorkspaceId}`);
 
   const scope = useMemo<ActivityScope>(() => {
     if (savedScope === "global") return "global";

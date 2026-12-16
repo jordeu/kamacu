@@ -27,12 +27,19 @@ export interface AgentStatusEntry {
   projectName: string; // projects.name — bar row label (SBAR-10)
 }
 
-/** Single source of truth for card dots, the Agent tab dot, and sidebar
- *  chips (research Pattern 4) — one query, no per-project fan-out. */
-export function useAgentStatuses() {
+// Codex can look for a conversation by directory even in a brand new worktree.
+// Only the start/resume chooser needs this hint. Keep actual exits, including
+// those with a known session ID and conversations recovered after a restart.
+function knownAgentSessions(entries: AgentStatusEntry[]) {
+  return entries.filter((entry) => !(entry.resumeFallback && entry.status === "exited" && !entry.sessionId));
+}
+
+/** Card dots and the start/resume chooser share one status poll. */
+export function useAgentStatuses({ includeResumeFallback = false } = {}) {
   return useQuery({
     queryKey: ["agent-statuses"],
     queryFn: () => get<AgentStatusEntry[]>("/api/agents/status"),
+    select: includeResumeFallback ? undefined : knownAgentSessions,
     refetchInterval: 5000, // UI-SPEC: waiting surfaces within 5s
   });
 }

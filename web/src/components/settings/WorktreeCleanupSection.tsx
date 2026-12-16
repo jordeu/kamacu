@@ -35,14 +35,14 @@ export function WorktreeCleanupSection() {
   const orphaned = data?.counts.orphaned ?? 0;
 
   return (
-    <section className="flex flex-col gap-3">
+    <section id="worktree-cleanup" tabIndex={-1} className="flex scroll-mt-28 flex-col gap-3">
       <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{`Worktree cleanup`}</h2>
       <p className="text-xs text-muted-foreground">{SECTION_HELP}</p>
 
       {/* Header controls: [count (flex-1)] [Refresh] [Clean eligible]. */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="flex-1 text-sm text-muted-foreground">
-          {`${total} worktrees`}
+          {`${total} ${total === 1 ? "worktree" : "worktrees"}`}
           {orphaned > 0 && ` · ${orphaned} orphaned`}
         </span>
         <Tooltip>

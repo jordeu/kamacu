@@ -14,15 +14,17 @@ export function TaskStatusDropdown({
   projectName,
   disabled,
   onMove,
+  surface = "overview",
 }: {
   task: Task;
   projectName: string;
   disabled: boolean;
   onMove: (task: Task, status: Status) => void;
+  surface?: "overview" | "task";
 }) {
   const destination = useRef<Status | null>(null);
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
@@ -31,18 +33,23 @@ export function TaskStatusDropdown({
           onClick={(event) => event.stopPropagation()}
           onPointerDown={(event) => event.stopPropagation()}
           onKeyDown={(event) => event.stopPropagation()}
-          className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-1.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          className={`inline-flex shrink-0 items-center gap-1 rounded-md hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+            surface === "task"
+              ? "min-h-11 gap-2 border bg-card px-2.5 text-xs font-medium text-foreground md:min-h-7"
+              : "min-h-7 px-1.5 text-xs text-muted-foreground"
+          }`}
         >
           {STATUS_LABELS[task.status]}
           <ChevronDown className="size-3" aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
+        landmarkLabel="Task status"
         align="end"
         onCloseAutoFocus={(event) => {
           const status = destination.current;
           destination.current = null;
-          if (!status) return;
+          if (!status || surface === "task") return;
           // The trigger may move to another column or leave the overview.
           // Keep keyboard focus in the board instead of losing it to the body.
           event.preventDefault();
@@ -69,7 +76,7 @@ export function TaskStatusDropdown({
             <DropdownMenuRadioItem
               key={status}
               value={status}
-              className="min-h-9"
+              className="min-h-11 md:min-h-9"
             >
               {STATUS_LABELS[status]}
             </DropdownMenuRadioItem>
