@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -198,13 +199,17 @@ func registerSessionTools(s *mcp.Server, b *bridge) {
 	s.AddTool(
 		&mcp.Tool{
 			Name:        "start_task_agent",
-			Description: "Start the agent session for a task (spawns or resumes the task's Claude Code / opencode agent in its worktree). Bridges POST /api/sessions with {\"kind\":\"agent\",\"task_id\":N,\"resume\":bool} and returns Kamacu's 201 session-row JSON verbatim. Kamacu enforces one running agent per task — a second call surfaces 409 \"agent session already running\". resume:true resumes the task's stored agent session id; false/omitted = fresh spawn. The agent is the user's delegate — same trust level as delete_task and open_review.",
+			Description: "Start a task agent only when asked. Returns the session row, or HTTP 409 if already running. For a fresh start set send_description:true to also submit the saved description once. The result adds prompt_delivery (delivered = generation observed, not_ready = no input sent, uncertain = could not confirm submission). Never resend on an ambiguous result.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"task_id": map[string]any{
 						"type":        "integer",
 						"description": "The task id whose agent session to start. Required — agents run in the task's worktree.",
+					},
+					"send_description": map[string]any{
+						"type":        "boolean",
+						"description": "Wait for an empty prompt and send the saved task description once (default false). Requires a nonblank description and resume:false.",
 					},
 					"resume": map[string]any{
 						"type":        "boolean",
@@ -601,36 +606,29 @@ func (b *bridge) getSessionOutput(ctx context.Context, req *mcp.CallToolRequest)
 	return b.call(ctx, http.MethodGet, path, nil)
 }
 
-// startTaskAgent is the body of the start_task_agent tool handler. It POSTs
-// {"kind":"agent","task_id":N,"resume":bool} to /api/sessions and returns the
-// 201 session-row JSON verbatim via bridge.call (D-05 passthrough). This is
-// the MCP-only reversal of the "no auto-start" rule: the agent (the user's
-// delegate) can now spawn the agent session for a task. The browser's Start
-// button is unchanged.
-//
-// The bridge performs NO validation. Kamacu's (*sessionHandler).create
-// (internal/api/sessions.go:222) enforces server-side: task existence (404),
-// the one-running-agent-per-task dedup (409 "agent session already running"),
-// worktree presence (409 "task has no worktree"), and resume-presence (409
-// "no session to resume"). Each surfaces as a D-05 wrapped error — the bridge
-// adds NONE of that logic.
-//
-// resume is always sent (bool, default false) — mirrors moveTask always
-// sending after_id. The handler decodes resume with a false zero value, so
-// omitting it would be equivalent; sending it keeps the body self-describing.
+// Session creation, deduplication and optional first-prompt delivery all
+// belong to the server. Never fall back to writing into an existing session.
 func (b *bridge) startTaskAgent(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var args struct {
-		TaskID int64 `json:"task_id"`
-		Resume bool  `json:"resume"`
+		TaskID          int64 `json:"task_id"`
+		SendDescription bool  `json:"send_description"`
+		Resume          bool  `json:"resume"`
 	}
 	if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
 		return nil, fmt.Errorf("start_task_agent: invalid arguments: %w", err)
 	}
-	body, err := json.Marshal(map[string]any{
-		"kind":    "agent",
-		"task_id": args.TaskID,
-		"resume":  args.Resume,
-	})
+	payload := map[string]any{"kind": "agent", "task_id": args.TaskID, "resume": args.Resume}
+	if args.SendDescription {
+		payload["send_description"] = true
+		// Allow for launch, 30s readiness and 10s confirmation without
+		// changing the shared client's timeout for unrelated calls.
+		long := *b
+		client := *b.client
+		client.Timeout = time.Minute
+		long.client = &client
+		b = &long
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, fmt.Errorf("start_task_agent: marshal body: %w", err)
 	}

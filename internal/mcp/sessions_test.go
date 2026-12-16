@@ -1017,3 +1017,21 @@ func TestBridge_SendSessionMessage_EmptyMessage_StillPosted(t *testing.T) {
 		t.Errorf("body message: want \"\" (empty message posted verbatim — bridge does no validation), got %q", gotBody["message"])
 	}
 }
+
+func TestBridge_StartTaskAgent_SendDescription(t *testing.T) {
+	const result = `{"id":"new","prompt_delivery":"uncertain"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var args map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&args); err != nil || r.URL.Path != "/api/sessions" || args["send_description"] != true || args["task_id"] != float64(7) {
+			t.Errorf("unexpected request %s %v: %v", r.URL.Path, args, err)
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(result))
+	}))
+	defer srv.Close()
+	b := &bridge{base: srv.URL, client: &http.Client{Timeout: 10 * time.Second}}
+	res, err := b.startTaskAgent(context.Background(), newCallToolRequest(json.RawMessage(`{"task_id":7,"send_description":true}`)))
+	if err != nil || res.Content[0].(*mcpsdk.TextContent).Text != result || b.client.Timeout != 10*time.Second {
+		t.Fatalf("result %v err %v timeout %s", res, err, b.client.Timeout)
+	}
+}

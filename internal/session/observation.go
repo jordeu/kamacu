@@ -31,27 +31,35 @@ func (s *Session) WriteObserved(revision, input uint64, body, submit []byte) err
 }
 
 func (s *Session) writeObserved(revision, input uint64, body, submit []byte, guard func(observation.Snapshot) bool) error {
+	_, err := s.submitObserved(revision, input, body, submit, guard)
+	return err
+}
+
+// submitObserved timestamps the submit key separately from the paste so
+// terminal echoes during the paste cannot confirm a turn.
+func (s *Session) submitObserved(revision, input uint64, body, submit []byte, guard func(observation.Snapshot) bool) (time.Time, error) {
 	s.inputMu.Lock()
 	defer s.inputMu.Unlock()
 	s.mu.Lock()
 	if s.status != StatusRunning || s.stopRequested || s.observer == nil {
 		s.mu.Unlock()
-		return ErrObservedChanged
+		return time.Time{}, ErrObservedChanged
 	}
 	obs := s.observer.Snapshot()
 	if obs.Revision != revision || obs.Input != input || guard != nil && !guard(obs) {
 		s.mu.Unlock()
-		return ErrObservedChanged
+		return time.Time{}, ErrObservedChanged
 	}
 	s.observer.Input()
 	s.lastInputSource = "external"
 	s.mu.Unlock()
 	if _, err := s.ptmx.Write(body); err != nil {
-		return err
+		return time.Time{}, err
 	}
 	time.Sleep(100 * time.Millisecond)
+	at := time.Now()
 	_, err := s.ptmx.Write(submit)
-	return err
+	return at, err
 }
 
 // WriteMessage excludes keyboard input and other message writers between the

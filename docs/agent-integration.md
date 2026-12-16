@@ -114,11 +114,26 @@ receive no context variable.
 
 Startup installs the bundled `find-project` and `new-task` skills in the global
 library. Startup upgrades unchanged copies of `new-task` and preserves local
-edits and custom skill links. When the user asks to start work on a newly
-created task, `new-task` instructs the agent to call `start_task_agent` and
-send the full task description as the first prompt via `send_session_message`.
-Creation alone leaves the task unstarted. Existing tasks receive defaults once during
-upgrade. Project `instructions.md` becomes `memory.md`, with the old name
+edits and custom skill links. Creation alone leaves the task unstarted.
+
+When the user asks to start work on a newly created task, `new-task` calls
+`start_task_agent` with `task_id` and `send_description: true`. This option
+requires a fresh start and a nonblank saved description. An already running
+agent returns HTTP 409 and receives no input. Omitting the option preserves
+the usual start or resume behavior.
+
+Kamacu waits up to 30 seconds for an empty prompt, submits the description
+once, and watches for up to 10 seconds for a generation indicator. The
+session row includes `prompt_delivery` when the option is enabled.
+
+- `delivered` means Kamacu observed the agent generating after submission.
+- `not_ready` means Kamacu could not verify a safe first prompt and sent no input.
+- `uncertain` means a write was attempted but Kamacu could not confirm delivery.
+  This can happen when an agent finishes quickly or has an unrecognized
+  progress display. Inspect the returned session before taking further action.
+  Never resend automatically.
+
+Existing tasks receive defaults once during upgrade. Project `instructions.md` becomes `memory.md`, with the old name
 available to running agents. If both files exist, startup reports the conflict
 and keeps both. The task catalog uses `memory.md`.
 
