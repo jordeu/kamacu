@@ -664,7 +664,7 @@ func TestApprovedPRCompletionClosesWithCorrectedEvidence(t *testing.T) {
 	s.Model = quoteRepairModel{response: func(string, any) any {
 		calls++
 		if calls == 1 {
-			return Decision{ClearMatch: true, Outcome: "reply", RuleIDs: []string{"after-approval"}, Reason: "The approval was published, so the close-session rule applies.", OptionID: "exit", Evidence: []string{quote, `options: {"id":"exit","label":"Close session"}`, "rule: after I approved a PR we can close the session"}}
+			return Decision{ClearMatch: true, Outcome: "reply", RuleIDs: []string{"after-approval"}, Reason: "The approval was published, so the close-session rule applies.", OptionID: "exit", Answer: "Close session", Evidence: []string{quote, `options: {"id":"exit","label":"Close session"}`, "rule: after I approved a PR we can close the session"}}
 		}
 		return map[string]any{"evidence": []string{quote}}
 	}}
@@ -737,4 +737,57 @@ func TestScopedRulePreviewAndPausedPublication(t *testing.T) {
 		t.Fatal(result, calls, err)
 	}
 
+}
+
+func TestConflictingAnswerCanBePreviewedWithoutSending(t *testing.T) {
+	s, who := setup(t)
+	ctx := context.Background()
+	d := reply()
+	d.Answer = "Wait for approval."
+	s.Model = modelFunc(func(context.Context, monitor.Profile, string) (Decision, error) { return d, nil })
+	q := observed(t, s, who, "conflict")
+	if err := s.Inbox.FinalizePublication(ctx, q.ID); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.Inbox.Get(ctx, q.ID)
+	if err != nil || saved.Automation == nil || !strings.Contains(saved.Automation.Error, "separate answer") {
+		t.Fatal(saved, err)
+	}
+	if _, err := s.Recheck(ctx, q.ID, q.Revision); !errors.Is(err, ErrMessageChanged) {
+		t.Fatal("stale revision accepted", err)
+	}
+	d.Answer = "Yes, proceed."
+	d.Evidence = []string{"quote: release is verified"}
+	calls := 0
+	s.Model = quoteRepairModel{response: func(prompt string, schema any) any {
+		calls++
+		if calls == 1 {
+			return d
+		}
+		return map[string]any{"evidence": reply().Evidence}
+	}}
+	preview, err := s.Recheck(ctx, q.ID, saved.Revision)
+	if err != nil || calls != 2 || preview.Revision != saved.Revision || preview.Decision.OptionID != "yes" {
+		t.Fatal(preview, err)
+	}
+	assertPending(t, s, 1)
+
+	s.Model = modelFunc(func(context.Context, monitor.Profile, string) (Decision, error) {
+		if _, err := s.DB.Exec("UPDATE inbox_agent_settings SET revision=revision+1 WHERE id=1"); err != nil {
+			t.Fatal(err)
+		}
+		return reply(), nil
+	})
+	if _, err := s.Recheck(ctx, q.ID, saved.Revision); !errors.Is(err, ErrChanged) {
+		t.Fatal("returned a suggestion based on outdated rules", err)
+	}
+	s.Model = modelFunc(func(context.Context, monitor.Profile, string) (Decision, error) {
+		if _, err := s.DB.Exec("UPDATE inbox_questions SET revision=revision+1 WHERE id=?", q.ID); err != nil {
+			t.Fatal(err)
+		}
+		return reply(), nil
+	})
+	if _, err := s.Recheck(ctx, q.ID, saved.Revision); !errors.Is(err, ErrMessageChanged) {
+		t.Fatal("returned a stale suggestion", err)
+	}
 }

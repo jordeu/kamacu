@@ -34,17 +34,31 @@ func (s *Service) assessmentInput(ctx context.Context, c Config, q inbox.Questio
 	return source, snapshot, prompt, nil
 }
 
-func (s *Service) assess(ctx context.Context, p monitor.Profile, c Config, q inbox.Question, snapshot, prompt string) ([]byte, error) {
-	return s.Model.GenerateValidatedJSON(ctx, p, prompt, decisionSchema(), func(raw []byte) error {
+func (s *Service) assess(ctx context.Context, p monitor.Profile, c Config, q inbox.Question, snapshot, prompt string) (Decision, error) {
+	var decision Decision
+	_, err := s.Model.GenerateValidatedJSON(ctx, p, prompt, decisionSchema(), func(raw []byte) error {
 		var d Decision
 		if err := decode(raw, &d); err != nil {
 			return err
 		}
+		// Some models echo the selected button label into the text field.
+		// Collapse only an exact match, before validation and any quote repair.
+		if d.Outcome == "reply" && d.OptionID != "" && d.Answer != "" {
+			for _, option := range q.Options {
+				if option.ID == d.OptionID && option.Label == d.Answer {
+					d.Answer = ""
+					break
+				}
+			}
+		}
+		decision = d
 		return validate(d, c, q, snapshot)
 	})
+	return decision, err
 }
 
 type Preview struct {
+	Revision int64    `json:"revision"`
 	Message  string   `json:"message"`
 	Decision Decision `json:"decision"`
 }
@@ -72,8 +86,8 @@ func (s *Service) Preview(ctx context.Context, id string, rules []Rule, board in
 	if err != nil {
 		return result, err
 	}
-	result.Message = q.Question
-	if !eligible(q) || q.Automation != nil || board != 0 && q.AutomationProjectID != board {
+	if !eligible(q) || (q.Automation != nil && !canRecheck(q)) || board != 0 && q.AutomationProjectID != board {
+		result.Message = q.Question
 		result.Decision = Decision{Outcome: "skip", Reason: "This example is outside the rule’s scope or is ineligible for automatic replies."}
 		return result, nil
 	}
@@ -84,9 +98,38 @@ func (s *Service) Preview(ctx context.Context, id string, rules []Rule, board in
 	if err := prepareRules(ctx, s.DB, rules, c.Rules); err != nil {
 		return result, err
 	}
-	c.Rules = applicableRules(rules, q.AutomationProjectID, q.AutomationBoardKey)
+	c.Rules = rules
+	return s.previewRules(ctx, q, c)
+}
+
+var ErrMessageChanged = errors.New("This message changed. Review the latest version before checking again.")
+
+func canRecheck(q inbox.Question) bool {
+	return q.Automation != nil && q.Automation.Status == "failed" &&
+		q.AnswerSource != "inbox_agent" && q.DeliveryStatus != "uncertain" && q.SnoozedUntil == nil
+}
+
+// Recheck previews the saved rules without claiming a decision or sending a reply.
+func (s *Service) Recheck(ctx context.Context, id string, revision int64) (Preview, error) {
+	q, err := s.Inbox.Get(ctx, id)
+	if err != nil {
+		return Preview{}, err
+	}
+	if q.Revision != revision || !eligible(q) || !canRecheck(q) {
+		return Preview{}, ErrMessageChanged
+	}
+	c, err := s.Config(ctx)
+	if err != nil {
+		return Preview{}, err
+	}
+	return s.previewRules(ctx, q, c)
+}
+
+func (s *Service) previewRules(ctx context.Context, q inbox.Question, c Config) (Preview, error) {
+	result := Preview{Message: q.Question, Revision: q.Revision}
+	c.Rules = applicableRules(c.Rules, q.AutomationProjectID, q.AutomationBoardKey)
 	if len(c.Rules) == 0 {
-		result.Decision = Decision{Outcome: "skip", Reason: "No enabled reply rule applies to this example."}
+		result.Decision = Decision{Outcome: "skip", Reason: "No enabled reply rule applies to this message."}
 		return result, nil
 	}
 	if c.ProfileID == nil || s.Model == nil {
@@ -98,17 +141,29 @@ func (s *Service) Preview(ctx context.Context, id string, rules []Rule, board in
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(c.TimeoutSeconds)*time.Second)
 	defer cancel()
+	// Exclude rejected proposals from the evidence for the fresh assessment.
+	q.Automation = nil
 	_, snapshot, prompt, err := s.assessmentInput(ctx, c, q)
 	if err != nil {
 		return result, err
 	}
 	ctx = monitor.WithGenerationOptions(ctx, monitor.GenerationOptions{OutputTokens: c.OutputTokens, Timeout: time.Duration(c.TimeoutSeconds) * time.Second})
-	raw, err := s.assess(ctx, p, c, q, snapshot, prompt)
+	result.Decision, err = s.assess(ctx, p, c, q, snapshot, prompt)
+	if errors.Is(err, ErrEvidenceQuote) {
+		result.Decision, err = s.correctEvidence(ctx, p, c, q, snapshot, prompt, result.Decision)
+	}
 	if err != nil {
 		return result, err
 	}
-	if err = decode(raw, &result.Decision); err != nil {
+	if err := s.current(ctx, c, p); err != nil {
 		return result, err
+	}
+	latest, err := s.Inbox.Get(ctx, q.ID)
+	if err != nil {
+		return result, err
+	}
+	if latest.Revision != q.Revision || !eligible(latest) || latest.AutomationBoardKey != q.AutomationBoardKey {
+		return result, ErrMessageChanged
 	}
 	if result.Decision.OptionID != "" {
 		for _, o := range q.Options {
