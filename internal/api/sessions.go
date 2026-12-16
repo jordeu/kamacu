@@ -349,10 +349,27 @@ func (h *sessionHandlers) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+	var description string
+	if req.SendDescription {
+		if req.Kind != "agent" || req.TaskID <= 0 || req.Resume {
+			writeError(w, http.StatusBadRequest, "send_description requires a fresh task agent")
+			return
+		}
+		req.firstPrompt = &description
+	}
 	req.ctx = r.Context()
 	sess, err := h.createSession(req)
 	if err != nil {
 		writeError(w, err.status, err.message)
+		return
+	}
+	if req.SendDescription {
+		body, submit := wrapInputForWrite(description)
+		delivery := sess.SendFirstPrompt(r.Context(), []byte(body), []byte(submit))
+		writeJSON(w, http.StatusCreated, struct {
+			session.Info
+			PromptDelivery string `json:"prompt_delivery"`
+		}{sess.Info(), delivery})
 		return
 	}
 	writeJSON(w, http.StatusCreated, sess.Info())
@@ -360,6 +377,8 @@ func (h *sessionHandlers) create(w http.ResponseWriter, r *http.Request) {
 
 type sessionCreateRequest struct {
 	ctx                context.Context
+	firstPrompt        *string        // Filled under the launch lock after the existing-session check.
+	SendDescription    bool           `json:"send_description"`
 	Pending            *pendingFilter `json:"-"`
 	PendingBeforeSpawn func() bool    `json:"-"`
 	TaskID             int64          `json:"task_id"`
@@ -525,6 +544,14 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 					return nil, &sessionCreateError{http.StatusConflict, "agent session already running"}
 				}
 			}
+		}
+	}
+	if req.firstPrompt != nil {
+		if err := h.db.QueryRowContext(req.ctx, "SELECT description FROM tasks WHERE id = ?", req.TaskID).Scan(req.firstPrompt); err != nil {
+			return nil, &sessionCreateError{http.StatusInternalServerError, "could not read task description"}
+		}
+		if strings.TrimSpace(*req.firstPrompt) == "" || strings.ContainsRune(*req.firstPrompt, '\x1b') {
+			return nil, &sessionCreateError{http.StatusBadRequest, "task description must be nonblank and contain no terminal escapes"}
 		}
 	}
 	if req.Resume {

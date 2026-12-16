@@ -2468,3 +2468,57 @@ func TestFailedAgentStartAndShellLeaveTodoUnchanged(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionSendDescription(t *testing.T) {
+	srv, mgr, db := newAgentServer(t)
+	id, _ := worktreeTask(t, srv, "First prompt")
+	path := filepath.Join(t.TempDir(), "claude")
+	script := `#!/bin/bash
+stty -echo
+printf '❯ '
+IFS= read -r first
+IFS= read -r second
+printf '%s\n%s' "$first" "$second" > "$RECEIVED"
+printf '\n✻ Thinking… (2s)\n'
+while IFS= read -r more; do echo "$more" >> "$RECEIVED"; done
+`
+	if err := os.WriteFile(path, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	received := filepath.Join(t.TempDir(), "received")
+	t.Setenv("RECEIVED", received)
+	mgr.SetAgentConfig(session.AgentConfig{ClaudeBin: path, Token: testHookToken, BaseURL: srv.URL})
+	req := map[string]any{"task_id": id, "kind": "agent", "send_description": true}
+	url := srv.URL + "/api/sessions"
+	if status, body := doJSON(t, "POST", url, req); status != 400 || len(mgr.List()) != 0 {
+		t.Fatalf("blank description: %d %v", status, body)
+	}
+	const description = "Check this\n  https://example.com"
+	if _, err := db.Exec("UPDATE tasks SET description=? WHERE id=?", description, id); err != nil {
+		t.Fatal(err)
+	}
+	req["resume"] = true
+	if status, body := doJSON(t, "POST", url, req); status != 400 || len(mgr.List()) != 0 {
+		t.Fatalf("resume with first prompt: %d %v", status, body)
+	}
+	delete(req, "resume")
+	status, body := doJSON(t, "POST", url, req)
+	if status != 201 || body["prompt_delivery"] != "delivered" {
+		t.Fatalf("start: %d %v", status, body)
+	}
+	sess, ok := mgr.Get(body["id"].(string))
+	if !ok {
+		t.Fatal("missing agent")
+	}
+	// The existing-session conflict takes priority even if the description
+	// has since been cleared.
+	if _, err := db.Exec("UPDATE tasks SET description='' WHERE id=?", id); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := doJSON(t, "POST", url, req); status != 409 || body["error"] != "agent session already running" {
+		t.Fatalf("duplicate: %d %v", status, body)
+	}
+	if got, err := os.ReadFile(received); err != nil || string(got) != "\x1b[200~"+description+"\x1b[201~" || sess.Observation().Input != 1 {
+		t.Fatalf("received %q, err=%v input=%d", got, err, sess.Observation().Input)
+	}
+}

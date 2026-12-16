@@ -113,7 +113,8 @@ func upgradeNewTask(dest string, mode os.FileMode) error {
 	switch fmt.Sprintf("%x", sha256.Sum256(old)) {
 	case "e2e6ea2f6ceeab66cbd79e7c040cfabdf0ad66c4ce0a50367dc08c2d2dffb7d4", // v1
 		"0ba4785d74f1536b60b76706ac672b018b76550312df2626b2df3becbec632bb", // v2
-		"1a8b2e91c1e44f7ed0a43332f98d383a5ce9ef957db4ef95bb96ad972a8d685f": // v3
+		"1a8b2e91c1e44f7ed0a43332f98d383a5ce9ef957db4ef95bb96ad972a8d685f", // v3
+		"810714d9461e15c2263907583b8f1013db589485f98ea1f0d066609fa91cad4b": // v4
 	default:
 		return nil
 	}

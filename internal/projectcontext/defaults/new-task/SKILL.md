@@ -47,20 +47,8 @@ to step 6 with its task ID.
    `worktree_path` or `worktree_error`, and any `context_error`. If creation
    is uncertain, check the board before retrying. Stop here unless the user
    asks to start work.
-6. When asked to start work, **start the agent and send the task description
-   as its first prompt** using Kamacu MCP.
-   - Use the saved `description` from the creation result. On a follow-up
-     request or if the field is missing, call `get_task` with `task_id`.
-     If the description is blank, ask for it before starting.
-   - Call `start_task_agent` with `task_id`. Use the returned `id` as
-     `session_id`. If already running, use `list_sessions` with `task_id`
-     to locate that task’s running `agent` session.
-   - Poll `get_session_output` with `session_id` briefly, decoding its base64
-     `output`. Wait for the agent’s initial input prompt. If work has already
-     started, skip the send. If startup is blocked or you cannot tell whether
-     this is the first prompt, report the session ID and what you observed.
-   - Call `send_session_message` once with `session_id` and the full saved
-     `description` verbatim as `message`, preserving formatting and links.
-   - A positive `bytes_written` confirms the terminal write. Check session
-     output for agent activity before claiming work began. If delivery is
-     uncertain, report it without resending the prompt.
+6. Only when asked to start work, call `start_task_agent` once with
+   `task_id` and `send_description: true`. If the description is blank,
+   ask for it. Claim delivery only for `prompt_delivery: delivered`.
+   Otherwise report the result and any session ID. Never resend the prompt
+   or write to an already running session.

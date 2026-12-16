@@ -3,71 +3,17 @@ package monitor
 import (
 	"crypto/sha256"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
 	"kamacu/internal/observation"
 	"kamacu/internal/pi"
+	"kamacu/internal/session"
 )
 
-// Only the complete, recognized Codex progress footer is normalized. Numbers,
-// clocks and spinner-like characters in arbitrary agent output are evidence.
-var generationFooter = regexp.MustCompile(`(?m)^([ \t]*• Working \()[0-9]+(?:m [0-9]+s|s)( • esc to interrupt\)[ \t]*)$`)
-
-// Claude's present-tense status has an ellipsis; its completed "Worked for"
-// footer deliberately does not match. Keep the verb and effort text meaningful.
-var claudeGeneration = regexp.MustCompile(`^([✻✽✶✳✢·]) ([\p{L}]+)… \(([0-9]+m )?[0-9]+s(?: · [↓↑↕] [0-9]+(?:\.[0-9]+)?[km]? tokens)?( · thinking with [a-z]+ effort)?\)$`)
-
-// Only the last matching status for this engine is UI. Earlier status-shaped
-// lines may be quoted examples or command output and must remain meaningful.
-func generationLine(screen, engine string) int {
-	lines := strings.Split(screen, "\n")
-	if engine == "pi" {
-		return pi.WorkingLine(lines)
-	}
-	last := -1
-	fenced := false
-	for i, line := range lines {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~") {
-			fenced = !fenced
-			continue
-		}
-		if fenced || i < max(0, len(lines)-8) {
-			continue
-		}
-		if (engine == "codex" && generationFooter.MatchString(line)) || (engine == "claude" && claudeGeneration.MatchString(line)) {
-			last = i
-		}
-	}
-	return last
+func activeGeneration(screen, engine string) bool {
+	return session.GenerationLine(screen, engine) >= 0
 }
-
-func normalizedScreen(screen, engine string) string {
-	index := generationLine(screen, engine)
-	if index < 0 {
-		return screen
-	}
-	lines := strings.Split(screen, "\n")
-	line := lines[index]
-	switch engine {
-	case "pi":
-		lines[index] = "── <spinner> Working ──"
-		if timer := pi.ElapsedLine(lines, index); timer >= 0 {
-			lines[timer] = "Elapsed <elapsed>"
-		}
-	case "codex":
-		lines[index] = generationFooter.ReplaceAllString(line, "${1}<elapsed>${2}")
-	case "claude":
-		if m := claudeGeneration.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
-			lines[index] = "<spinner> " + m[2] + "… (<progress>" + m[4] + ")"
-		}
-	}
-	return strings.Join(lines, "\n")
-}
-
-func activeGeneration(screen, engine string) bool { return generationLine(screen, engine) >= 0 }
 
 // Only a recognized current dialog can accelerate or preempt inference.
 // Historical menus, conversational text and log/code keywords are analyzed by
@@ -265,7 +211,7 @@ func (w *watch) hasVisibleAttention(s observation.Snapshot) bool {
 }
 
 func meaningfulFingerprint(s observation.Snapshot, engine string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(normalizedScreen(s.Screen, engine))))
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(session.NormalizedScreen(s.Screen, engine))))
 }
 
 // promptSnapshot removes only contiguous suffix/prefix overlaps between
@@ -338,7 +284,7 @@ func rebaseRoutineDecision(d Decision, old, current observation.Snapshot, engine
 	}
 	// Rebase only the actual selected UI line in both snapshots. An earlier
 	// quoted status must never become the replacement detection evidence.
-	oldIndex, currentIndex := generationLine(old.Screen, engine), generationLine(current.Screen, engine)
+	oldIndex, currentIndex := session.GenerationLine(old.Screen, engine), session.GenerationLine(current.Screen, engine)
 	if oldIndex < 0 || currentIndex < 0 {
 		return d, false
 	}
@@ -363,10 +309,10 @@ func historyCovered(old, current observation.Snapshot, engine string) bool {
 	}
 	sources := append([]string{old.Screen}, old.History...)
 	for i, source := range sources {
-		sources[i] = normalizedScreen(source, engine)
+		sources[i] = session.NormalizedScreen(source, engine)
 	}
 	for _, h := range current.History {
-		normalized := normalizedScreen(h, engine)
+		normalized := session.NormalizedScreen(h, engine)
 		covered := false
 		for _, source := range sources {
 			if strings.Contains(source, normalized) {

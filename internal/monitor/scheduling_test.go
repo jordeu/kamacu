@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"kamacu/internal/observation"
+	"kamacu/internal/session"
 )
 
 func TestGenerationRecognitionAndNormalization(t *testing.T) {
@@ -17,7 +18,7 @@ func TestGenerationRecognitionAndNormalization(t *testing.T) {
 		if !activeGeneration(tc.before, tc.engine) || !activeGeneration(tc.after, tc.engine) {
 			t.Fatalf("unrecognized: %s", tc.before)
 		}
-		if normalizedScreen(tc.before, tc.engine) != normalizedScreen(tc.after, tc.engine) {
+		if session.NormalizedScreen(tc.before, tc.engine) != session.NormalizedScreen(tc.after, tc.engine) {
 			t.Fatalf("cosmetic progress changed content: %s", tc.before)
 		}
 	}
@@ -29,7 +30,7 @@ func TestGenerationRecognitionAndNormalization(t *testing.T) {
 	if activeGeneration("• Working (4s • esc to interrupt)", "custom") {
 		t.Fatal("custom engine incorrectly deferred")
 	}
-	if normalizedScreen("Total 109 tokens", "codex") == normalizedScreen("Total 110 tokens", "codex") {
+	if session.NormalizedScreen("Total 109 tokens", "codex") == session.NormalizedScreen("Total 110 tokens", "codex") {
 		t.Fatal("arbitrary counters normalized")
 	}
 }
