@@ -1,0 +1,144 @@
+# Install Kamacu and run your first task
+
+[Documentation](README.md) · [Visual tour](tour.md) · [Settings](settings.md)
+
+You’ll use a local Git repository, start one coding agent, and check its work. A GitHub account is optional.
+
+## Installation options
+
+Use macOS or Linux on x86-64 or ARM64. Install Git and a terminal coding agent, then launch that agent once in a terminal to complete sign-in. Install `tmux` for persistent shell tabs. Kamacu runs the CLI as your user, so choose a repository and agent you trust.
+
+**Install the latest stable release** with [scripts/install.sh](../scripts/install.sh). It needs `curl`, `tar`, and either `sha256sum` or `shasum`. Only the binary goes into your user bin directory. The script leaves startup services and shell files alone.
+
+```sh
+installer=$(mktemp) &&
+  curl -qfsSL --proto '=https' https://raw.githubusercontent.com/jordeu/kamacu/master/scripts/install.sh -o "$installer" &&
+  sh "$installer" &&
+  rm -f "$installer"
+```
+
+From a clone of this repository, you can run `sh scripts/install.sh` directly. To choose another destination, set `KAMACU_INSTALL_DIR` to an absolute directory before running the script.
+
+| Other ways to install | How |
+| --- | --- |
+| Download manually | On the [releases page](https://github.com/jordeu/kamacu/releases/latest), get the archive below and `checksums.txt`. Verify and extract as described below. |
+| Ask your coding agent | Paste the instruction in [the agent installer guide](install.md#0-the-instruction-this-document-serves). It checks existing installs and offers a login service for Linux or macOS. |
+| Try the current source | With Go 1.27.5+ and Node 22.22+, run `make build` and `./bin/kamacu serve` in the repository. See [development](operations.md#development). |
+
+<details>
+<summary>Choose and verify a release archive</summary>
+
+Run `uname -sm` to identify your machine.
+
+| System | Processor | Archive ending |
+| --- | --- | --- |
+| Darwin (macOS) | Apple Silicon | `darwin_arm64.tar.gz` |
+| Darwin (macOS) | Intel | `darwin_amd64.tar.gz` |
+| Linux | aarch64 or arm64 | `linux_arm64.tar.gz` |
+| Linux | x86_64 | `linux_amd64.tar.gz` |
+
+In a new directory containing only the downloaded archive and `checksums.txt`, run `shasum -a 256 kamacu_*.tar.gz` or `sha256sum kamacu_*.tar.gz`. Compare the entire hash to the line for that exact filename in `checksums.txt`. Stop if it differs or is missing. Once it matches, extract and install the binary.
+
+```sh
+tar -xzf kamacu_*.tar.gz kamacu
+mkdir -p "$HOME/.local/bin"
+install -m 755 kamacu "$HOME/.local/bin/kamacu"
+```
+
+The checksum checks the archive against the published manifest. Both files come from the same GitHub release.
+
+</details>
+
+## Start the server
+
+```sh
+"$HOME/.local/bin/kamacu" --version
+"$HOME/.local/bin/kamacu" serve
+```
+
+Leave this terminal open and go to [http://127.0.0.1:7333](http://127.0.0.1:7333). If you already configured a background service, just open the URL. You can use `kamacu` by itself as the command name once `~/.local/bin` is on your PATH.
+
+Check the version printed above. If you [built from source](operations.md#development), go straight to [First launch](#first-launch).
+
+### Release 1.15.0
+
+1. Open **Settings → Monitoring → Add monitoring model**. Name the profile. For an existing login, choose **Installed Claude Code login** or **Installed Codex login**. You can leave **Model** and **Executable** blank. The monitoring provider will receive terminal text. Choose a provider you trust with your code.
+2. Select **Test connection**, then **Save**. Choose the saved model under **Global default (including Scratchpad)**.
+3. Use **Add project → Local folder**. If GitHub integration is off, the path field appears immediately. Enter the path printed by `git rev-parse --show-toplevel` in your local repository and select **Add project**. Next to the project in the sidebar, open **⋯ → Project settings → Agent**, choose your installed CLI and select **Save changes**.
+4. Choose **New task**, give it a title and description, and select **Create & Start**. When the CLI is ready, select **⋯ → Insert description**. This pastes the text into the prompt. Review it and press **Enter** to submit.
+5. Inspect the changes in **Diff** and preserve any work you want to keep. Drag the card to **Done** on the board. Select **Keep worktree** to keep the files.
+
+### First launch
+
+The screenshots and steps that follow show the current source build with sample projects.
+
+![First launch with a monitoring setup prompt, Add project and Configure agents](images/welcome.png)
+
+Open **Configure agents** to see which CLI commands Kamacu can find. If yours is missing, install it on the machine running Kamacu. Restart the server if you changed its PATH, then use **Check commands**. Sign in through the CLI before starting your first task.
+
+## Choose a monitoring model
+
+Your **coding agent** edits files. A **monitoring model** reads terminal output to recognize questions, errors and completed work. Kamacu needs a monitoring model before it can start an agent. You can still add projects and save tasks before choosing one.
+
+Choose a provider you trust with the text shown in your terminal, including any code or secrets printed there. Provider charges and usage limits may apply. You can use a local endpoint.
+
+1. Select **Set up monitoring → Add model profile**. From Settings, the same editor is under **Agents → Model profiles**.
+2. Name the profile. For an existing CLI login, choose **Installed Claude Code login** or **Installed Codex login**. Leave **Model** and **Executable** blank to use the CLI defaults. For an API or local model, use the [endpoint setup guide](inbox.md#setup).
+3. Select **Test connection**, wait for success, then **Save**.
+
+![Model profile editor using an installed Codex login with a successful connection test](images/profile.png)
+
+4. Select the saved profile under **Global monitoring model (including Scratchpad)**. Saving a profile alone leaves monitoring unassigned. For one workspace only, expand **Workspace overrides** and select its model instead.
+5. Choose **Done**. You can change this later in **Settings → Agents → Terminal monitoring**.
+
+![Global monitoring model set to the saved Codex profile](images/monitoring.png)
+
+## Add a repository
+
+Find the full path by running this command inside your checkout.
+
+```sh
+git rev-parse --show-toplevel
+```
+
+Choose **Add project**, paste the path into **Repository path** and check the suggested name. If GitHub integration is on, choose **Local folder** first. Use a path on the computer running Kamacu. Under **Coding agent**, choose the CLI you signed in to or follow the workspace default. Select **Add project** to open its board.
+
+![Adding a local checkout with the display name Atlas Maps](images/project.png)
+
+Each task uses a separate working directory. Commit the files you want the agent to see first. Uncommitted edits in your original checkout won’t follow the task. For an empty Git repository, Kamacu can create an initial empty commit when provisioning the first worktree.
+
+To clone a repository instead, sign in with `gh auth login`, enable [GitHub integration](settings.md#github) and use **GitHub repo** with an `owner/name` reference.
+
+## Start a task and verify it
+
+Press **N** on the board or click **New task**. Give it a title such as “Document how to run tests”. Try this as the description.
+
+> Add a “Running tests” section to the README. Check the command against the project’s build files. Show me the diff and leave the changes uncommitted.
+
+![New task with an outcome, acceptance criteria, project agent and model selectors](images/new-task.png)
+
+1. Select an installed **Agent**. **Agent default** lets the CLI pick its model. This choice is independent of monitoring.
+2. To use your description as the first prompt, check **Send description on Create & Start**. It starts unchecked and resets if you change the agent or model. **Create task** always saves the task for later. **Create & Start** opens the agent terminal. Pressing Enter in the title field also starts the agent when setup is complete.
+3. If you checked the box, watch for the delivery status. Kamacu waits for an empty prompt and attempts to send the description once. If delivery is unconfirmed, check the terminal before sending it again. For a manual start, type your prompt or choose **Agent actions → Send description** to submit the saved text immediately.
+4. Open **Diff** and read the changed lines. Use **+** for a shell in the task’s worktree, then run `git status --short` to confirm which files changed. Use **Copy path** beside the branch to open the same folder in your editor.
+5. Commit or otherwise preserve changes you want to keep. Use the status menu under the task title or drag the card to **Done** on the board. Choose **Keep worktree** if you need the files.
+
+The **Agent actions** menu is at the top right of the terminal. On a phone, look for **⋯**. On [release 1.15.0](#release-1150), use **⋯ → Insert description** and press **Enter** after reviewing the text.
+
+![Agent actions menu with Send description, two saved prompts and Stop](images/agent-actions.png)
+
+[Continue to the visual tour →](tour.md)
+
+## Update and troubleshoot
+
+Run the installer again for the same destination, then restart Kamacu when sessions can be interrupted. If you installed elsewhere, check `command -v kamacu` and use the [update guide](install.md) to avoid a second copy. Back up important work and your local state before upgrading. Keep `~/.kamacu` when replacing the binary.
+
+| What you see | What to check |
+| --- | --- |
+| The browser can’t connect | Keep `kamacu serve` running. Check its terminal and `~/.kamacu/kamacu.log`. For a busy port, use `kamacu serve --addr 127.0.0.1:7444` and open that port. |
+| A profile exists but startup still asks for monitoring | Select the profile as the global default or for this workspace. Test the connection using the server account. |
+| CLI missing or signed out | Run the CLI from the same shell you use for Kamacu. Login services can have a different PATH. Check the launch command in [Agents](settings.md#coding-agents). |
+| Worktree creation failed | Check the task’s error, the repository path, branch name and permissions on the worktree directory. Fix the cause and retry on the existing task. |
+| GitHub features missing | Check `gh auth status` on the host and the project’s repository link. Local folder projects work without GitHub. |
+
+Kamacu has **no built-in authentication**. Keep it on loopback. For phone access, see [trusted proxy access](operations.md#access-through-a-trusted-proxy).

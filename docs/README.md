@@ -1,0 +1,15 @@
+# Kamacu documentation
+
+[Back to Kamacu](../README.md)
+
+Start with [installation and your first task](getting-started.md). The [visual tour](tour.md) follows one sample project through the board, terminal, Inbox and review.
+
+| Guide | What you can do |
+| --- | --- |
+| [Settings](settings.md) | Choose agents and models, set defaults, connect GitHub, manage notifications and clean up |
+| [Inbox and monitoring](inbox.md) | Understand terminal observations, replies, notification evidence and automation rules |
+| [Agent integration](agent-integration.md) | Share memories, skills and tools with your CLI |
+| [PR work context](pr-work-context.md) | Understand how sessions and tasks are associated with pull requests |
+| [Operations and development](operations.md) | Set up private access, build from source, troubleshoot logs and refresh screenshots |
+| [Agent-assisted installation](install.md) | Ask a coding agent to install or update the binary and optionally configure a login service |
+| [MCP installation](install-mcp.md) | Register the stdio bridge and verify tools and HTML artifacts |

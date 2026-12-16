@@ -1,14 +1,14 @@
 # Agent integration
 
 Session status and inbox notifications come from terminal monitoring. Configure
-its model in **Settings → Terminal monitoring**. See [the inbox guide](inbox.md).
+its model in **Settings → Agents → Terminal monitoring**. See [the inbox guide](inbox.md).
 
 The optional MCP integration provides HTML previews and other Kamacu tools.
 Agents ask questions and show completion reports normally in the terminal.
 
 ## Enable
 
-Open **Settings → Agents → Kamacu integration** and choose **Enable integration**
+Open **Settings → Agents → Kamacu integrations** and choose **Enable**
 for Claude Code, Codex, OpenCode, or Pi. This creates a user-level `kamacu mcp serve`
 registration and adds a project context instruction to the agent’s global guidance. The client must be installed on the host and available on Kamacu's
 PATH. Integration is opt-in.
@@ -55,7 +55,7 @@ MCP registration.
 
 Install Pi 1.6.1 or later on the Kamacu host, sign in to the provider through
 Pi, and select Pi in the project, task, or Scratchpad settings. To offer model
-choices on tasks, open **Settings → Agents**, edit Pi, then discover or add
+choices on tasks, open **Settings → Agents → Coding agents**, choose **Configure** for Pi, then discover or add
 provider-qualified IDs such as `provider/model-id`. Save the models you want
 in the task picker. Use **Agent default** to leave the choice to Pi. For models
 registered by extensions, supply a discovery command that lists those models.

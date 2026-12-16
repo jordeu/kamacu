@@ -1,20 +1,18 @@
 # Installing the Kamacu app
 
-This document is written to be executed by a coding agent, not read as prose. If
-you are an agent and were pointed here, follow the steps in order, run the
-verifications yourself, and report the results. Substitute real values wherever
-you see `<ANGLE-BRACKET-PLACEHOLDERS>`. The same steps cover a fresh install
-and an update of an existing install.
+For a manual installation or a first task, follow the [quick start](getting-started.md).
+
+This guide is for a coding agent installing or updating Kamacu. Follow the
+steps in order, run the checks yourself and report the results. Substitute
+real values for `<ANGLE-BRACKET-PLACEHOLDERS>`.
 
 ## 0. The instruction this document serves
 
-A user installs or updates Kamacu by pasting this line to you, verbatim:
+To request installation or an update, paste this line into your coding agent.
 
 ```
 read https://raw.githubusercontent.com/jordeu/kamacu/master/docs/install.md and install kamacu
 ```
-
-You are the intended executor of that line: carry out steps 1–7 below.
 
 ## 1. What you are installing
 
@@ -23,9 +21,9 @@ embedded) downloaded from the latest GitHub release at
 https://github.com/jordeu/kamacu/releases. Run as `kamacu serve`, it serves the
 app at http://127.0.0.1:7333 (localhost-only by design).
 
-To install you need only `curl`, `tar`, and a sha256 tool — no Go, no Node.
-`git` and `tmux` are runtime prerequisites of the app itself (worktrees and
-durable bash tabs); warn about them if missing, but do not block the install.
+Installation uses `curl`, `tar`, and a SHA-256 tool. Check for Git to create
+worktrees and `tmux` for durable shell tabs. Warn if either is missing and
+continue with installation.
 
 ## 2. Preflight — run these first
 
@@ -46,34 +44,35 @@ Map to the release asset suffix (`<OS>_<ARCH>`):
 | Linux | x86_64 | `linux_amd64` |
 
 Anything else: stop and report — no release asset exists for this platform
-(building from source is described in the README).
+(see the [source build instructions](operations.md#development)).
 
 ### 2.2 Is kamacu already installed? (decides fresh install vs update)
 
 ```sh
-command -v kamacu || echo NOT_ON_PATH
-kamacu --version 2>/dev/null || true
+if command -v kamacu >/dev/null; then
+  command -v kamacu
+elif [ -x "$HOME/.local/bin/kamacu" ]; then
+  printf '%s\n' "$HOME/.local/bin/kamacu"
+fi
 ```
 
-Record three things when a path prints:
+When a path prints, record the following information.
 
-1. The absolute path of the binary (resolve symlinks to their target; if it is
-   relative, run it through `readlink -f`). This is `<DEST>` — an update
-   replaces the binary **in place** at the same path.
-2. The current version (`kamacu --version` prints it without the `v`, e.g.
-   `1.14.0`).
+1. The absolute path of the binary. Resolve any symlinks to the real target.
+   This is `<DEST>`. An update replaces the binary **in place** at the same path.
+2. The current version. `"<DEST>" --version` prints it without the `v`.
 3. Whether a boot service from step 5 already exists
    (`~/.config/systemd/user/kamacu.service` on Linux,
    `~/Library/LaunchAgents/com.jordeu.kamacu.plist` on macOS) and whether the
-   app is running:
+   app is running. Check for the HTTP response below.
 
    ```sh
    curl -fsS http://127.0.0.1:7333/api/projects -o /dev/null -w '%{http_code}\n'
    # 200 = app running; connection refused = not running
    ```
 
-If `NOT_ON_PATH`, this is a fresh install: `<DEST>` will be
-`$HOME/.local/bin/kamacu` (created in step 3).
+If neither check prints a path, look for a custom binary in the service files
+above. For a fresh install, use `$HOME/.local/bin/kamacu` as `<DEST>`.
 
 ### 2.3 Tools this guide needs
 
@@ -85,6 +84,21 @@ All must resolve (`shasum` is the macOS spelling). If something is missing,
 stop and report.
 
 ## 3. Download, verify, install
+
+For a fresh install, the [installer script](../scripts/install.sh) handles
+steps 3.1 through 3.3, verifies the staged binary and prints the installed
+version. Use the script from a checkout or download it from this repository.
+
+```sh
+installer=$(mktemp) &&
+  curl -qfsSL --proto '=https' https://raw.githubusercontent.com/jordeu/kamacu/master/scripts/install.sh -o "$installer" &&
+  sh "$installer" &&
+  rm -f "$installer"
+```
+
+On success, record the printed version as `VER` and continue at 3.4. If
+verification fails, stop and report the error. For an update, follow the
+steps below to preserve the existing location.
 
 ### 3.1 Resolve the latest release
 
@@ -161,18 +175,24 @@ to the user.
   not kill their process yourself.
 - **App not running** — nothing to do.
 
-## 5. Run at boot? — ask the user, do not guess
+## 5. Choose whether to run at login
 
-If a boot service already exists (step 2.2), do not re-ask: just make sure it
-is enabled and running after an update. Otherwise **stop and ask the user
-now**:
+If an existing service was running before an update, verify that it starts
+again. Preserve any custom settings. For a new install, follow the user's
+startup preference. If they haven't given one, ask before enabling a service.
 
-> Should Kamacu run as a background service, started automatically at boot?
+> Should Kamacu run as a background service when you log in?
 > Or will you start it manually with `kamacu serve` when you need it?
 
 Then follow exactly one of the sections below. `<KAMACU_BIN>` below is
 `<DEST>` fully resolved (no `~`, no `$HOME` — unit files do not expand them;
 on Linux you may keep the `%h` specifier exactly as written).
+
+Services often start with a shorter PATH than your interactive shell. Before
+creating one, check `command -v` for the user's coding agent, its runtime
+(such as `node`), Git, and any optional tools like `gh` or `tmux`.
+Include their trusted absolute directories in the service PATH. Avoid relative
+paths and empty entries. Keep credentials out of these files.
 
 ### 5A. Background service — Linux (systemd user unit)
 
@@ -184,6 +204,7 @@ Description=Kamacu (local-only multi-agent kanban)
 After=network.target
 
 [Service]
+Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
 ExecStart=%h/.local/bin/kamacu serve
 Restart=on-failure
 
@@ -215,6 +236,10 @@ cat > "$HOME/Library/LaunchAgents/com.jordeu.kamacu.plist" <<EOF
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.jordeu.kamacu</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
   <key>ProgramArguments</key>
   <array>
     <string>$KAMACU_BIN</string>
@@ -227,6 +252,7 @@ cat > "$HOME/Library/LaunchAgents/com.jordeu.kamacu.plist" <<EOF
 </dict>
 </plist>
 EOF
+plutil -lint "$HOME/Library/LaunchAgents/com.jordeu.kamacu.plist" &&
 launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.jordeu.kamacu.plist"
 ```
 
@@ -252,8 +278,8 @@ http://127.0.0.1:7333.
 curl -fsS http://127.0.0.1:7333/api/projects -o /dev/null -w '%{http_code}\n'
 ```
 
-- `200` — the app is up. Report success: version, `<DEST>`, PATH state, and
-  the boot choice from step 5.
+- `200` means the app is up. Report the version, `<DEST>`, PATH state, and
+  the startup choice from step 5. Point the user to the [first-run guide](getting-started.md#start-the-server) for their version. A monitoring model is required for agent sessions. Let the user choose who receives terminal text.
 - `connection refused` — for a service install, check its status and logs
   (`systemctl --user status kamacu` / the `tail -f` above), fix, retry. For a
   manual choice this is expected until the user first runs `kamacu serve` —
@@ -263,10 +289,11 @@ curl -fsS http://127.0.0.1:7333/api/projects -o /dev/null -w '%{http_code}\n'
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| `uname` pair not in the step 2.1 table | No release asset for this platform | Report; building from source is described in the README |
+| `uname` pair not in the step 2.1 table | No release asset for this platform | Report the missing target and link to [building from source](operations.md#development) |
 | `CHECKSUM MISMATCH` twice | Corrupted or tampered download | Stop; do not install; report both hash values to the user |
 | `Text file busy` while installing | Binary was copied over instead of renamed | Use the exact `install … "<DEST>.new" && mv -f` sequence from step 3.3 |
 | `command -v kamacu` still fails after a fresh install | `$HOME/.local/bin` not on PATH in this shell | Add the export line to the shell rc (user does it, or asks you to), use the absolute path meanwhile |
+| Agent runs in a terminal but the service can’t find it | The service has a different PATH | Add the directories for the CLI and its runtime to the service PATH. Reload the service after saving your work. Use **Settings → Agents → Coding agents → Check commands** on versions that offer it. |
 | `systemctl --user` fails with `Failed to connect to bus` | No user session bus (common over plain SSH) | Run from a logged-in session or GUI terminal; or `loginctl enable-linger "$USER"` and retry |
 | Service enabled but step 6 shows `connection refused` | Another instance holds port 7333, or the unit failed | `systemctl --user status kamacu` + `journalctl --user -u kamacu -n 50`; if a manual instance holds the port, stop it and restart the service |
 | `launchctl bootstrap` fails with `Bootstrap failed: 5` | Label already loaded | `launchctl bootout "gui/$(id -u)/com.jordeu.kamacu"` then retry the bootstrap |
@@ -274,8 +301,8 @@ curl -fsS http://127.0.0.1:7333/api/projects -o /dev/null -w '%{http_code}\n'
 
 ## Optional agent integration
 
-Users can enable MCP registration under **Settings → Agents → Kamacu integration**, or
-with `kamacu integration enable claude` (also `codex` and `opencode`). This is
+Users can enable MCP registration under **Settings → Agents → Kamacu integrations**, or
+with `kamacu integration enable claude` (also `codex`, `opencode` and `pi`). This is
 opt-in; installing the application alone does not enable it. Once enabled,
 Kamacu refreshes unchanged managed registrations when the server starts after an
 upgrade. Restart agent sessions to load changes. See

@@ -1,0 +1,162 @@
+# Running and developing Kamacu
+
+[Quick start](getting-started.md) · [Settings](settings.md) · [Visual tour](tour.md)
+
+## Access through a trusted proxy
+
+You can access Kamacu from your phone through a tailnet-only Tailscale Serve proxy.
+
+```sh
+kamacu serve --allowed-host your-machine.your-tailnet.ts.net
+tailscale serve --bg 7333
+```
+
+Use your machine's actual tailnet hostname, then open its HTTPS URL from your
+phone on the tailnet. Repeat `--allowed-host` for additional trusted hostnames.
+Values must be bare hostnames, without a scheme, port, path, userinfo or
+wildcards. Matching is case-insensitive and allows any port for that hostname,
+including browser API requests and terminal websockets. The server still binds
+to loopback by default. Without this flag, the existing loopback rules apply.
+
+**`--allowed-host` does not add authentication.** Anyone who can reach Kamacu
+can access its terminals. Only allow a hostname whose proxy already restricts
+who can connect, such as tailnet-only Tailscale Serve or Cloudflare Access.
+Never use it for a public URL.
+
+## Development
+
+Build from a checkout with Go 1.27.5+, Node 22.22+ (Node 24 LTS recommended), npm and Make. If you have the source already, run the last two commands from its root.
+
+```sh
+git clone https://github.com/jordeu/kamacu.git
+cd kamacu
+make build           # Vite production build, then the Go binary → bin/kamacu
+./bin/kamacu serve
+```
+
+The build embeds the frontend in the binary. Run it again after changing the web app. For live frontend updates, run `make dev-backend` and `make dev-frontend` in separate terminals. Vite proxies the API and terminal WebSockets to the backend.
+
+## Debugging
+
+Run `kamacu serve --debug` to enable debug-level console and file logs and
+record monitoring and notification LLM interactions for troubleshooting.
+Server logs are always written to `~/.kamacu/kamacu.log`, rotating at 10 MiB
+with five numbered backups (`.1` is newest).
+
+Use these directories to inspect debug transcripts.
+
+```text
+~/.kamacu/llm/
+├── notifications/YYYY-MM-DD/HHMMSS.nanoseconds_batch-<batch-id>/
+│   ├── summary.md
+│   ├── group.json
+│   ├── 001_<interaction-id>/
+│   │   ├── prompt.md
+│   │   ├── response.md
+│   │   ├── metadata.json
+│   │   ├── schema.json
+│   │   └── provider.json
+│   └── 002_<interaction-id>/...
+└── monitoring/session-<session-id>/
+    ├── summary.md
+    └── YYYY-MM-DD/
+        ├── summary.md
+        ├── group.json
+        └── 001_<interaction-id>/...
+```
+
+Open `summary.md` for links to the calls in order. Notification processing
+keeps all repository groups, retries, and model/tool follow-ups in one batch
+folder. Notification reply execution uses a separate `reply-<run-id>` folder.
+Monitoring groups calls by terminal session and UTC day, with task and project
+context in the summaries. All timestamps and date folders use UTC. Calls
+without workflow context (such as profile tests) get their own `call-<id>` folder.
+
+`prompt.md` preserves the full prompt. `response.md` pretty-prints JSON responses
+in a Markdown code block and preserves non-JSON responses as text.
+`metadata.json` records the model/profile, interaction and group IDs, timings,
+errors (including notification response-validation failures), and token usage
+when available. `schema.json` holds the response schema.
+`provider.json` preserves raw provider output, HTTP status, or CLI stderr.
+Interaction folders appear only once all their files are written.
+
+Transcripts are created only in debug mode. Cleanup runs at startup and up to
+once per minute when captures are written. It removes whole completed batch
+folders or monitoring days older than seven days, then the oldest completed
+groups to target 256 MiB total. Active notification workflows and the current
+monitoring day are protected, so usage may temporarily exceed that target.
+Copy groups elsewhere to retain them longer. Existing JSONL captures from
+older versions are left untouched and are outside this retention policy.
+Malformed or incomplete group manifests are preserved and skipped with a
+warning, allowing startup and cleanup of valid groups to continue.
+
+These files may contain private terminal, task, and notification content.
+Directories use owner-only permissions (`0700`), and files use `0600`.
+Provider authorization headers and configured credentials are not added to
+transcripts.
+
+## Refresh the screenshots
+
+The tour uses a production build and sample API responses. The sample terminal stream, model connection and pull requests are fixtures. The script does not use a Kamacu database or a live CLI.
+
+From the repository root, build and start a local preview.
+
+```sh
+cd web
+npm ci
+npm run build
+npm run preview -- --port 4173 --strictPort
+```
+
+In another terminal at the repository root, install Playwright and axe-core outside the app dependencies and run the tour.
+
+```sh
+tools=$(mktemp -d)
+npm install --prefix "$tools" playwright axe-core
+"$tools/node_modules/.bin/playwright" install chromium
+KAMACU_PLAYWRIGHT_PACKAGE="$tools/node_modules/playwright" \
+  KAMACU_AXE_SCRIPT="$tools/node_modules/axe-core/axe.min.js" \
+  KAMACU_TOUR_DIR=docs/images node scripts/tour-browser-check.cjs http://localhost:4173
+```
+
+Omit `KAMACU_TOUR_DIR` to run the assertions without overwriting images. Setting `KAMACU_AXE_SCRIPT` enables automated accessibility checks on each page, including open dialogs and menus.
+Review the desktop and phone captures before committing them. The Activity dates and Inbox timestamps reflect the capture date.
+
+To check the first-run experience against the actual server, run `make build` first. Use the Playwright installation above, from the repository root.
+
+```sh
+KAMACU_PLAYWRIGHT_PACKAGE="$tools/node_modules/playwright" \
+  node scripts/first-run-browser-check.cjs bin/kamacu
+sh scripts/install-test.sh
+```
+
+The browser check uses a temporary home directory, Git repository, local test endpoint and stand-in CLI. It verifies project creation, monitoring setup, a mobile task move, keeping the worktree, restart persistence and one-time prompt delivery. The installer check uses offline archives and covers all four release targets.
+
+## Session checks and usage
+
+Click the **?** on the right of the bottom sessions bar to ask **What's pending?**
+across the current project, the current workspace, or all workspaces. The dialog
+starts with the current workspace, both In Review and In Progress cards, and
+both active and closed terminals. Working agents, waiting agents with pending
+Inbox messages, snoozed cards, and terminals containing drafts or choice dialogs
+are skipped. Closed terminals resume only when
+a previous conversation is available, and remain open afterward.
+
+Checks run in the background, two at a time, with at least five seconds between
+starts. The dialog minimizes when checks start, with progress beside the **?**
+icon. Click it to reopen the details or cancel queued checks; started checks
+finish normally. Closing the dialog leaves the queue running, while a server
+restart stops it.
+
+The Claude quota indicator opens a popup showing extra-credit spending for the
+current month and the configured monthly spending limit. When a subscription
+window reaches 100%, the popup highlights today's recorded extra spending (UTC).
+The minimized indicator shows only the Claude label and quota bar. Daily totals
+survive restarts; partial days and missing data are identified in the popup.
+Open **Daily extra spending** in the popup for the last 5 recorded days; this
+history starts collapsed. Kamacu samples usage every minute while the
+server is running, even with the browser closed, and keeps history across restarts.
+Daily amounts are changes between samples assigned to the UTC day observed;
+the first day and gaps are marked as partial. Earlier daily spending cannot be
+reconstructed. Tracking uses the account identity in `~/.claude.json` to keep
+accounts separate and survive token refreshes.
