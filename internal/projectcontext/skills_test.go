@@ -216,27 +216,32 @@ func TestBundledNewTaskUpgradePreservesCustomizations(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	previous, err := os.ReadFile("testdata/new-task-v1.md")
-	if err != nil {
-		t.Fatal(err)
-	}
 	next, err := defaultSkills.ReadFile("defaults/new-task/SKILL.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(dir, "SKILL.md")
-	for _, test := range []struct{ initial, want string }{
-		{string(previous), string(next)},
-		{string(previous) + "\nCustom workflow", string(previous) + "\nCustom workflow"},
-	} {
-		if err := os.WriteFile(file, []byte(test.initial), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.seedDefaultSkills(); err != nil {
-			t.Fatal(err)
-		}
-		if got, err := os.ReadFile(file); err != nil || string(got) != test.want {
-			t.Fatal("unexpected installed skill", err)
-		}
+	for _, version := range []string{"v1", "v2"} {
+		t.Run(version, func(t *testing.T) {
+			previous, err := os.ReadFile("testdata/new-task-" + version + ".md")
+			if err != nil {
+				t.Fatal(err)
+			}
+			custom := string(previous) + "\nCustom workflow"
+			for _, test := range []struct{ initial, want string }{
+				{string(previous), string(next)},
+				{custom, custom},
+			} {
+				if err := os.WriteFile(file, []byte(test.initial), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := f.seedDefaultSkills(); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := os.ReadFile(file); err != nil || string(got) != test.want {
+					t.Fatal("unexpected installed skill", err)
+				}
+			}
+		})
 	}
 }

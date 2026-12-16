@@ -104,15 +104,16 @@ func installDefault(dest string, content []byte) error {
 	return nil
 }
 
-// Fingerprint of the bundled revision shipped before task-specific context.
-const previousNewTaskSHA256 = "e2e6ea2f6ceeab66cbd79e7c040cfabdf0ad66c4ce0a50367dc08c2d2dffb7d4"
-
 func upgradeNewTask(dest string, mode os.FileMode) error {
 	old, err := os.ReadFile(dest)
 	if err != nil {
 		return err
 	}
-	if fmt.Sprintf("%x", sha256.Sum256(old)) != previousNewTaskSHA256 {
+	// Only replace unmodified bundled revisions.
+	switch fmt.Sprintf("%x", sha256.Sum256(old)) {
+	case "e2e6ea2f6ceeab66cbd79e7c040cfabdf0ad66c4ce0a50367dc08c2d2dffb7d4", // v1
+		"0ba4785d74f1536b60b76706ac672b018b76550312df2626b2df3becbec632bb": // v2
+	default:
 		return nil
 	}
 	next, err := defaultSkills.ReadFile("defaults/new-task/SKILL.md")
