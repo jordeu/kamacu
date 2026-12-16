@@ -31,7 +31,8 @@ func (f *Folders) Save(ctx context.Context, tx *sql.Tx, task, project int64, ids
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE tasks SET context_selection=?,context_key=?,context_error='Context provisioning pending' WHERE id=?", string(data), uuid.NewString(), task)
+	_, err = tx.ExecContext(ctx, `UPDATE tasks SET context_selection=?, context_uses_defaults=?,
+		context_key=?, context_error='Context provisioning pending' WHERE id=?`, string(data), ids == nil, uuid.NewString(), task)
 	return err
 }
 

@@ -710,3 +710,76 @@ func TestTaskContextBrowser(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+func TestRecurringContextDefaultsAndExplicitSelections(t *testing.T) {
+	srv, db, f, home := contextServer(t)
+	pid := createProject(t, srv, gitRepoWithCommit(t))
+	base := fmt.Sprintf("%s/api/projects/%d", srv.URL, pid)
+	skill := func(name string) string { return filepath.Join("skills", name, "SKILL.md") }
+	old := filepath.Join(home, skill("old"))
+	putGuidance(t, old, "old")
+	code, entries := doJSONList(t, base+"/context")
+	if code != 200 {
+		t.Fatal(code)
+	}
+	var all []string
+	for _, entry := range entries {
+		if entry["default"] == true {
+			all = append(all, entry["id"].(string))
+		}
+	}
+	create := func(title string, ids []string) int64 {
+		t.Helper()
+		req := map[string]any{"title": title}
+		if ids != nil {
+			req["context"] = ids
+		}
+		code, body := doJSON(t, "POST", base+"/tasks", req)
+		if code != 201 {
+			t.Fatal(code, body)
+		}
+		id := taskID(t, body)
+		setRecurrent(t, srv, id, true)
+		return id
+	}
+	defaults := create("defaults", nil)
+	pinned := create("explicit current defaults", all)
+	empty := create("no context", []string{})
+	if err := os.Remove(old); err != nil {
+		t.Fatal(err)
+	}
+	putGuidance(t, filepath.Join(home, skill("new")), "new")
+
+	spawn := func(id int64) int64 {
+		t.Helper()
+		recurrentMove(t, srv, id, "done")
+		var next int64
+		if err := db.QueryRow("SELECT max(id) FROM tasks").Scan(&next); err != nil {
+			t.Fatal(err)
+		}
+		return next
+	}
+	next := spawn(defaults)
+	readGuidance(t, filepath.Join(taskFolder(t, db, f, next), skill("new")), "new")
+	putGuidance(t, filepath.Join(home, skill("later")), "later")
+	readGuidance(t, filepath.Join(taskFolder(t, db, f, spawn(next)), skill("later")), "later")
+
+	for _, id := range []int64{pinned, empty} {
+		next := spawn(id)
+		var same bool
+		var warning sql.NullString
+		if err := db.QueryRow(`SELECT context_selection=(SELECT context_selection FROM tasks WHERE id=?),
+			context_error FROM tasks WHERE id=?`, id, next).Scan(&same, &warning); err != nil {
+			t.Fatal(err)
+		}
+		if !same {
+			t.Fatalf("successor %d changed the explicit selection of task %d", next, id)
+		}
+		if id == pinned && !strings.Contains(warning.String, `skill "old"`) {
+			t.Fatalf("expected missing skill warning, got %v", warning)
+		}
+		if id == empty && warning.Valid {
+			t.Fatalf("unexpected warning for empty context: %s", warning.String)
+		}
+	}
+}

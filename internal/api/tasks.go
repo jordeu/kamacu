@@ -906,16 +906,20 @@ func (h *taskHandlers) persistTaskMove(ctx context.Context, tx *sql.Tx, id int64
 	var repoPath string
 	var managed bool
 	if status == "done" && previousStatus != "done" && recurrent && !spawned {
-		// Copy content, conversation identities and the resolved context. Other fields get
-		// normal new-task defaults, including a fresh worktree after commit.
+		// NULL tells prepareContext to resolve current defaults after commit.
+		// Copy explicit sources verbatim so missing skills yield warnings, not errors.
 		successor, err = scanTask(tx.QueryRowContext(ctx, `
 			INSERT INTO tasks (project_id, title, description, position, recurrent, workspace_agent_id,
-			                   context_selection, context_key, context_error, claude_session_id, opencode_session_id, codex_session_id)
+			                   context_selection, context_key, context_error,
+			                   claude_session_id, opencode_session_id, codex_session_id)
 			SELECT project_id, title, description,
 			       (SELECT COALESCE(MIN(position), 2.0) - 1.0 FROM tasks
 			        WHERE project_id = ? AND status = 'todo' AND source = 'manual'),
-			       1, `+newTaskWorkspaceAgent+`, context_selection, lower(hex(randomblob(16))),
-                   CASE WHEN context_selection IS NOT NULL THEN 'Context provisioning pending' END, claude_session_id, opencode_session_id, codex_session_id
+			       1, `+newTaskWorkspaceAgent+`,
+			       CASE WHEN NOT context_uses_defaults THEN context_selection END,
+			       CASE WHEN NOT context_uses_defaults THEN lower(hex(randomblob(16))) END,
+			       CASE WHEN context_selection IS NOT NULL THEN 'Context provisioning pending' END,
+			       claude_session_id, opencode_session_id, codex_session_id
 			FROM tasks WHERE id = ? RETURNING `+taskColumns, projectID, projectID, id))
 		if err != nil {
 			return Task{}, nil, err
