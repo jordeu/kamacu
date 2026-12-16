@@ -232,6 +232,11 @@ func metadata(path string, skill bool) (fileMetadata, bool, error) {
 		return meta, false, err
 	}
 	defer file.Close()
+	return readMetadata(file, skill)
+}
+
+func readMetadata(file *os.File, skill bool) (fileMetadata, bool, error) {
+	var meta fileMetadata
 	scan := bufio.NewScanner(io.LimitReader(file, 64<<10))
 	scan.Buffer(make([]byte, 4096), (64<<10)+1)
 	if skill {
@@ -246,7 +251,7 @@ func metadata(path string, skill bool) (fileMetadata, bool, error) {
 			}
 
 			if err := yaml.Unmarshal([]byte(header.String()), &meta); err != nil {
-				slog.Warn("invalid skill front matter", "file", path, "error", err)
+				slog.Warn("invalid skill front matter", "file", file.Name(), "error", err)
 			}
 			return meta, true, scan.Err()
 		}

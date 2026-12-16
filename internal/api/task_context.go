@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"os"
+	"strconv"
 
 	"kamacu/internal/projectcontext"
 )
@@ -98,4 +100,40 @@ func optionalFolders(folders []*projectcontext.Folders) *projectcontext.Folders 
 		return folders[0]
 	}
 	return nil
+}
+
+func (h *taskHandlers) taskContext(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if h.folders == nil {
+		writeError(w, 503, "context folders unavailable")
+		return
+	}
+	var result any
+	var err error
+	if raw := r.PathValue("index"); raw != "" {
+		index, parseErr := strconv.Atoi(raw)
+		if parseErr != nil {
+			writeError(w, 400, "invalid context index")
+			return
+		}
+		result, err = h.folders.PreviewTaskEntry(r.Context(), h.db, id, r.PathValue("generation"), index)
+	} else {
+		result, err = h.folders.InspectTask(r.Context(), h.db, id)
+	}
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		writeError(w, 404, "task not found")
+	case errors.Is(err, os.ErrNotExist):
+		writeError(w, 404, "context file unavailable")
+	case errors.Is(err, projectcontext.ErrSelection):
+		writeError(w, 409, "task context has not been provisioned")
+	case err != nil:
+		writeError(w, 500, "could not read task context")
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, result)
+	}
 }
