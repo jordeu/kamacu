@@ -123,7 +123,20 @@ function CatchUpMessage({ initial, draft, onDraft, onClose, onPrevious, onAdvanc
           </section>
           <section className={`${contextCard} space-y-4`} aria-label="Your response">
             <RuleShortcut kind="reply" example={replyExample(q, answer, custom ? undefined : choices.find(o=>o.id===optionID)?.label)} />
-            <AutomaticReply question={q} />
+            <AutomaticReply
+              question={q}
+              canUse={suggestion => !blocked && !draft?.answer && !draft?.optionID && (suggestion.option_id
+                ? choices.some(option => option.id === suggestion.option_id)
+                : canWrite)}
+              onUse={suggestion => {
+                if (suggestion.option_id) {
+                  edit({ optionID: suggestion.option_id, custom: false });
+                } else {
+                  edit({ answer: suggestion.answer, custom: true });
+                  requestAnimationFrame(() => answerInput.current?.focus());
+                }
+              }}
+            />
             <h2 className="text-base font-semibold">{completion ? "What should happen next?" : operational ? "Recovery actions" : "Your response"}</h2>
             {completion ? <p className="text-xs text-muted-foreground">Choose what happens next.</p> : <div className="break-words text-base font-medium"><InboxText text={q.question} /></div>}
             {!pending && !snoozed && <p role="status" className="rounded-lg border border-border p-3 text-sm">This message is {q.status}. {q.delivery_status && `Delivery: ${q.delivery_status}.`} {q.answer && <InboxText text={q.answer} />}Skip to continue.</p>}

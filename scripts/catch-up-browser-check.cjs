@@ -7,13 +7,18 @@ const assert = require('node:assert/strict');
   const page = await browser.newPage({viewport:{width:1440,height:1000},hasTouch:true});
   const errors=[]; page.on('pageerror',error=>{errors.push(error.message);console.error('Browser error:',error.message)});
   const base={task_id:1,project_id:1,task_title:'Improve task context',project_name:'Kamacu',session_id:'s',abstract:'The fix is ready. Review the release constraints before continuing.',summary:'Release fix is ready',explanation:'The patch is ready, but the release is on hold. Keep it on hold until the rollout check passes.',context:'Context for https://github.com/acme/repo/pull/7',question:'Which release should contain this fix?',options:[{id:'yes',label:'Keep the release on hold'}],status:'pending',reason:'',answer:'',revision:1,created_at:3000,updated_at:3000,kind:'question',origin:'observer',delivery_mode:'text'};
-  let messages=[{...base,id:'first'},{...base,explanation:undefined,id:'second',kind:'completion',question:'Work completed',options:[{id:'move_to_review',label:'Move to review and close session'}]}];
+  let messages=[{...base,id:'first'},{...base,explanation:undefined,id:'second',automation:{status:'failed',error:'reply requires a rule, evidence and exactly one response'},kind:'completion',question:'Work completed',options:[{id:'move_to_review',label:'Move to review and close session'}]}];
   let mode='accept',writes=[],queueReads=0,releaseAnswer,holdCompletions=false,releaseCompletions;
   const prReads=[];
   const project={id:1,name:'Kamacu',github_repo:'acme/repo',workspace_id:1,icon_letters:'KA',icon_color:'blue'};
   await page.route('**/api/**',async route=>{
    const url=new URL(route.request().url()),path=url.pathname;let data=[];
    if(path==='/api/inbox/catch-up'){queueReads++;data=messages.filter(m=>m.status==='pending').map(m=>({...m}));}
+   else if(path==='/api/inbox-agent/config') data={rules:[]};
+   else if(path==='/api/inbox-agent/preview'){
+    assert.deepEqual(route.request().postDataJSON(),{question_id:'second',revision:1});
+    data={revision:1,decision:{outcome:'reply',option_id:'move_to_review',answer:'Move to review and close session',reason:'The release is ready for review.'}};
+   }
    else if(path==='/api/inbox') data={items:url.searchParams.get('view')==='archived'?messages.filter(m=>m.status!=='pending'):messages.filter(m=>m.status==='pending').slice(0,50),pending_count:messages.filter(m=>m.status==='pending').length,has_more:messages.length>50};
    else if(/\/api\/inbox\/[^/]+\/history$/.test(path)) data={items:[{...base,explanation:'',id:'prior-new',created_at:2000,abstract:'Newer prior message',summary:'Newer prior message',status:'answered'},{...base,explanation:'',id:'prior-old',created_at:1000,abstract:'Older prior message',summary:'Older prior message',status:'answered'}],has_more:false};
    else if(/\/api\/inbox\/[^/]+\/(answer|dismiss)$/.test(path)){
@@ -106,7 +111,12 @@ const assert = require('node:assert/strict');
   await view.getByRole('heading',{name:'What should happen next?',exact:true}).waitFor();
   assert.equal(await view.getByRole('status').filter({hasText:/Answer sent|archived/i}).count(),0,'successful answers do not carry notices forward');
   assert.equal(writes.at(-1).body.answer,'Preserved catch-up draft');assert.equal(writes.at(-1).body.revision,2);assert.equal(writes.at(-1).body.option_id,undefined);
-  await view.getByRole('button',{name:'Move to review and close session',exact:true}).click();
+  await view.getByText('No automatic reply was sent').waitFor();
+  const previousWrites=writes.length;
+  await view.getByRole('button',{name:'Check rules again'}).click();
+  await view.getByRole('button',{name:'Use suggestion for review'}).click();
+  assert.equal(await view.getByRole('button',{name:'Move to review and close session',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.equal(writes.length,previousWrites,'preview and draft selection must wait for confirmation');
   await view.getByRole('button',{name:'Confirm & next',exact:true}).click();
   await view.getByRole('heading',{name:'You’ve reached the end of this pass',exact:true}).waitFor();
   assert.equal(await view.getByRole('status').filter({hasText:/Task moved|Message archived|session is closing/}).count(),0,'completion outcomes are not displayed on the next view');

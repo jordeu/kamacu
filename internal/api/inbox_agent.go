@@ -10,7 +10,7 @@ import (
 func InboxAgentRoutes(mux *http.ServeMux, s *inboxagent.Service) {
 	fail := func(w http.ResponseWriter, err error) {
 		code := http.StatusBadRequest
-		if errors.Is(err, inboxagent.ErrChanged) {
+		if errors.Is(err, inboxagent.ErrChanged) || errors.Is(err, inboxagent.ErrMessageChanged) {
 			code = http.StatusConflict
 		}
 		writeError(w, code, err.Error())
@@ -51,6 +51,7 @@ func InboxAgentRoutes(mux *http.ServeMux, s *inboxagent.Service) {
 	})
 	mux.HandleFunc("POST /api/inbox-agent/preview", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
+			Revision   *int64            `json:"revision"`
 			QuestionID string            `json:"question_id"`
 			ProjectID  int64             `json:"project_id"`
 			Rules      []inboxagent.Rule `json:"rules"`
@@ -58,7 +59,13 @@ func InboxAgentRoutes(mux *http.ServeMux, s *inboxagent.Service) {
 		if !ruleDecode(w, r, &req) {
 			return
 		}
-		out, err := s.Preview(r.Context(), req.QuestionID, req.Rules, req.ProjectID)
+		var out inboxagent.Preview
+		var err error
+		if req.Revision != nil {
+			out, err = s.Recheck(r.Context(), req.QuestionID, *req.Revision)
+		} else {
+			out, err = s.Preview(r.Context(), req.QuestionID, req.Rules, req.ProjectID)
+		}
 		if err != nil {
 			fail(w, err)
 			return
