@@ -61,6 +61,8 @@ func TestProjectContextOnStartAndResume(t *testing.T) {
 	stub := filepath.Join(base, "test-agent")
 	const script = `#!/bin/sh
 set -eu
+test "$3" = --plugin-dir
+test "$4" = "$KAMACU_PROJECT_CONTEXT"
 for skill in find-project new-task; do
 	test -s "$KAMACU_PROJECT_CONTEXT/skills/$skill/SKILL.md"
 done

@@ -108,6 +108,23 @@ available, the warning clears. Errors that prevent provisioning the task folder
 still block launch. Scratchpad, shell tabs and custom agents
 receive no context variable.
 
+### Claude Code skill discovery
+
+On Start and Resume, Kamacu passes the task folder to Claude Code as a
+[session plugin](https://code.claude.com/docs/en/plugins) with `--plugin-dir`.
+Claude can match later prompts against the selected skill names and descriptions,
+including after `/compact`. It loads a skill’s instructions when invoked. For
+example, you can invoke a selected `task-status` skill as `/context:task-status`.
+This uses the existing skill links and writes nothing to the worktree.
+
+Kamacu skips the plugin for empty skill lists or if the task folder contains
+anything besides the generated `memory/` and `skills/` directories. This avoids
+loading unrelated plugin components such as hooks. The project context
+instructions still apply. Codex, OpenCode and Pi continue to discover skills
+through those instructions.
+
+### Bundled skills and upgrades
+
 Startup installs the bundled `find-project` and `new-task` skills in the global
 library. Startup upgrades unchanged copies of `new-task` and preserves local
 edits and custom skill links. When the user asks to start work on a newly

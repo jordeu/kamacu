@@ -3,6 +3,8 @@ package session
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 )
 
 // Kind discriminates session families: plain bash tabs vs the per-task
@@ -25,6 +27,26 @@ type AgentConfig struct {
 	BaseURL         string                                  // hook receiver origin, e.g. "http://127.0.0.1:7333"
 	Token           string                                  // per-instance X-Kamacu-Token value
 	ClaudeBin       string                                  // "" -> exec.LookPath("claude") at spawn time
+}
+
+// Claude can load the generated context/skills layout as a session plugin.
+// A plugin can also supply hooks, MCP servers and other executable components.
+// Fall back to the normal instructions if the root contains anything unexpected.
+func hasClaudeSkills(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || (entry.Name() != "skills" && entry.Name() != "memory") {
+			return false
+		}
+	}
+	skills, err := os.ReadDir(filepath.Join(dir, "skills"))
+	return err == nil && len(skills) > 0
 }
 
 // overlayHook is one hook command entry in the injected settings overlay.

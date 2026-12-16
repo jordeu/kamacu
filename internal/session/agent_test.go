@@ -322,3 +322,26 @@ func TestSpawnAgentInjectsMCPEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestHasClaudeSkills(t *testing.T) {
+	dir := t.TempDir()
+	skills := filepath.Join(dir, "skills")
+	if err := os.Mkdir(skills, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if hasClaudeSkills(dir) {
+		t.Fatal("empty selection should not load a plugin")
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(skills, "selected")); err != nil {
+		t.Fatal(err)
+	}
+	if !hasClaudeSkills(dir) {
+		t.Fatal("expected linked skill to enable plugin")
+	}
+	if err := os.Mkdir(filepath.Join(dir, "hooks"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if hasClaudeSkills(dir) {
+		t.Fatal("unexpected plugin components should prevent plugin loading")
+	}
+}
