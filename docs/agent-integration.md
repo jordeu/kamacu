@@ -92,8 +92,12 @@ Call `list_project_context(project_id)` to discover the selectable IDs. Pass
 the desired IDs to `create_task` in the `context` array. Selecting `[]`
 creates an empty task folder. Omitting the field selects every available memory
 and one version of each skill, preferring project, then workspace, then global.
-The board, issue imports, and new PR reviews use these defaults. A recurring
-task inherits its predecessor’s selection even after a project transfer.
+The board, issue imports, and new PR reviews use these defaults.
+
+When a recurring task uses defaults, each successor resolves the project’s
+current defaults. An explicit array pins the selection across runs and project
+transfers, even if it matches all current defaults or is empty. Selections saved
+before Kamacu tracked this choice stay pinned.
 
 Start and Resume pass the task folder to opted-in agents in
 `KAMACU_PROJECT_CONTEXT`. The agent reads selected files in `memory/` in
