@@ -2,8 +2,63 @@ package api
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
+
+	"kamacu/internal/session"
 )
+
+func TestAgentListCommandAvailability(t *testing.T) {
+	srv, mgr, _ := newAgentServer(t)
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	marker := filepath.Join(dir, "launched")
+	script := []byte("#!/bin/sh\n: > '" + marker + "'\n")
+	for _, file := range []string{"codex", "other cli"} {
+		if err := os.WriteFile(filepath.Join(dir, file), script, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, command := range map[string]string{
+		"Quoted":    `"` + filepath.Join(dir, "other cli") + `" --cwd {{worktree}}`,
+		"Templated": "{{worktree}}/bin/agent",
+		"Relative":  "./tool",
+		"Missing":   "missing-cli",
+	} {
+		status, a := doJSON(t, "POST", srv.URL+"/api/agents", map[string]string{"name": name, "command": command})
+		if status != http.StatusCreated {
+			t.Fatalf("create %s: %d %v", name, status, a)
+		}
+	}
+	check := func(claude bool) {
+		t.Helper()
+		status, agents := doJSONList(t, srv.URL+"/api/agents")
+		if status != http.StatusOK || len(agents) != 8 {
+			t.Fatalf("list: %d %v", status, agents)
+		}
+		for _, agent := range agents {
+			var want any = false
+			switch agent["name"] {
+			case "Codex", "Quoted":
+				want = true
+			case "Claude Code":
+				want = claude
+			case "Templated", "Relative":
+				want = nil
+			}
+			if got := agent["command_available"]; got != want {
+				t.Errorf("%s availability = %v, want %v", agent["name"], got, want)
+			}
+		}
+	}
+	check(true) // The server fixture uses --claude-bin, without claude on PATH.
+	mgr.SetAgentConfig(session.AgentConfig{})
+	check(false)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("listing agents should never run the commands")
+	}
+}
 
 // defaultAgentID returns the id of the default (is_default=true) agent from
 // GET /api/agents. On a fresh migrated DB that is the Claude seed (id 1).

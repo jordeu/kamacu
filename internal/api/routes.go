@@ -38,7 +38,7 @@ func RoutesWithProjectContext(mux *http.ServeMux, db *sql.DB, wt *worktree.Servi
 	mux.HandleFunc("POST /api/workspaces", wh.create)
 	mux.HandleFunc("PATCH /api/workspaces/{id}", wh.update)
 	mux.HandleFunc("DELETE /api/workspaces/{id}", wh.delete)
-	ah := &agentCRUDHandlers{db: db}
+	ah := &agentCRUDHandlers{db: db, mgr: mgr}
 	mux.HandleFunc("GET /api/agents", ah.list)
 	mux.HandleFunc("POST /api/agents", ah.create)
 	mux.HandleFunc("POST /api/agents/discover-models", ah.discoverModels)

@@ -132,6 +132,14 @@ func (m *Manager) SetAgentConfig(cfg AgentConfig) {
 	m.agentCfg = cfg
 }
 
+// ClaudeBinaryOverride reports the server's --claude-bin setting for the
+// agent list's executable check. An empty value means to look up "claude".
+func (m *Manager) ClaudeBinaryOverride() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.agentCfg.ClaudeBin
+}
+
 // SetTmuxClient installs the tmux socket/config the Manager spawns tmux-backed
 // sessions against. Called once at startup, before any spawn.
 func (m *Manager) SetTmuxClient(c tmux.Client) {
