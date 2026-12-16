@@ -43,9 +43,10 @@ type Processing struct {
 	NotificationCount int       `json:"notification_count"`
 }
 type Status struct {
-	ModelConfigured bool        `json:"model_configured"`
-	PendingCount    int         `json:"pending_count"`
-	Processing      *Processing `json:"processing"`
+	FailedBatchPending bool        `json:"failed_batch_pending"`
+	ModelConfigured    bool        `json:"model_configured"`
+	PendingCount       int         `json:"pending_count"`
+	Processing         *Processing `json:"processing"`
 }
 
 const processingColumns = `id,status,created_at,updated_at,error,action_count,(SELECT count(*) FROM notification_batch_events e WHERE e.batch_id=notification_batches.id)`
@@ -71,6 +72,17 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	if err != nil {
 		return status, err
+	}
+	// A failed run stays in history after its items are archived. Only alert
+	// while a revision from that snapshot is still waiting for processing.
+	if p.Status == "failed" && status.PendingCount > 0 {
+		err = s.DB.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM notification_batch_events b JOIN notification_events e ON e.id=b.event_id
+			WHERE b.batch_id=? AND e.raw_status='pending' AND e.raw_revision=b.revision
+		)`, p.ID).Scan(&status.FailedBatchPending)
+		if err != nil {
+			return status, err
+		}
 	}
 	p.Progress = s.processingProgress(p)
 	status.Processing = &p

@@ -9,6 +9,7 @@ import { ActiveWorkspaceProvider } from "@/lib/useActiveWorkspace";
 import { usePresenceBeacon } from "@/presence/usePresenceBeacon";
 import { useSessionEvents } from "@/api/sessionEvents";
 
+import { AutomationFailures } from "@/components/layout/AutomationFailures";
 import { MobileNavigation } from "@/components/layout/MobileNavigation";
 import { CatchUpProvider } from "@/components/inbox/CatchUpProvider";
 import { InboxSidebar } from "@/components/layout/InboxSidebar";
@@ -64,6 +65,7 @@ export function AppLayout() {
                 SidebarTrigger is the re-expand entry point (D-02). */}
             <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pb-[calc(2.75rem+env(safe-area-inset-bottom))] md:pb-9">
               <MobileNavigation />
+              <AutomationFailures />
               <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
                 <ContentBoundary key={pathname}>
                   <Outlet />

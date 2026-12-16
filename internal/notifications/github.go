@@ -49,13 +49,64 @@ func (g GitHub) config(s Source) GitHubConfig {
 	return c
 }
 
-type limitedOutput struct{ bytes.Buffer }
+type limitedOutput struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
 
 func (b *limitedOutput) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > 2<<20 {
-		return 0, errors.New("GitHub response exceeds 2 MiB")
+	n := min(len(p), b.limit-b.buf.Len())
+	b.buf.Write(p[:n])
+	if n < len(p) {
+		b.truncated = true
 	}
-	return b.Buffer.Write(p)
+	return len(p), nil
+}
+
+var (
+	errGitHubTLS        = errors.New("GitHub TLS handshake timed out. Check your network or VPN and try again.")
+	errGitHubTimeout    = errors.New("Connection to GitHub timed out. Check your network and try again.")
+	errGitHubDNS        = errors.New("Could not resolve the GitHub host. Check your DNS or VPN connection.")
+	errGitHubConnection = errors.New("Connection to GitHub failed. Check your network and try again.")
+)
+
+// Only expose known diagnoses. CLI output can contain private URLs or credentials.
+func githubCLIError(err error, stderr string) error {
+	msg := strings.ToLower(stderr)
+	switch {
+	case errors.Is(err, exec.ErrNotFound):
+		return errors.New("GitHub CLI (gh) was not found on Kamacu’s PATH.")
+	case strings.Contains(msg, "gh auth login"), strings.Contains(msg, "not logged"):
+		return errors.New("GitHub CLI needs authentication. Run gh auth login on the Kamacu host.")
+	case strings.Contains(msg, "no such host"), strings.Contains(msg, "temporary failure in name resolution"):
+		return errGitHubDNS
+	case strings.Contains(msg, "tls handshake timeout"):
+		return errGitHubTLS
+	case strings.Contains(msg, "timeout"), strings.Contains(msg, "timed out"), strings.Contains(msg, "deadline exceeded"):
+		return errGitHubTimeout
+	case strings.Contains(msg, "connection reset"), strings.Contains(msg, "connection refused"), strings.Contains(msg, "network is unreachable"), strings.Contains(msg, "error connecting to"):
+		return errGitHubConnection
+	case strings.Contains(msg, "x509:"):
+		return errors.New("GitHub TLS certificate verification failed. Check the host clock and trusted certificates.")
+	default:
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return fmt.Errorf("GitHub CLI failed (exit %d). Check gh auth status and connectivity on the Kamacu host.", exit.ExitCode())
+		}
+		return errors.New("Could not run GitHub CLI. Check gh installation and permissions on the Kamacu host.")
+	}
+}
+
+func retryGitHubRead(err error) bool {
+	var httpErr *GitHubHTTPError
+	if errors.As(err, &httpErr) {
+		switch httpErr.StatusCode {
+		case 500, 502, 503, 504:
+			return true
+		}
+	}
+	return errors.Is(err, errGitHubTLS) || errors.Is(err, errGitHubTimeout) || errors.Is(err, errGitHubDNS) || errors.Is(err, errGitHubConnection)
 }
 
 type GitHubHTTPError struct{ StatusCode int }
@@ -93,8 +144,7 @@ func (g GitHub) api(ctx context.Context, host, path string) (data []byte, header
 		}
 		var requestErr error
 		data, headers, requestErr = g.apiRequest(ctx, host, path)
-		var httpErr *GitHubHTTPError
-		if errors.As(requestErr, &httpErr) && (httpErr.StatusCode == 500 || httpErr.StatusCode == 502 || httpErr.StatusCode == 503 || httpErr.StatusCode == 504) {
+		if retryGitHubRead(requestErr) {
 			// Exactly one bounded retry for an idempotent read. Authentication and
 			// rate limits require intervention; retrying them would add more load.
 			timer := time.NewTimer(150 * time.Millisecond)
@@ -128,12 +178,23 @@ func (g GitHub) apiRequest(ctx context.Context, host, path string) ([]byte, http
 	var err error
 	if g.Run != nil {
 		raw, err = g.Run(ctx, args...)
+		if err != nil {
+			err = githubCLIError(err, err.Error())
+		}
 	} else {
 		cmd := exec.CommandContext(ctx, "gh", args...)
-		var out limitedOutput
+		out := limitedOutput{limit: 2 << 20}
+		diagnostic := limitedOutput{limit: 4096}
+		cmd.Stderr = &diagnostic
 		cmd.Stdout = &out
 		err = cmd.Run()
-		raw = out.Bytes()
+		if ctx.Err() == nil && out.truncated {
+			return nil, nil, errors.New("GitHub response exceeds 2 MiB")
+		}
+		raw = out.buf.Bytes()
+		if err != nil {
+			err = githubCLIError(err, diagnostic.buf.String())
+		}
 	}
 	if ctx.Err() != nil {
 		return nil, nil, ctx.Err()
@@ -147,7 +208,7 @@ func (g GitHub) apiRequest(ctx context.Context, host, path string) ([]byte, http
 	resp, parseErr := http.ReadResponse(bufio.NewReader(bytes.NewReader(raw)), nil)
 	if parseErr != nil {
 		if err != nil {
-			return nil, nil, errors.New("GitHub request failed; check gh installation, login, notification access and rate limits")
+			return nil, nil, err
 		}
 		return nil, nil, errors.New("invalid gh API response")
 	}
@@ -156,7 +217,7 @@ func (g GitHub) apiRequest(ctx context.Context, host, path string) ([]byte, http
 		return nil, resp.Header, &GitHubHTTPError{StatusCode: resp.StatusCode}
 	}
 	if err != nil {
-		return nil, nil, errors.New("GitHub request failed; check gh installation, login, notification access and rate limits")
+		return nil, nil, err
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	return data, resp.Header, err
