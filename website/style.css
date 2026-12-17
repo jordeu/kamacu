@@ -1,0 +1,235 @@
+@font-face {
+  font-family: Inter;
+  src: url(assets/inter-latin-wght-normal.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #090b12;
+  --peach: #ffab73;
+  --muted: #adb1be;
+  --line: #ffffff20;
+  font: 16px/1.6 Inter, sans-serif;
+  color: #faf9fc;
+  background: var(--bg);
+}
+
+* { box-sizing: border-box }
+body, h1, h2, h3, p { margin: 0 }
+body { position: relative; isolation: isolate }
+.wrap { width: min(1160px, 90%); margin-inline: auto }
+a { color: inherit; text-decoration: none }
+button, summary { cursor: pointer }
+a:hover, button:hover, summary:hover { transition: color .18s, background-color .18s, border-color .18s }
+:focus-visible { outline: 3px solid var(--peach); outline-offset: 5px }
+a:hover, summary:hover { color: var(--peach) }
+strong { font-weight: 550; color: #fff }
+p { color: var(--muted); text-wrap: pretty }
+svg { width: 1.25em; height: 1.25em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round }
+.icons { display: none }
+
+header, footer, nav, nav a, .brand, .actions, .button, summary {
+  display: flex;
+  align-items: center;
+}
+header, footer, nav { gap: 34px; font-size: 15px; font-weight: 500; color: #d3d4de }
+header { height: 84px; justify-content: space-between }
+nav a { gap: 5px }
+nav svg { width: 14px; height: 14px }
+.brand { gap: 5px; font-size: 25px; letter-spacing: -.042em; font-weight: 680; color: white; margin-left: -6px }
+.brand img { filter: drop-shadow(0 0 11px #ff70174d) }
+.actions { justify-content: center; gap: 14px; margin-top: 30px }
+.button {
+  gap: 10px;
+  justify-content: center;
+  font-size: 16px;
+  line-height: 1.2;
+  min-height: 50px;
+  padding: 0 23px;
+  background-color: #12131cf5;
+  color: #fff;
+  border: 1px solid #ffffff47;
+  box-shadow: inset 0 1px 0 #ffffff0f, 0 3px 8px #0002;
+  border-radius: 10px;
+  font-weight: 560;
+  letter-spacing: -.025em;
+}
+.button:hover { color: #fff; background-color: #282837; border-color: #ffffff77 }
+.github { min-height: 40px; padding: 0 16px; font-size: 15px; background: #ffffff08; border-color: #ffffff33 }
+.primary { background-color: var(--peach); color: #221109; border-color: #ffc499; font-weight: 630 }
+.primary:hover { background-color: #ffc08f; color: #221109 }
+.primary svg { stroke-width: 2 }
+
+.hero { text-align: center; padding: 58px 16px 76px }
+.hero::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: 660px;
+  background: linear-gradient(transparent 80%, var(--bg)), url(assets/valley.webp) center / 100% 100% no-repeat;
+}
+h1, h2 { font-weight: 610; letter-spacing: -.052em; text-wrap: balance }
+h1 { font-size: clamp(48px, 6.05vw, 88px); line-height: 1.035 }
+h1 span { color: var(--peach) }
+.hero p, #install p, .intro p {
+  margin: 23px auto 0;
+  max-width: 640px;
+  font-size: 19px;
+  letter-spacing: -.017em;
+  line-height: 1.55;
+  text-wrap: balance;
+}
+.hero p { color: #d5d4de; text-shadow: 0 1px 6px var(--bg) }
+.shot {
+  display: block;
+  position: relative;
+  background: #12141c;
+  cursor: zoom-in;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px #ffffff25, 0 14px 40px #0003;
+}
+.shot picture { display: block; border-radius: inherit }
+.shot img { display: block; width: 100%; height: auto; border-radius: inherit }
+.shot svg, dialog button {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 9px;
+  height: 38px;
+  width: 38px;
+  background: #11131d;
+  border: 1px solid #ffffff50;
+  border-radius: 9px;
+  color: #fff;
+}
+.shot svg { opacity: 0 }
+.shot:is(:hover, :focus-visible) svg { opacity: 1 }
+.board {
+  padding: 7px;
+  background: #ffffff14;
+  border: 1px solid #ffffff40;
+  backdrop-filter: blur(14px);
+  border-radius: 20px;
+  box-shadow: 0 25px 80px #0005;
+}
+
+main section.wrap { margin-block: 120px }
+.intro, #install { text-align: center }
+.eyebrow {
+  color: var(--peach);
+  font-size: 13px;
+  font-weight: 620;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  margin-bottom: 12px;
+}
+h2 { font-size: clamp(36px, 4vw, 56px); line-height: 1.1; letter-spacing: -.045em }
+h3 { font-size: 22px; font-weight: 570; line-height: 1.25; letter-spacing: -.035em; margin: 26px 0 12px }
+.flow, .insights { display: grid; grid-template-columns: repeat(3, 1fr); gap: 44px; margin-top: 56px }
+.flow article { position: relative; border-top: 1px solid #ffab7366 }
+.flow article::before {
+  content: "";
+  position: absolute;
+  top: -6px;
+  width: 11px;
+  height: 11px;
+  background: var(--peach);
+  border-radius: 50%;
+  box-shadow: 0 0 0 6px var(--bg), 0 0 20px #ffab7380;
+}
+.insights { grid-template-columns: repeat(2, 1fr) }
+#features, #insights { border-top: 1px solid var(--line); padding-top: 90px }
+.tour { position: relative; margin: 54px 0 24px; display: grid; grid-template-columns: 32% 64%; gap: 4%; align-items: center }
+.tour::after { content: ""; aspect-ratio: 12/7; width: 100% }
+.steps .shot { position: absolute; right: 0; width: 64%; top: 50%; transform: translateY(-50%) }
+details { border-bottom: 1px solid var(--line) }
+summary { gap: 14px; padding: 18px 0; list-style: none; letter-spacing: -.025em; font-weight: 550; font-size: 19px }
+summary::-webkit-details-marker { display: none }
+summary::after { content: "+"; margin-left: auto; font-size: 20px; font-weight: 400 }
+details[open] summary { color: var(--peach) }
+details[open] summary::after { content: "→" }
+summary[aria-disabled=true] { cursor: default }
+details p { padding-bottom: 22px }
+.note { text-align: right; font-size: 13px }
+#install {
+  border-top: 1px solid var(--line);
+  padding: 90px 0 140px;
+  background: linear-gradient(var(--bg) 20%, #090b1266 70%, var(--bg)), url(assets/valley.webp) center bottom / cover;
+}
+#install p { color: #d5d4de }
+footer { height: 100px; font-size: 14px }
+footer .brand { margin-right: auto; font-size: 21px }
+
+dialog { border: none; min-width: min(300px, 94vw); padding: 0; background: transparent; max-width: 96vw; max-height: 98dvh }
+dialog::backdrop { background: #05070bef }
+.back { transform: rotate(180deg) }
+.viewer-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 12px }
+dialog button { position: static; display: grid; place-content: center; font-size: 18px }
+dialog button[aria-pressed=true] .plus { display: none }
+dialog span { margin-right: auto; padding-left: 6px; font-size: 15px; color: #ddd }
+dialog button:hover { color: var(--peach) }
+.viewport { overflow: auto; overscroll-behavior: contain; max-height: calc(98dvh - 60px); border: 1px solid var(--line); border-radius: 10px }
+dialog img { display: block; width: min(94vw, calc((98dvh - 60px) * 12 / 7), 1800px); cursor: zoom-in }
+dialog:has([aria-pressed=true]) img { width: max(1440px, 150vw); cursor: zoom-out }
+.viewport:focus-visible { outline-offset: -3px }
+html:has(dialog[open]) { overflow: hidden }
+
+@media (max-width: 1000px) {
+  .hero { padding: 55px 16px 84px }
+  .hero::before { height: 590px }
+  .hero p { max-width: 570px; font-size: 17px }
+  .flow { gap: 24px }
+  .tour { grid-template-columns: 38% 58% }
+  .steps .shot { width: 58% }
+  summary { font-size: 17px }
+}
+@media (max-width: 760px) {
+  header { gap: 14px; height: 70px }
+  .brand { font-size: 22px }
+  nav { gap: 18px; font-size: 14px }
+  .github { min-height: 36px; padding: 0 11px; font-size: 14px }
+  .hero { padding: 54px 12px 95px }
+  h1 { font-size: clamp(30px, 8.5vw, 58px); line-height: 1.1 }
+  .hero p, .intro p, #install p { font-size: 16px; margin-top: 18px; max-width: 460px }
+  .hero::before { background-size: 100% 100%, 130% 100% }
+  .actions { gap: 10px; margin-top: 24px }
+  .button:not(.github) { min-height: 46px; padding: 0 16px; font-size: 15px; gap: 7px }
+  main section.wrap { margin-block: 74px }
+  #features, #insights { padding-top: 60px }
+  .flow, .insights { grid-template-columns: 1fr; gap: 36px; margin-top: 38px }
+  .flow { margin-left: 6px }
+  .flow h3 { margin-top: 20px }
+  details[open] summary::after { content: "−" }
+  .tour { display: block; margin-top: 26px }
+  .steps .shot { position: relative; top: auto; transform: none; width: 100%; margin-bottom: 22px }
+  .note { text-align: left }
+  #install { padding: 64px 0 100px }
+  #install .actions { flex-wrap: wrap }
+  #install .button { font-size: 14px; padding: 0 12px }
+  footer { gap: 16px }
+}
+@media (max-width: 560px) {
+  nav { margin-left: auto }
+  nav a:not(:last-child) { display: none }
+  .hero { padding: 50px 10px 120px }
+  .hero p { max-width: 360px; padding: 0 6px }
+  .hero::before { height: 535px; background-size: 100% 100%, 155% 74%; background-position: center, 74% bottom }
+  .board { padding: 4px; border-radius: 16px }
+  .board { max-width: 410px }
+  header { gap: 10px }
+  .shot svg { opacity: 1; width: 32px; height: 32px; padding: 6px; bottom: 8px; right: 8px }
+  footer .brand { font-size: 18px; gap: 0 }
+}
+@media (max-width: 370px) {
+  .button:not(.github) { padding: 0 10px; font-size: 14px }
+  .hero { padding-top: 36px }
+  .brand { font-size: 19px }
+  .hero p { font-size: 15px }
+  footer { gap: 12px; font-size: 13px }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth }
+}

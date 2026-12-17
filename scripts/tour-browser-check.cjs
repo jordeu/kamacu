@@ -1,8 +1,13 @@
 // Run against Vite preview. All API and terminal traffic stays in this fixture.
 // Set KAMACU_TOUR_DIR=docs/images to regenerate the guide.
+// Set KAMACU_WEBSITE_DIR=website/assets instead for the high-resolution product tour.
 const { chromium } = require(process.env.KAMACU_PLAYWRIGHT_PACKAGE || "playwright");
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const websiteDir = process.env.KAMACU_WEBSITE_DIR;
+const websiteShots = new Set([
+  "board", "board-phone", "sessions", "context", "sidebar", "artifact", "diff", "overview", "activity",
+]);
 const base = process.argv[2] || "http://localhost:4173";
 const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const projects = ["Atlas Maps", "Route API", "Field Notes", "Trail Guide"].map((name, i) => ({
@@ -197,10 +202,15 @@ const storagePreview = `<!doctype html>
 </script>`;
 
 async function run() {
-  const browser = await chromium.launch({ executablePath: process.env.KAMACU_BROWSER_EXECUTABLE });
+  const browser = await chromium.launch({
+    executablePath: process.env.KAMACU_BROWSER_EXECUTABLE,
+    // Use xterm's DOM renderer to keep the transcript visible at double density.
+    args: websiteDir ? ["--disable-webgl"] : [],
+  });
   try {
     const page = await browser.newPage({
       viewport: { width: 1440, height: 840 },
+      deviceScaleFactor: websiteDir ? 2 : 1,
       reducedMotion: "reduce",
     });
     page.setDefaultTimeout(10000);
@@ -549,9 +559,10 @@ async function run() {
         });
         assert.deepEqual(violations, [], `${name} accessibility issues: ${JSON.stringify(violations)}`);
       }
-      if (process.env.KAMACU_TOUR_DIR)
+      const dir = websiteDir || process.env.KAMACU_TOUR_DIR;
+      if (dir && (!websiteDir || websiteShots.has(name)))
         await locator.screenshot({
-          path: path.join(process.env.KAMACU_TOUR_DIR, name + ".png"),
+          path: path.join(dir, name + ".png"),
           animations: "disabled",
           caret: "hide",
         });
@@ -590,7 +601,9 @@ async function run() {
     await page.goto(base + "/projects/1");
     await page.getByText(tasks[0].title, { exact: true }).waitFor();
     await page.getByRole("article", { name: "Task #104", exact: true }).getByText("Codex").waitFor();
+    if (websiteDir) await page.setViewportSize({ width: 1360, height: 560 });
     await shot("board");
+    if (websiteDir) await page.setViewportSize({ width: 1440, height: 840 });
     await page.getByRole("button", { name: "Expand active sessions" }).click();
     await page.getByRole("button", { name: "Route API Cache nearby trailheads" }).waitFor();
     await shot("sessions");
@@ -766,6 +779,12 @@ async function run() {
     await page.goto(base + "/projects/1");
     await page.getByText(tasks[0].title, { exact: true }).waitFor();
     await shot("mobile");
+    if (websiteDir) {
+      await page.setViewportSize({ width: 390, height: 525 });
+      await page.getByText(tasks[3].title, { exact: true }).evaluate((el) => el.scrollIntoView({ inline: "center" }));
+      await shot("board-phone");
+      await page.setViewportSize({ width: 390, height: 884 });
+    }
     await page.goto(base + "/inbox?message=offline");
     await page
       .getByRole("button", { name: "Ask before each download", exact: true })
