@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090b12">
+  <title>Kamacu — A Kanban board for coding agents</title>
+  <meta name="description" content="Run coding agents in parallel on a local Kanban board. Spot blocked sessions, answer questions, and review changes without losing context.">
+  <link rel="icon" href="assets/favicon.svg">
+  <link rel="preload" href="assets/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/valley.webp" as="image">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="site.js"></script>
+</head>
+<body id="top">
+  <svg xmlns="http://www.w3.org/2000/svg" class="icons" aria-hidden="true">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24">
+      <path fill="currentColor" stroke="none" d="M12 .7a11.6 11.6 0 0 0-3.67 22.61c.58.11.79-.25.79-.56v-2.16c-3.24.71-3.92-1.37-3.92-1.37-.52-1.35-1.29-1.71-1.29-1.71-1.06-.72.08-.71.08-.71 1.17.08 1.79 1.2 1.79 1.2 1.04 1.78 2.73 1.27 3.39.97.1-.75.4-1.27.74-1.56-2.58-.3-5.3-1.29-5.3-5.75 0-1.27.46-2.31 1.2-3.13-.12-.29-.52-1.48.12-3.08 0 0 .99-.32 3.2 1.2A11 11 0 0 1 12 6.26c1 0 1.98.14 2.91.39 2.22-1.52 3.19-1.2 3.19-1.2.65 1.6.25 2.79.13 3.08.75.82 1.2 1.86 1.2 3.13 0 4.47-2.72 5.45-5.32 5.74.42.37.79 1.08.79 2.18v3.17c0 .31.21.68.8.56A11.6 11.6 0 0 0 12 .7Z"/>
+    </symbol>
+  </svg>
+  <header class="wrap">
+    <a class="brand" href="#top"><img alt="" src="assets/favicon.svg" width="36" height="36">Kamacu</a>
+    <nav aria-label="Main">
+      <a href="#workflow">Workflow</a>
+      <a href="#features">Features</a>
+      <a href="https://github.com/jordeu/kamacu/tree/master/docs">Docs<svg aria-hidden="true"><use href="#out"/></svg></a>
+    </nav>
+    <a class="button github" href="https://github.com/jordeu/kamacu"><svg aria-hidden="true"><use href="#github"/></svg>GitHub</a>
+  </header>
+  <main>
+    <section class="hero" aria-labelledby="headline">
+      <h1 id="headline">Run agents in parallel.<br><span>Keep work flowing.</span></h1>
+      <p>Kamacu puts your coding agents on one local Kanban board. Spot bottlenecks and switch sessions without losing context.</p>
+      <div class="actions">
+        <a class="button primary" href="#install">Get started <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        <a class="button" href="#features"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path fill="currentColor" stroke="none" d="M10 7.8v8.4l6.5-4.2Z"/></svg>Take a tour</a>
+      </div>
+    </section>
+
+    <div class="board wrap">
+      <a class="shot" href="assets/board.png" aria-label="View full Kanban board with two working agents and one waiting for input">
+        <picture>
+          <source media="(max-width: 560px)" srcset="assets/board-phone.png" width="780" height="1050">
+          <img src="assets/board.png" width="2720" height="1120" fetchpriority="high" alt="Atlas Maps Kanban board. Codex needs a decision on offline trails while two other agents work and two tasks await review.">
+        </picture>
+        <svg aria-hidden="true"><use href="#expand"/></svg>
+      </a>
+    </div>
+
+    <section id="workflow" class="wrap" aria-labelledby="flow-title">
+      <div class="intro">
+        <div class="eyebrow">The Kanban workflow</div>
+        <h2 id="flow-title">What needs you next?</h2>
+        <p>When agents work in parallel, your review queue can fill up fast. Before starting another task, look for work you can unblock or finish.</p>
+      </div>
+      <div class="flow">
+        <article>
+          <h3>Spot a waiting agent</h3>
+          <p>In Atlas Maps, Codex needs a decision about offline downloads. Filter by <strong>Needs input</strong> and reply while the other two agents keep working.</p>
+        </article>
+        <article>
+          <h3>Clear the review queue</h3>
+          <p>Two changes are already in review. Check the patch and linked pull request, then move the card to Done when you’re satisfied.</p>
+        </article>
+        <article>
+          <h3>Pull in the next task</h3>
+          <p>Reorder To Do as priorities shift. When you have room, start the next agent. Kamacu moves the card to In Progress and opens its terminal.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap" id="features" aria-labelledby="feature-title">
+      <div class="eyebrow">Product tour</div>
+      <h2 id="feature-title">One task, from start to review.</h2>
+      <div class="tour">
+        <div class="steps">
+          <details name="tour">
+            <summary><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>Parallel sessions</summary>
+            <p>Codex works on offline maps while Claude Code speeds up tile loading. Each task has its own Git worktree. Use the sessions bar to return to the same live terminal, even after closing the browser tab.</p>
+            <a class="shot" href="assets/sessions.png"><img alt="Expanded sessions bar showing six agents across Atlas Maps and Route API" width="2880" height="1680" loading="lazy" src="assets/sessions.png"><svg aria-hidden="true"><use href="#expand"/></svg></a>
+          </details>
+          <details name="tour">
+            <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h12a2 2 0 0 1 2 2v12H7a2 2 0 0 0 0 4h12M5 19V3m4 5h6m-6 4h4"/></svg>Project context</summary>
+            <p>The Atlas Maps team tests offline with a mock tile server. Save that rule in project memory and share it with each new session through the agent integration. Check the Context tab to see which instructions and skills apply.</p>
+            <a class="shot" href="assets/context.png"><img alt="Task context showing project memory, offline map tests and a review skill" width="2880" height="1680" loading="lazy" src="assets/context.png"><svg aria-hidden="true"><use href="#expand"/></svg></a>
+          </details>
+          <details name="tour" open>
+            <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 13 3-9h12l3 9v6H3zm0 0h5l2 3h4l2-3h5"/></svg>Agent inbox</summary>
+            <p>Map tiles add 40 MB per trip. Should downloads wait for Wi-Fi? With monitoring enabled, the question comes to your Inbox. Answer there or jump back to the terminal.</p>
+            <a class="shot" href="assets/sidebar.png"><img alt="Codex test results alongside an Inbox question with two download policies" width="1440" height="840" loading="lazy" src="assets/sidebar.png"><svg aria-hidden="true"><use href="#expand"/></svg></a>
+          </details>
+          <details name="tour">
+            <summary><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.1M10 6.5h.1"/></svg>Interactive previews</summary>
+            <p>Ask an agent to build a storage calculator with the optional MCP integration. Open the HTML artifact inside the task and try different trip counts before deciding.</p>
+            <a class="shot" href="assets/artifact.png"><img alt="Storage estimate preview comparing route sizes with and without map tiles" width="2880" height="1680" loading="lazy" src="assets/artifact.png"><svg aria-hidden="true"><use href="#expand"/></svg></a>
+          </details>
+          <details name="tour">
+            <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4v10m-3-3 3 3 3-3m9 9V10m-3 3 3-3 3 3M3 19h6m6-14h6"/></svg>Diff review</summary>
+            <p>Compare the cache change and its regression test against the base branch. Mark each file as viewed. If the agent edits it again, Kamacu flags it for another look.</p>
+            <a class="shot" href="assets/diff.png"><img alt="Diff of the offline route cache implementation and its regression test" width="2880" height="1680" loading="lazy" src="assets/diff.png"><svg aria-hidden="true"><use href="#expand"/></svg></a>
+          </details>
+        </div>
+      </div>
+      <p class="note">Screenshots show the current source build with fictional projects and sessions.</p>
+    </section>
+
+    <section class="wrap" id="insights" aria-labelledby="insights-title">
+      <div class="eyebrow">Across projects</div>
+      <h2 id="insights-title">See where work slows down.</h2>
+      <div class="insights">
+        <article>
+          <a class="shot" href="assets/overview.png"><img loading="lazy" src="assets/overview.png" width="2880" height="1680" alt="Workspace overview with active tasks, changes in review and incoming GitHub requests"><svg aria-hidden="true"><use href="#expand"/></svg></a>
+          <h3>Check all your repositories</h3>
+          <p>Workspace overview puts active tasks, changes in review and incoming GitHub review requests side by side. Find the next review even when it’s in another project.</p>
+        </article>
+        <article>
+          <a class="shot" href="assets/activity.png"><img loading="lazy" src="assets/activity.png" width="2880" height="1680" alt="Weekly activity showing completed tasks, cycle time and time spent in each stage"><svg aria-hidden="true"><use href="#expand"/></svg></a>
+          <h3>Track time in each stage</h3>
+          <p>Compare cycle time with time spent in progress and in review. If changes keep waiting for review, try finishing one before starting another agent.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="install" aria-labelledby="install-title">
+      <div class="wrap">
+        <div class="eyebrow">Open source · Apache 2.0</div>
+        <h2 id="install-title">Run Kamacu locally.</h2>
+        <p>Start with Git and a signed-in coding CLI on macOS or Linux. Use Claude Code, Codex, OpenCode or a custom terminal agent.</p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/jordeu/kamacu/blob/master/docs/getting-started.md">Installation guide <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="button" href="https://github.com/jordeu/kamacu/releases/latest">Download release <svg aria-hidden="true"><use href="#out"/></svg></a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#top"><img alt="" src="assets/favicon.svg" width="30" height="30">Kamacu</a>
+    <a href="https://github.com/jordeu/kamacu/tree/master/docs">Docs</a>
+    <a href="https://github.com/jordeu/kamacu">GitHub</a>
+    <a href="https://github.com/jordeu/kamacu/blob/master/LICENSE">License</a>
+  </footer>
+  <dialog aria-label="Screenshot viewer">
+    <div class="viewer-actions">
+      <button type="button" aria-label="Previous screenshot"><svg aria-hidden="true" class="back"><use href="#arrow"/></svg></button>
+      <button type="button" aria-label="Next screenshot"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+      <span aria-live="polite"></span>
+      <button type="button" aria-label="Zoom" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6"/><path class="plus" d="M10 7v6"/></svg></button>
+      <button type="button" autofocus aria-label="Close screenshot"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+    </div>
+    <div class="viewport" tabindex="0" role="group" aria-label="Screenshot"><img src="assets/board.png" loading="lazy" alt=""></div>
+  </dialog>
+</body>
+</html>

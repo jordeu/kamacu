@@ -132,6 +132,28 @@ sh scripts/install-test.sh
 
 The browser check uses a temporary home directory, Git repository, local test endpoint and stand-in CLI. It verifies project creation, monitoring setup, a mobile task move, keeping the worktree, restart persistence and one-time prompt delivery. The installer check uses offline archives and covers all four release targets.
 
+## Product website
+
+Open [website/index.html](../website/index.html) locally or run
+`python3 -m http.server 8080 --bind 127.0.0.1 --directory website` from the
+repository root. The static site needs no build or running Kamacu server.
+Keep asset paths relative so they also work under `/kamacu/`.
+
+To refresh the nine website screenshots, use the Vite preview and Playwright
+setup in [Refresh the screenshots](#refresh-the-screenshots), then run this
+from the repository root. The tour supplies fictional Atlas Maps data and
+captures both desktop and phone layouts at double resolution.
+
+```sh
+KAMACU_PLAYWRIGHT_PACKAGE="$tools/node_modules/playwright" \
+  KAMACU_WEBSITE_DIR=website/assets node scripts/tour-browser-check.cjs http://localhost:4173
+```
+
+For the first deployment, choose **Settings → Pages → Build and deployment →
+Source → GitHub Actions** on GitHub. The [Pages workflow](../.github/workflows/pages.yml)
+publishes only `website/` on changes to that directory or the workflow on
+`master`. You can also run it manually from **Actions** on `master`.
+
 ## Session checks and usage
 
 Click the **?** on the right of the bottom sessions bar to ask **What's pending?**
