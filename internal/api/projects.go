@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"kamacu/internal/github"
 	"kamacu/internal/projectcontext"
@@ -33,12 +34,12 @@ type Project struct {
 	RepoPath           string  `json:"repo_path"`
 	Description        string  `json:"description"`
 	GithubRepo         *string `json:"github_repo"`
-	// Managed is the v1.4 marker (migration 00008, D-06): true when Kamacu
-	// cloned and OWNS the directory under ~/.kamacu/repos/ (gated-remove on
-	// delete, pre-task fetch); false for user-pointed folder projects (never
-	// touch their dir, D-09). SQLite stores it as INTEGER 0/1; scanProject maps
-	// it to bool.
+	// Only managed GitHub clones under ~/.kamacu/repos/ get a pre-task
+	// fetch and gated removal on deletion. Local folders are user-owned.
 	Managed bool `json:"managed"`
+	// FromScratch identifies a project started in an empty folder. Like a
+	// local checkout, its files belong to the user and survive deletion.
+	FromScratch bool `json:"from_scratch"`
 	// IconLetters + IconColor are the v1.7 avatar fields (migration 00009, D-12):
 	// both plain non-null strings (never null on the wire). New projects get them
 	// from deriveLetters(name)+pickColor() at create; pre-existing rows are filled
@@ -108,7 +109,7 @@ func validateRepoPath(p string) (string, error) {
 }
 
 const projectColumns = `id, name, repo_path, description, github_repo, managed, icon_letters, icon_color, workspace_id, agent_id, created_at, updated_at, pinned,
- (SELECT agent_id FROM workspace_agent_defaults WHERE workspace_id = projects.workspace_id), automation_board_key`
+ (SELECT agent_id FROM workspace_agent_defaults WHERE workspace_id = projects.workspace_id), automation_board_key, from_scratch`
 
 func scanProject(row interface{ Scan(...any) error }) (Project, error) {
 	var p Project
@@ -123,7 +124,7 @@ func scanProject(row interface{ Scan(...any) error }) (Project, error) {
 	// INTEGER NOT NULL (migration 00012, D-10) — scan straight into int64 (never
 	// null). Order MUST match projectColumns: managed, icon_letters, icon_color,
 	// workspace_id, then the timestamps.
-	err := row.Scan(&p.ID, &p.Name, &p.RepoPath, &p.Description, &repo, &managedInt, &p.IconLetters, &p.IconColor, &p.WorkspaceID, &p.AgentID, &p.CreatedAt, &p.UpdatedAt, &p.Pinned, &p.WorkspaceAgentID, &p.AutomationBoardKey)
+	err := row.Scan(&p.ID, &p.Name, &p.RepoPath, &p.Description, &repo, &managedInt, &p.IconLetters, &p.IconColor, &p.WorkspaceID, &p.AgentID, &p.CreatedAt, &p.UpdatedAt, &p.Pinned, &p.WorkspaceAgentID, &p.AutomationBoardKey, &p.FromScratch)
 	if repo.Valid {
 		p.GithubRepo = &repo.String
 	}
@@ -195,19 +196,8 @@ func (h *projectHandlers) get(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, p)
 }
 
-// create handles POST /api/projects. Two creation paths share this endpoint:
-//
-//   - Folder path (the original): `{ "repo_path": "/abs/path" }` points Kamacu
-//     at a user-owned checkout. managed defaults to 0 — Kamacu never touches
-//     the dir on delete (D-09). UNCHANGED by v1.4.
-//   - Repo-first path (v1.4, CKOUT-01): `{ "repo": "owner/name" }` gh-validates
-//     the ref (RPROJ-05/D-03), `gh repo clone`s it into
-//     ~/.kamacu/repos/<owner>/<name> (D-02), and records it with managed=1 +
-//     github_repo=canonical — but ONLY after the clone returns exit 0, so a
-//     failed clone leaves no row and no dir (atomic, D-01/CKOUT-04). If the dest
-//     already exists, it reattaches on origin-match (CKOUT-05/D-10).
-//
-// The branch is chosen by whether `repo` is non-empty.
+// create handles POST /api/projects. A repo requests a managed clone, a
+// repo_path selects a local checkout, and a name alone starts an empty folder.
 func (h *projectHandlers) create(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name     string `json:"name"`
@@ -215,7 +205,7 @@ func (h *projectHandlers) create(w http.ResponseWriter, r *http.Request) {
 		Repo     string `json:"repo"` // owner/name OR a GitHub URL → repo-first path
 		// WorkspaceID lands the new project in the client's active workspace
 		// (WSPROJ-02 / D-10). Omitted → the default Personal workspace (D-14
-		// baseline). Resolved ONCE below and passed to both create paths.
+		// baseline). Resolved once below for all project sources.
 		WorkspaceID *int64          `json:"workspace_id"`
 		AgentID     json.RawMessage `json:"agent_id"` // null inherits, omitted pins the global default
 	}
@@ -225,8 +215,7 @@ func (h *projectHandlers) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Resolve the target workspace up front (D-10): a supplied id is validated,
-	// an omitted one falls back to the default Personal workspace. Both create
-	// paths share this single resolved wsID.
+	// an omitted one falls back to the default Personal workspace.
 	wsID, status, werr := h.resolveCreateWorkspaceID(req.WorkspaceID)
 	if werr != nil {
 		msg := werr.Error()
@@ -257,37 +246,87 @@ func (h *projectHandlers) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// --- Folder path (unchanged) ---
-	abs, err := validateRepoPath(req.RepoPath)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	// Pre-check duplicates (fine at single-user scale).
-	var exists int
-	if err := h.db.QueryRow(`SELECT 1 FROM projects WHERE repo_path = ?`, abs).Scan(&exists); err == nil {
-		writeError(w, http.StatusConflict, "this repository is already added")
-		return
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
 	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		name = filepath.Base(abs)
+	fromScratch := strings.TrimSpace(req.RepoPath) == ""
+	var abs string
+	var err error
+	if fromScratch {
+		if name == "" {
+			writeError(w, http.StatusBadRequest, "name is required")
+			return
+		}
+		abs, err = newProjectFolder(name)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not create project folder: "+err.Error())
+			return
+		}
+	} else {
+		abs, err = validateRepoPath(req.RepoPath)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		var exists int
+		if err := h.db.QueryRow(`SELECT 1 FROM projects WHERE repo_path = ?`, abs).Scan(&exists); err == nil {
+			writeError(w, http.StatusConflict, "this repository is already added")
+			return
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if name == "" {
+			name = filepath.Base(abs)
+		}
 	}
-	// wsID was resolved up front (WSPROJ-02 / D-10): the client's active
-	// workspace when supplied, else the default Personal workspace. Set
-	// workspace_id explicitly so create never silently produces a workspace-less
-	// project (the column DEFAULT 1 is only a backstop).
 	p, err := h.insertProject(r.Context(),
-		`INSERT INTO projects (name, repo_path, icon_letters, icon_color, workspace_id, agent_id, automation_board_key) VALUES (?, ?, ?, ?, ?, ?, lower(hex(randomblob(16)))) RETURNING `+projectColumns,
-		name, abs, deriveLetters(name), pickColor(), wsID, agID)
+		`INSERT INTO projects (name, repo_path, from_scratch, icon_letters, icon_color, workspace_id, agent_id, automation_board_key) VALUES (?, ?, ?, ?, ?, ?, ?, lower(hex(randomblob(16)))) RETURNING `+projectColumns,
+		name, abs, fromScratch, deriveLetters(name), pickColor(), wsID, agID)
 	if err != nil {
+		if fromScratch {
+			// Only roll back our own directory, and only while it is empty.
+			if removeErr := os.Remove(abs); removeErr != nil {
+				slog.Warn("could not remove unused project folder", "path", abs, "error", removeErr)
+			}
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusCreated, p)
+}
+
+// Allocate a permanent, private folder atomically. The suffix keeps repeated
+// names distinct and avoids the numeric directories used for project context.
+func newProjectFolder(name string) (string, error) {
+	base, err := settings.ExpandHome("~/.kamacu/projects")
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(base, 0700); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(base, worktree.Slug(name)+"-")
+}
+
+// Only use a Git repository in the project folder. The user's home directory
+// can itself be a checkout. An unborn branch is fine, but a broken checkout
+// or a failed Git command must never silently switch a task to shared edits.
+func projectHasCommit(ctx context.Context, path string) (bool, error) {
+	if _, err := os.Lstat(filepath.Join(path, ".git")); os.IsNotExist(err) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	err := exec.CommandContext(ctx, "git", "-C", path, "--git-dir=.git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}").Run()
+	if err == nil {
+		return true, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return false, fmt.Errorf("could not check Git history in %s: %w", path, err)
 }
 
 // Publish the new project only after its context is ready. Use the same lock
@@ -317,8 +356,8 @@ func (h *projectHandlers) insertProject(ctx context.Context, query string, args 
 }
 
 // defaultWorkspaceID resolves the protected default workspace (D-02: identified
-// by the is_default flag, rename-proof — not by name "Personal"). Both create
-// paths call it before their INSERT to set workspace_id (D-09). A missing
+// by the is_default flag, rename-proof — not by name "Personal"). Each project
+// source uses it before INSERT to set workspace_id (D-09). A missing
 // default is surfaced as an error so create 500s rather than silently producing
 // a workspace-less project.
 func (h *projectHandlers) defaultWorkspaceID() (int64, error) {
@@ -343,7 +382,7 @@ func (h *projectHandlers) defaultAgentID() (int64, error) {
 // WITHOUT creating a row; any other error returns (0, 500, err). When req is nil
 // it falls back to the default Personal workspace via defaultWorkspaceID(),
 // mapping a missing default to 500. This is the SINGLE direct defaultWorkspaceID
-// call site — both create paths route through here.
+// call site for all project sources.
 func (h *projectHandlers) resolveCreateWorkspaceID(req *int64) (int64, int, error) {
 	if req != nil {
 		var exists int
@@ -666,7 +705,8 @@ func (h *projectHandlers) githubOrigin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var repoPath string
-	err := h.db.QueryRow(`SELECT repo_path FROM projects WHERE id = ?`, id).Scan(&repoPath)
+	var fromScratch bool
+	err := h.db.QueryRow(`SELECT repo_path, from_scratch FROM projects WHERE id = ?`, id).Scan(&repoPath, &fromScratch)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "project not found")
 		return
@@ -676,7 +716,11 @@ func (h *projectHandlers) githubOrigin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// arg array only — never sh -c. Nonzero exit means no origin remote.
-	out, runErr := exec.CommandContext(r.Context(), "git", "-C", repoPath, "remote", "get-url", "origin").Output()
+	args := []string{"-C", repoPath}
+	if fromScratch {
+		args = append(args, "--git-dir=.git") // never suggest an ancestor's origin
+	}
+	out, runErr := exec.CommandContext(r.Context(), "git", append(args, "remote", "get-url", "origin")...).Output()
 	if runErr != nil {
 		writeJSON(w, http.StatusOK, map[string]string{"suggestion": ""})
 		return

@@ -1,6 +1,6 @@
 # Kamacu
 
-**Run coding agents in parallel and see which ones need you.** Kamacu pairs a local task board with real CLI terminals. Each task gets a Git worktree so you can review one change while another agent works in the same repository.
+**Run coding agents in parallel and see which ones need you.** Kamacu pairs a local task board with real CLI terminals. Start a project in an empty folder or use a Git repository, where separate task worktrees let you review one change while another agent works.
 
 [Website](https://jordeu.github.io/kamacu/) · [Get started](docs/getting-started.md) · [Visual tour](docs/tour.md) · [Settings guide](docs/settings.md) · [Download a release](https://github.com/jordeu/kamacu/releases/latest)
 
@@ -35,9 +35,9 @@ Prefer a [manual download, update or source build](docs/getting-started.md#insta
 The steps and screenshots below show the [current source build](docs/operations.md#development) with sample projects.
 
 1. **Set up monitoring.** Add a model profile, test it, save it and select it for terminal monitoring. You can reuse a Claude Code or Codex login. The selected model receives terminal text to detect questions and completed work. [See the setup screens](docs/getting-started.md#choose-a-monitoring-model).
-2. **Add project** and enter the path to a local Git checkout. Choose **New task** or press **N**. Describe the outcome and select an installed agent.
+2. Select **Add project → [From scratch](docs/getting-started.md#start-a-project-from-scratch)** and enter a name, or choose **Local folder** for an existing Git checkout. Choose **New task** or press **N**. Describe the outcome and select an installed agent.
 3. **Create & Start** opens the terminal. Check **Send description on Create & Start** to submit your first prompt when the CLI is ready. Otherwise, type it yourself or use **Agent actions → Send description**.
-4. **Review the result.** Answer questions in the Inbox, inspect the Diff and move the card to Done when you’re satisfied.
+4. **Review the result.** Answer questions in the Inbox, inspect the files in the shared folder or the **Diff** in a Git worktree, and move the card to Done when you’re satisfied.
 
 ## From a question to a reviewed change
 

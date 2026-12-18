@@ -205,7 +205,7 @@ func registerSessionTools(s *mcp.Server, b *bridge) {
 				"properties": map[string]any{
 					"task_id": map[string]any{
 						"type":        "integer",
-						"description": "The task id whose agent session to start. Required — agents run in the task's worktree.",
+						"description": "The task id whose agent session to start. Agents run in the task's worktree or shared project folder.",
 					},
 					"send_description": map[string]any{
 						"type":        "boolean",

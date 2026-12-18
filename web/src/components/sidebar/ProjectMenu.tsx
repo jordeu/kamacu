@@ -196,6 +196,13 @@ export function ProjectMenu({ project }: ProjectMenuProps) {
                 ? `Force deleting "${project.name}" permanently removes all its tasks, managed checkout, and task worktrees. Local changes, untracked files, local commits, and stashes will be discarded. Running task agents and terminal sessions will be stopped. Git worktree locks will be overridden. The remote repository on GitHub is untouched. This cannot be undone.`
                 : project.managed
                 ? `"${project.name}" and all its tasks, managed checkout, and task worktrees will be removed. Kamacu will check for local work and running sessions before deleting. If deletion is blocked, the affected directories and recovery steps will appear below.`
+                : project.from_scratch
+                ? (
+                  <>
+                    "{project.name}" and all its tasks will be removed from Kamacu.
+                    The project folder and its files will stay at <code className="break-all">{project.repo_path}</code>.
+                  </>
+                )
                 : `"${project.name}" and all its tasks will be removed from Kamacu. The repository on disk is untouched.`}
             </AlertDialogDescription>
           </AlertDialogHeader>

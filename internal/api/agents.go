@@ -75,7 +75,7 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 	// Claude and Pi also require a transcript.
 	type taskMeta struct {
 		id, projectID int64
-		adopted       bool
+		shared        bool
 		engine        string
 		csid          sql.NullString
 		ocsid         sql.NullString
@@ -89,12 +89,12 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 		projectName   string
 	}
 
-	const taskFields = `tasks.id, tasks.project_id, tasks.adopted_root IS NOT NULL, agents.engine,
+	const taskFields = `tasks.id, tasks.project_id, tasks.adopted_root IS NOT NULL OR tasks.project_folder IS NOT NULL, agents.engine,
 		tasks.claude_session_id, tasks.opencode_session_id, tasks.codex_session_id, tasks.pi_session_id,
-		tasks.pi_import_file, tasks.worktree_path, tasks.pr_number, tasks.source, tasks.title, projects.name`
+		tasks.pi_import_file, tasks.working_dir, tasks.pr_number, tasks.source, tasks.title, projects.name`
 	scanMeta := func(rows *sql.Rows) (taskMeta, error) {
 		var m taskMeta
-		err := rows.Scan(&m.id, &m.projectID, &m.adopted, &m.engine, &m.csid, &m.ocsid, &m.cxid, &m.piID, &m.piFile, &m.wtp, &m.prNumber, &m.source, &m.title, &m.projectName)
+		err := rows.Scan(&m.id, &m.projectID, &m.shared, &m.engine, &m.csid, &m.ocsid, &m.cxid, &m.piID, &m.piFile, &m.wtp, &m.prNumber, &m.source, &m.title, &m.projectName)
 		return m, err
 	}
 	var piRoot string
@@ -105,7 +105,7 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 			return m.ocsid.String != ""
 		case "codex":
 			// In a shared checkout, --last may be somebody else's conversation.
-			return !m.adopted || m.cxid.String != ""
+			return !m.shared || m.cxid.String != ""
 		case "pi":
 			if !piRootLoaded {
 				piRoot, _ = pi.SessionRoot(a.db)
@@ -250,7 +250,7 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 		JOIN projects ON projects.id = tasks.project_id
 		JOIN task_agents ta ON ta.task_id = tasks.id
 		JOIN agents ON agents.id = ta.agent_id
-		WHERE (tasks.claude_session_id IS NOT NULL OR tasks.opencode_session_id IS NOT NULL OR tasks.codex_session_id IS NOT NULL OR tasks.pi_session_id IS NOT NULL OR agents.engine = 'codex') AND tasks.worktree_path IS NOT NULL`)
+		WHERE (tasks.claude_session_id IS NOT NULL OR tasks.opencode_session_id IS NOT NULL OR tasks.codex_session_id IS NOT NULL OR tasks.pi_session_id IS NOT NULL OR agents.engine = 'codex') AND tasks.working_dir IS NOT NULL`)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

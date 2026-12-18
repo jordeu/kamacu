@@ -24,9 +24,8 @@ import (
 // included so the client can sort, but the client never writes it — ordering
 // is owned by the server via the move endpoint.
 //
-// The three worktree fields are all nullable; UI state is derived from them
-// (D-26): worktree_path set → active; worktree_error set → failed (Retry);
-// both NULL → absent ("Create worktree"). No status enum.
+// Tasks started before a project's first commit use ProjectFolder directly.
+// Git tasks instead have a worktree, a provisioning error, or neither after cleanup.
 type Task struct {
 	ContextError     *string `json:"context_error,omitempty"`
 	WorkspaceAgentID *int64  `json:"workspace_agent_id"`
@@ -49,6 +48,7 @@ type Task struct {
 	DoneAt        *string             `json:"done_at"`
 	Branch        *string             `json:"branch"`
 	WorktreePath  *string             `json:"worktree_path"`
+	ProjectFolder *string             `json:"project_folder,omitempty"`
 	Adopted       bool                `json:"adopted"`
 	WorktreeError *string             `json:"worktree_error"`
 	// Issue provenance is a one-time snapshot; imported issues remain board tasks.
@@ -79,7 +79,7 @@ type taskHandlers struct {
 	tmuxClient tmux.Client
 }
 
-const taskColumns = `id, project_id, title, description, status, position, created_at, updated_at, done_at, branch, worktree_path, worktree_error, source, pr_number, pr_base_ref, issue_repo, issue_number, issue_url, recurrent, snoozed_until, snoozed_from, agent_id, model, workspace_agent_id, context_error, adopted_root IS NOT NULL`
+const taskColumns = `id, project_id, title, description, status, position, created_at, updated_at, done_at, branch, worktree_path, worktree_error, source, pr_number, pr_base_ref, issue_repo, issue_number, issue_url, recurrent, snoozed_until, snoozed_from, agent_id, model, workspace_agent_id, context_error, adopted_root IS NOT NULL, project_folder`
 
 // Select the inherited agent in the INSERT so it reflects the configuration
 // at creation time. Projects with a pinned agent retain their existing behavior.
@@ -93,10 +93,54 @@ func scanTask(row interface{ Scan(...any) error }, extraColumns ...any) (Task, e
 		&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Position, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt,
 		&t.Branch, &t.WorktreePath, &t.WorktreeError, &t.Source, &t.PRNumber, &t.PRBaseRef,
 		&t.IssueRepo, &t.IssueNumber, &t.IssueURL, &t.Recurrent, &t.SnoozedUntil, &t.SnoozedFrom,
-		&t.AgentID, &t.Model, &t.WorkspaceAgentID, &t.ContextError, &t.Adopted,
+		&t.AgentID, &t.Model, &t.WorkspaceAgentID, &t.ContextError, &t.Adopted, &t.ProjectFolder,
 	}
 	err := row.Scan(append(destinations, extraColumns...)...)
 	return t, err
+}
+
+type taskProject struct {
+	Path        string
+	Managed     bool
+	FromScratch bool
+}
+
+// A git init alone doesn't put any of the user's files in a worktree.
+// Keep each task in its original directory once one has been assigned.
+func provisionTaskDirectory(ctx context.Context, db *sql.DB, wt *worktree.Service, t *Task, p taskProject) {
+	if p.FromScratch {
+		ready, err := projectHasCommit(ctx, p.Path)
+		if err == nil && !ready {
+			_, err = db.ExecContext(context.WithoutCancel(ctx),
+				`UPDATE tasks SET project_folder = ?, worktree_error = NULL
+				 WHERE id = ? AND project_id = ? AND worktree_path IS NULL`, p.Path, t.ID, t.ProjectID)
+			if err == nil {
+				t.ProjectFolder = &p.Path
+				return
+			}
+		}
+		if err != nil {
+			recordWorktreeError(db, t.ID, err)
+			msg := err.Error()
+			t.WorktreeError = &msg
+			return
+		}
+	}
+	branch, path, err := provisionWorktree(ctx, db, wt, t.ID, t.Title, p.Path, p.Managed)
+	if err != nil {
+		msg := err.Error()
+		t.WorktreeError = &msg
+	} else {
+		t.Branch = &branch
+		t.WorktreePath = &path
+	}
+}
+
+// Keep provisioning failures available for Retry even if the request ended.
+func recordWorktreeError(db *sql.DB, taskID int64, cause error) {
+	if _, err := db.Exec(`UPDATE tasks SET worktree_error = ? WHERE id = ? AND working_dir IS NULL`, cause.Error(), taskID); err != nil {
+		slog.Error("recording worktree error on task", "task", taskID, "error", err)
+	}
 }
 
 // provisionWorktree creates the task's branch + worktree (GIT-01) and records
@@ -130,10 +174,7 @@ func provisionWorktree(ctx context.Context, db *sql.DB, wt *worktree.Service, ta
 	// path as git errors: worktree_error records it, the HTTP request still
 	// succeeds.
 	fail := func(err error) (string, string, error) {
-		if _, dbErr := db.ExecContext(ctx,
-			`UPDATE tasks SET worktree_error = ? WHERE id = ? AND adopted_root IS NULL`, err.Error(), taskID); dbErr != nil {
-			slog.Error("recording worktree error on task", "task", taskID, "error", dbErr)
-		}
+		recordWorktreeError(db, taskID, err)
 		return "", "", err
 	}
 
@@ -216,11 +257,7 @@ func provisionWorktree(ctx context.Context, db *sql.DB, wt *worktree.Service, ta
 		}
 		return branch, path, nil
 	}
-	if _, dbErr := db.ExecContext(ctx,
-		`UPDATE tasks SET worktree_error = ? WHERE id = ?`, err.Error(), taskID); dbErr != nil {
-		slog.Error("recording worktree error on task", "task", taskID, "error", dbErr)
-	}
-	return "", "", err
+	return fail(err)
 }
 
 // listByProject handles GET /api/projects/{id}/tasks — the board fetch.
@@ -429,9 +466,8 @@ func (h *taskHandlers) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "title is required")
 		return
 	}
-	var repoPath string
-	var managedInt int
-	if err := h.db.QueryRow(`SELECT repo_path, managed FROM projects WHERE id = ?`, pid).Scan(&repoPath, &managedInt); err != nil {
+	var project taskProject
+	if err := h.db.QueryRow(`SELECT repo_path, managed, from_scratch FROM projects WHERE id = ?`, pid).Scan(&project.Path, &project.Managed, &project.FromScratch); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "project not found")
 		} else {
@@ -469,14 +505,7 @@ func (h *taskHandlers) create(w http.ResponseWriter, r *http.Request) {
 		unlock := h.mgr.LockTaskLifecycle(t.ID)
 		defer unlock()
 	}
-	branch, path, provErr := provisionWorktree(r.Context(), h.db, h.wt, t.ID, t.Title, repoPath, managedInt != 0)
-	if provErr != nil {
-		msg := provErr.Error()
-		t.WorktreeError = &msg
-	} else {
-		t.Branch = &branch
-		t.WorktreePath = &path
-	}
+	provisionTaskDirectory(r.Context(), h.db, h.wt, &t, project)
 	writeJSON(w, http.StatusCreated, t)
 }
 
@@ -988,8 +1017,7 @@ func (h *taskHandlers) persistTaskMove(ctx context.Context, tx *sql.Tx, id int64
 		return Task{}, nil, err
 	}
 	var successor Task
-	var repoPath string
-	var managed bool
+	var project taskProject
 	if status == "done" && previousStatus != "done" && recurrent && !spawned {
 		// NULL tells prepareContext to resolve current defaults after commit.
 		// Copy explicit sources verbatim so missing skills yield warnings, not errors.
@@ -1022,7 +1050,7 @@ func (h *taskHandlers) persistTaskMove(ctx context.Context, tx *sql.Tx, id int64
 		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET title = ?, recurrence_spawned = 1 WHERE id = ?`, t.Title, id); err != nil {
 			return Task{}, nil, err
 		}
-		if err = tx.QueryRowContext(ctx, `SELECT repo_path, managed FROM projects WHERE id = ?`, projectID).Scan(&repoPath, &managed); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT repo_path, managed, from_scratch FROM projects WHERE id = ?`, projectID).Scan(&project.Path, &project.Managed, &project.FromScratch); err != nil {
 			return Task{}, nil, err
 		}
 	}
@@ -1030,7 +1058,7 @@ func (h *taskHandlers) persistTaskMove(ctx context.Context, tx *sql.Tx, id int64
 	if successor.ID != 0 {
 		afterCommit = func() {
 			h.prepareContext(ctx, &successor)
-			provisionWorktree(ctx, h.db, h.wt, successor.ID, successor.Title, repoPath, managed)
+			provisionTaskDirectory(ctx, h.db, h.wt, &successor, project)
 		}
 	}
 	return t, afterCommit, nil

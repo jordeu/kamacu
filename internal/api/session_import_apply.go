@@ -328,7 +328,7 @@ func (h *taskHandlers) adoptSession(ctx context.Context, tx *sql.Tx, p *proposed
 		return t, err
 	}
 	// The engine is validated, but keep the SQL independent of client input.
-	_, err := tx.ExecContext(ctx, `UPDATE tasks SET adopted_root=?,worktree_path=?,branch=?,worktree_error=NULL,
+	_, err := tx.ExecContext(ctx, `UPDATE tasks SET adopted_root=?,worktree_path=?,project_folder=NULL,branch=?,worktree_error=NULL,
 		model=CASE WHEN agent_id=? THEN model ELSE '' END,agent_id=?,
 		claude_session_id=CASE WHEN ?='claude' THEN ? END,
 		codex_session_id=CASE WHEN ?='codex' THEN ? END,

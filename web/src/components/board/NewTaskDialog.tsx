@@ -98,7 +98,9 @@ export function NewTaskDialog({ projectId, open, onOpenChange }: NewTaskDialogPr
         <DialogHeader>
           <DialogTitle>New task</DialogTitle>
           <DialogDescription className="break-words">
-            Save to To Do in {project?.name}, or open an agent in a separate worktree.
+            {project?.from_scratch
+              ? "Tasks share the project folder until the first Git commit. After that, new tasks get separate worktrees."
+              : <>Save to To Do in {project?.name}, or open an agent in a separate worktree.</>}
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-4">

@@ -10,7 +10,8 @@ const promptActions = vi.hoisted(() => ({
   items: new Map<string, () => void>(),
 }));
 
-vi.mock("@/api/queries", () => ({ useTask: () => ({ data: { worktree_path: "/worktree", branch: "task" } }) }));
+const taskQuery = vi.hoisted(() => vi.fn());
+vi.mock("@/api/queries", () => ({ useTask: taskQuery }));
 vi.mock("@/api/global", () => ({ useGlobal: () => ({}) }));
 const statusEntries = vi.hoisted(() => vi.fn());
 vi.mock("@/api/agents", () => ({ useAgentStatuses: statusEntries }));
@@ -50,6 +51,7 @@ function show(state: Partial<Spawn>, session?: TermSession, client = new QueryCl
   );
 }
 beforeEach(() => {
+  taskQuery.mockReturnValue({ data: { worktree_path: "/worktree", branch: "task" } });
   statusEntries.mockReturnValue({ data: [] });
   promptActions.sendPrompt.mockClear();
   promptActions.sendPrompt.mockReturnValue(true);
@@ -74,6 +76,14 @@ describe("custom prompt insertion", () => {
   });
 });
 describe("shared automatic and manual agent startup", () => {
+  it("allows manual startup in a shared folder without a branch", () => {
+    taskQuery.mockReturnValue({ data: { worktree_path: null, project_folder: "/ideas" } });
+    const html = show({});
+    expect(html).toContain("shared project folder");
+    expect(html).toContain("Start agent");
+    expect(html).not.toContain("Create worktree");
+    expect(html).not.toMatch(/<button[^>]*\sdisabled(?:=|\s|>)/);
+  });
   it("offers monitoring setup before both starting and resuming Codex", () => {
     const client = new QueryClient();
     client.setQueryData(["monitor-config"], { default_profile_id: null, profiles: [], workspaces: [] });

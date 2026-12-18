@@ -34,7 +34,7 @@ import type { PromptInput } from "@/components/terminal/promptInput";
 
 /**
  * Scope discriminator (16-02, research Pattern 4): the ONE prop that selects
- * task vs global behavior. "task" keeps the historical worktree-gated flow;
+ * task vs global behavior. "task" needs a working directory.
  * "global" (the Phase 16 Scratchpad, /global) resolves the scope-aware hooks
  * and the D-36/D-41 divergences. Scope is transparent to the terminal
  * engine — sessions are cwd-driven.
@@ -132,7 +132,7 @@ export function AgentTab({
     // the server reports a resumable transcript. Same envelope as the plain
     // pre-start (centered block, py-8, gap-2; body max-w-[480px]) — offers the
     // Reset/Resume pair instead of a single Start. The server only reports
-    // resumable when a worktree exists, so no worktree check is needed here.
+    // resumable when a working directory is assigned.
     if (resumable) {
       return (
         <div className="flex flex-col items-center gap-2 py-8 text-center">
@@ -159,20 +159,21 @@ export function AgentTab({
     }
 
     if (isTask) {
-      // Task branch — byte-for-byte the historical worktree-gated pre-start.
-      // `task` is the same ["task", id] cache entry TaskPage rendered from,
-      // so the gate and branch copy resolve identically.
-      const hasWorktree = Boolean(task?.worktree_path);
+      const hasDirectory = Boolean(task?.worktree_path || task?.project_folder);
       const branch = task?.branch ?? "";
       const cta = (
-        <Button disabled={!hasWorktree || setupRequired || busy} onClick={() => spawn.mutate()}>
+        <Button disabled={!hasDirectory || setupRequired || busy} onClick={() => spawn.mutate()}>
           {spawn.isPending ? `Starting…` : `Start agent`}
         </Button>
       );
       return (
         <div className="flex flex-col items-center gap-2 py-8 text-center">
           <h2 className="text-xl font-medium">{`No agent session`}</h2>
-          {hasWorktree ? (
+          {task?.project_folder ? (
+            <p className="text-sm text-muted-foreground">
+              The agent edits files directly in the shared project folder.
+            </p>
+          ) : hasDirectory ? (
             <p className="text-sm text-muted-foreground">
               {`Runs the agent in this task's worktree on `}
               <span className="font-mono [overflow-wrap:anywhere]">{branch}</span>
@@ -184,7 +185,7 @@ export function AgentTab({
             </p>
           )}
           <MonitoringSetup workspaceId={workspaceId} />
-          {hasWorktree ? (
+          {hasDirectory ? (
             cta
           ) : (
             <Tooltip>

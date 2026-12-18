@@ -41,6 +41,7 @@ type importProposal struct {
 }
 
 type proposedProject struct {
+	fromScratch bool
 	ProjectID   int64             `json:"project_id,omitempty"`
 	WorkspaceID int64             `json:"workspace_id,omitempty"`
 	Name        string            `json:"name"`
@@ -120,7 +121,7 @@ type projectIndex map[string]*proposedProject
 func importProjects(ctx context.Context, db importReader, cache checkoutCache, taskID *int64) (projectIndex, error) {
 	// With an explicit target, compare its own project. Two existing
 	// boards can legitimately point at different clones with one origin.
-	rows, err := db.QueryContext(ctx, `SELECT id,workspace_id,name,repo_path,COALESCE(github_repo,'') FROM projects
+	rows, err := db.QueryContext(ctx, `SELECT id,workspace_id,name,repo_path,COALESCE(github_repo,''),from_scratch FROM projects
 		WHERE ? IS NULL OR id=(SELECT project_id FROM tasks WHERE id=?) ORDER BY id`, taskID, taskID)
 	if err != nil {
 		return nil, err
@@ -129,7 +130,7 @@ func importProjects(ctx context.Context, db importReader, cache checkoutCache, t
 	var projects []*proposedProject
 	for rows.Next() {
 		p := new(proposedProject)
-		if err := rows.Scan(&p.ProjectID, &p.WorkspaceID, &p.Name, &p.RepoPath, &p.Repo); err != nil {
+		if err := rows.Scan(&p.ProjectID, &p.WorkspaceID, &p.Name, &p.RepoPath, &p.Repo, &p.fromScratch); err != nil {
 			return nil, err
 		}
 		projects = append(projects, p)
@@ -147,6 +148,9 @@ func importProjects(ctx context.Context, db importReader, cache checkoutCache, t
 	for _, p := range projects {
 		if p.Repo == "" {
 			c := cache.resolve(ctx, p.RepoPath)
+			if p.fromScratch && c.Root != canonicalPath(p.RepoPath) {
+				continue // A parent checkout isn't this project's origin.
+			}
 			if c.Root != "" && index[c.Identity()] == nil {
 				index[c.Identity()] = p
 			}

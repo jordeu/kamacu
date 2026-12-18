@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { cn } from "@/lib/utils";
 
 /** One selection that changes a value rather than opening a tab panel. */
 export function SegmentedChoice<T extends string>({
@@ -28,7 +29,12 @@ export function SegmentedChoice<T extends string>({
             onChange={() => onChange(option.value)}
             disabled={disabled}
           />
-          <span className="flex min-h-11 items-center justify-center whitespace-nowrap rounded-md px-3 text-sm text-muted-foreground peer-checked:bg-background peer-checked:font-medium peer-checked:text-foreground peer-checked:shadow-sm peer-focus-visible:outline-2 peer-focus-visible:outline-ring peer-disabled:opacity-50 md:min-h-7">
+          <span className={cn(
+            "flex min-h-11 items-center justify-center rounded-md text-muted-foreground peer-checked:bg-background peer-checked:font-medium peer-checked:text-foreground peer-checked:shadow-sm peer-focus-visible:outline-2 peer-focus-visible:outline-ring peer-disabled:opacity-50 md:min-h-7",
+            options.length > 2
+              ? "px-1 text-center text-xs sm:whitespace-nowrap sm:px-3 sm:text-sm"
+              : "whitespace-nowrap px-3 text-sm",
+          )}>
             {option.label}
           </span>
         </label>

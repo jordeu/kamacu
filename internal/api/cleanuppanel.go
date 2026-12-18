@@ -62,12 +62,13 @@ type cleanupPanelHandlers struct {
 
 // projectMeta carries the fields the panel groups + labels rows by.
 type projectMeta struct {
-	id         int64
-	name       string
-	repoPath   string
-	githubRepo string
-	letters    string
-	color      string
+	id          int64
+	name        string
+	repoPath    string
+	fromScratch bool
+	githubRepo  string
+	letters     string
+	color       string
 }
 
 // dbTask is the DB side of the union: one task row with a non-NULL
@@ -134,6 +135,12 @@ func (h *cleanupPanelHandlers) enumerate(ctx context.Context) ([]enumProject, er
 
 	out := make([]enumProject, 0, len(projects))
 	for _, p := range projects {
+		if p.fromScratch {
+			// Don't let Git walk up to a repository outside this folder.
+			if ok, _ := projectHasCommit(ctx, p.repoPath); !ok {
+				continue
+			}
+		}
 		grp := enumProject{meta: p}
 
 		// git side: every NON-main, non-bare linked worktree, keyed by clean path.
@@ -261,7 +268,7 @@ func (h *cleanupPanelHandlers) resolvePRState(ctx context.Context, repo string, 
 // loadProjects reads every project's grouping metadata (D-06 scan roots).
 func (h *cleanupPanelHandlers) loadProjects(ctx context.Context) ([]projectMeta, error) {
 	rows, err := h.db.QueryContext(ctx,
-		`SELECT id, name, repo_path, COALESCE(github_repo, ''), icon_letters, icon_color FROM projects ORDER BY name COLLATE NOCASE`)
+		`SELECT id, name, repo_path, COALESCE(github_repo, ''), icon_letters, icon_color, from_scratch FROM projects ORDER BY name COLLATE NOCASE`)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +276,7 @@ func (h *cleanupPanelHandlers) loadProjects(ctx context.Context) ([]projectMeta,
 	var out []projectMeta
 	for rows.Next() {
 		var p projectMeta
-		if err := rows.Scan(&p.id, &p.name, &p.repoPath, &p.githubRepo, &p.letters, &p.color); err != nil {
+		if err := rows.Scan(&p.id, &p.name, &p.repoPath, &p.githubRepo, &p.letters, &p.color, &p.fromScratch); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -929,7 +936,7 @@ func (h *cleanupPanelHandlers) clearPointer(w http.ResponseWriter, r *http.Reque
 
 	unlock := h.mgr.LockTaskLifecycle(req.TaskID)
 	defer unlock()
-	task, repo, _, err := h.loadTaskRepo(req.TaskID)
+	task, project, err := h.loadTaskRepo(req.TaskID)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return
@@ -943,7 +950,7 @@ func (h *cleanupPanelHandlers) clearPointer(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusConflict, "task no longer has a stale worktree")
 		return
 	}
-	entries, err := h.wt.List(ctx, repo)
+	entries, err := h.wt.List(ctx, project.Path)
 	if err != nil {
 		writeError(w, http.StatusConflict, "could not verify the stale worktree")
 		return
@@ -970,8 +977,8 @@ func (h *cleanupPanelHandlers) clearPointer(w http.ResponseWriter, r *http.Reque
 	// Prune the stale git registration so a subsequent scan is clean. Best-effort
 	// — a prune failure must not fail the DB-side clear (the pointer is already
 	// nulled, which is the load-bearing reconciliation).
-	if perr := h.wt.Prune(ctx, repo); perr != nil {
-		slog.Warn("worktree prune after clear-pointer failed", "task", req.TaskID, "repo", repo, "error", perr)
+	if perr := h.wt.Prune(ctx, project.Path); perr != nil {
+		slog.Warn("worktree prune after clear-pointer failed", "task", req.TaskID, "repo", project.Path, "error", perr)
 	}
 
 	w.WriteHeader(http.StatusNoContent)

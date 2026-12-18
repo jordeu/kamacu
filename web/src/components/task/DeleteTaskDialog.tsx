@@ -16,6 +16,7 @@ interface DeleteTaskDialogProps {
   onOpenChange: (open: boolean) => void;
   taskId: number;
   taskTitle: string;
+  sharedFolder: boolean;
   projectId: number;
 }
 
@@ -25,6 +26,7 @@ export function DeleteTaskDialog({
   onOpenChange,
   taskId,
   taskTitle,
+  sharedFolder,
   projectId,
 }: DeleteTaskDialogProps) {
   const deleteTask = useDeleteTask(projectId);
@@ -37,9 +39,9 @@ export function DeleteTaskDialog({
           <AlertDialogTitle>Delete task?</AlertDialogTitle>
           <AlertDialogDescription>
             {`"${taskTitle}" will be permanently deleted. This can't be undone.`}
-            {" "}Kamacu stops its sessions and removes its worktree if it’s
-            clean and has no local-only commits. Branches, stashes and imported
-            directories are kept.
+            {" "}{sharedFolder
+              ? "Kamacu stops its sessions and keeps all files in the shared project folder."
+              : "Kamacu stops its sessions and removes its worktree if it’s clean and has no local-only commits. Branches, stashes and imported directories are kept."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

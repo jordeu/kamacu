@@ -14,11 +14,10 @@ export interface Project {
   id: number;
   name: string;
   repo_path: string;
+  from_scratch?: boolean;
   description: string;
   github_repo: string | null;
-  // Managed marker (v1.4): true when Kamacu cloned and owns the checkout under
-  // ~/.kangent/repos/ (gated-remove on delete); false for user-pointed folder
-  // projects. The backend serializes this as json:"managed".
+  // Only managed GitHub clones are eligible for removal on project deletion.
   managed: boolean;
   pinned: boolean;
   // v1.7 icon identity (Phase 18): two uppercase letters + a curated-palette
@@ -107,10 +106,11 @@ export interface Task {
   created_at: string;
   updated_at: string;
   done_at?: string | null;
-  // Worktree presence (Phase 3): path set -> active; error set -> failed
-  // (Retry); both null -> absent (Create worktree). Derived, no status enum.
+  // Git tasks have a worktree, a provisioning error, or neither after cleanup.
   branch: string | null;
   worktree_path: string | null;
+  // Tasks created before the first Git commit keep using the shared folder.
+  project_folder?: string;
   adopted?: boolean;
   worktree_error: string | null;
   // PR-review discriminator (Phase 12): a 'github_pr' task is a PR review

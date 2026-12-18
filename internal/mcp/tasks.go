@@ -97,7 +97,7 @@ func registerTaskTools(s *mcp.Server, b *bridge) {
 	s.AddTool(
 		&mcp.Tool{
 			Name:        "create_task",
-			Description: "Create a new task on a project's board (status always 'todo' at the top of the To Do column). Returns the raw JSON object from POST /api/projects/{id}/tasks. The worktree + branch auto-provision synchronously (up to 30s, recorded on the task row — provisioning failure does NOT block creation, it lands in worktree_error). The agent is NOT auto-started.",
+			Description: "Create a task at the top of To Do without starting its agent. Returns the task with its shared project_folder for a project started from scratch before its first commit, or its Git worktree_path and branch. Git provisioning can take up to 30 seconds. A failure is saved in worktree_error and the task is still created.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -275,11 +275,8 @@ func (b *bridge) getTask(ctx context.Context, req *mcp.CallToolRequest) (*mcp.Ca
 	return b.call(ctx, http.MethodGet, fmt.Sprintf("/api/tasks/%d", args.TaskID), nil)
 }
 
-// createTask is the body of the create_task tool handler (MCPTASK-03). It
-// POSTs {title, description} to /api/projects/{id}/tasks. The agent is NOT
-// auto-started (the underlying Kamacu handler never starts one); the worktree
-// auto-provisions synchronously and failures land in worktree_error without
-// blocking creation.
+// createTask saves the task without starting an agent. The API assigns its
+// shared project folder or provisions a worktree before returning.
 func (b *bridge) createTask(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var args struct {
 		Context     json.RawMessage `json:"context"`

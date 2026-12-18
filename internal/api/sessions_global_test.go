@@ -1081,7 +1081,7 @@ func TestGlobalAgentOpencodeCapture(t *testing.T) {
 	// cwd-parameterization proof — the poller must run against the root).
 	orig := discoverOpenCodeSession
 	var dirs []string
-	discoverOpenCodeSession = func(ctx context.Context, dir string) (string, error) {
+	discoverOpenCodeSession = func(ctx context.Context, dir string, since int64) (string, error) {
 		dirs = append(dirs, dir)
 		return "ses_global_stub_1", nil
 	}

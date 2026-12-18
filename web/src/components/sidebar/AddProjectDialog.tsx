@@ -17,7 +17,7 @@ export interface AddProjectDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-type Mode = "repo" | "folder";
+type Mode = "repo" | "folder" | "scratch";
 
 /** Uppercase the first letter so server messages render in sentence case. */
 function sentenceCase(message: string): string {
@@ -32,6 +32,7 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
   const defaultAgent = agents?.find((agent) => agent.is_default);
   const [agent, setAgent] = useState("");
   const [mode, setMode] = useState<Mode>("folder");
+  const [focusField, setFocusField] = useState(true);
   const [ownerName, setOwnerName] = useState("");
   const [repoPath, setRepoPath] = useState("");
   const [name, setName] = useState("");
@@ -51,19 +52,19 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
     ? agents?.find((item) => item.id === (agent === "workspace" ? workspaceAgentId : Number(agent)))
     : defaultAgent;
 
-  // The effective mode: when integration is off the dialog is folder-only, so
-  // the repo-first branch never mounts regardless of `mode`.
-  const activeMode: Mode = integrationOn ? mode : "folder";
-
-  const source = activeMode === "repo" ? ownerName : repoPath;
+  const activeMode = mode === "repo" && !integrationOn ? "folder" : mode;
+  const source = activeMode === "repo" ? ownerName : activeMode === "folder" ? repoPath : "";
   const suggestedName = source.trim().replace(/\/+$/, "").split("/").pop() ?? "";
   const displayName = nameEdited ? name : suggestedName;
+  const submitDisabled =
+    createProject.isPending || (activeMode === "scratch" ? displayName : source).trim() === "";
 
   const [prevOpen, setPrevOpen] = useState(open);
   if (open !== prevOpen) {
     setPrevOpen(open);
     if (open) {
       setMode("folder");
+      setFocusField(true);
       setAgent("");
       setOwnerName("");
       setRepoPath("");
@@ -79,16 +80,21 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
   }
 
   function handleModeChange(next: Mode) {
+    // Let arrow keys move through all the radios. A pointer selection can
+    // jump straight to typing in the newly displayed field.
+    setFocusField(!document.activeElement?.matches("input[type=radio]:focus-visible"));
     setMode(next);
     setError(null);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitDisabled) return;
     setError(null);
     try {
       const project = await createProject.mutateAsync({
-        ...(activeMode === "repo" ? { repo: ownerName.trim() } : { repo_path: repoPath.trim() }),
+        repo: activeMode === "repo" ? ownerName.trim() : undefined,
+        repo_path: activeMode === "folder" ? repoPath.trim() : undefined,
         name: nameEdited ? name.trim() || undefined : undefined,
         workspace_id: activeWorkspaceId ?? undefined,
         // Omitted pins the default for new projects. Null follows the workspace.
@@ -119,10 +125,6 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
     }
   }
 
-  const submitDisabled =
-    createProject.isPending ||
-    (activeMode === "repo" ? ownerName.trim() === "" : repoPath.trim() === "");
-
   // Blocking clone-in-progress affordance (repo mode only): a muted spinner +
   // "Cloning <owner/name>…" while the synchronous create runs (D-06).
   const cloning = activeMode === "repo" && createProject.isPending;
@@ -134,17 +136,19 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
           <DialogTitle>Add project</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-          {integrationOn && (
-            <SegmentedChoice
-              label="Project source"
-              value={mode}
-              onChange={handleModeChange}
-              disabled={createProject.isPending}
-              options={[{ value: "folder", label: "Local folder" }, { value: "repo", label: "GitHub repo" }]}
-            />
-          )}
+          <SegmentedChoice<Mode>
+            label="Project source"
+            value={activeMode}
+            onChange={handleModeChange}
+            disabled={createProject.isPending}
+            options={[
+              { value: "folder", label: "Local folder" },
+              { value: "scratch", label: "From scratch" },
+              ...(integrationOn ? [{ value: "repo" as const, label: "GitHub repo" }] : []),
+            ]}
+          />
 
-          {activeMode === "repo" ? (
+          {activeMode === "repo" && (
             <div className="flex flex-col gap-1.5">
               <label htmlFor="add-project-repo" className="text-xs font-medium">
                 Repository
@@ -156,25 +160,16 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
                 value={ownerName}
                 onChange={(event) => setOwnerName(event.target.value)}
                 disabled={createProject.isPending}
-                autoFocus
+                autoFocus={focusField}
               />
-              {/* Exactly one of {error | help} shows. */}
-              {error !== null ? (
-                <p
-                  role="alert"
-                  className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-                >
-                  {error}
-                </p>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  {`Sign in with gh auth login, then enter a repository to clone as `}
-                  <span className="font-mono">owner/name</span>
-                  {`.`}
-                </p>
-              )}
+              <p className="text-xs text-muted-foreground">
+                Sign in with <code>gh auth login</code>, then enter a repository to clone as{" "}
+                <code>owner/name</code>.
+              </p>
             </div>
-          ) : (
+          )}
+
+          {activeMode === "folder" && (
             <div className="flex flex-col gap-1.5">
               <label htmlFor="add-project-path" className="text-xs font-medium">
                 Repository path
@@ -187,20 +182,12 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
                 value={repoPath}
                 onChange={(event) => setRepoPath(event.target.value)}
                 disabled={createProject.isPending}
-                autoFocus
+                autoFocus={focusField}
               />
               <p id="path-hint" className="text-xs leading-relaxed text-muted-foreground">
                 Run <code>git rev-parse --show-toplevel</code> in your checkout and paste the full path
                 here. Kamacu uses the existing folder.
               </p>
-              {error !== null && (
-                <p
-                  role="alert"
-                  className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-                >
-                  {error}
-                </p>
-              )}
             </div>
           )}
 
@@ -209,8 +196,12 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
               Name
             </label>
             <Input
+              key={activeMode}
               id="add-project-name"
-              placeholder={activeMode === "repo" ? "Defaults to repo name" : "Defaults to folder name"}
+              placeholder={activeMode === "scratch" ? "Project name" : activeMode === "repo" ? "Defaults to repo name" : "Defaults to folder name"}
+              required={activeMode === "scratch"}
+              autoFocus={focusField && activeMode === "scratch"}
+              aria-describedby={activeMode === "scratch" ? "scratch-hint" : undefined}
               value={displayName}
               onChange={(event) => {
                 setNameEdited(true);
@@ -218,7 +209,22 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
               }}
               disabled={createProject.isPending}
             />
+            {activeMode === "scratch" && (
+              <p id="scratch-hint" className="text-xs leading-relaxed text-muted-foreground">
+                Kamacu creates an empty folder in <code>~/.kamacu/projects/</code>.
+                Tasks share its files until you initialize Git and make your first commit.
+              </p>
+            )}
           </div>
+
+          {error !== null && (
+            <p
+              role="alert"
+              className="rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
+              {error}
+            </p>
+          )}
 
           {!!agents?.length && (
             <div className="flex min-w-0 flex-col gap-1.5">
@@ -233,7 +239,7 @@ export function AddProjectDialog({ open, onOpenChange }: AddProjectDialogProps) 
                 className="h-11 w-full min-w-0 rounded-md border border-input bg-background px-2 md:h-9"
               >
                 <option value="">
-                  Default for new projects{defaultAgent ? ` (${defaultAgent.name})` : ""}
+                  Default{defaultAgent ? ` (${defaultAgent.name})` : ""}
                 </option>
                 <option value="workspace">Follow workspace default</option>
                 {agents.map((item) => (

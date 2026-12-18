@@ -38,20 +38,17 @@ type worktreeHandlers struct {
 	tmuxClient tmux.Client
 }
 
-// loadTaskRepo fetches a task plus its project's repo_path and managed marker in
-// one query. The FK guarantees the project row exists, so the scalar subqueries
-// never NULL. managed (CKOUT-02) threads through to provisionWorktree so a
-// managed checkout's Retry/PR-review worktree fetches the latest default branch
-// first; folder projects (managed=false) skip the fetch (D-24).
-func (h *worktreeHandlers) loadTaskRepo(id int64) (Task, string, bool, error) {
-	var repo string
-	var managedInt int
+// loadTaskRepo fetches a task and the project settings for provisioning its
+// working directory. The FK guarantees the project row exists.
+func (h *worktreeHandlers) loadTaskRepo(id int64) (Task, taskProject, error) {
+	var p taskProject
 	t, err := scanTask(h.db.QueryRow(
 		`SELECT `+taskColumns+`,
 		   (SELECT repo_path FROM projects WHERE projects.id = tasks.project_id),
-		   (SELECT managed FROM projects WHERE projects.id = tasks.project_id)
-		 FROM tasks WHERE id = ?`, id), &repo, &managedInt)
-	return t, repo, managedInt != 0, err
+		   (SELECT managed FROM projects WHERE projects.id = tasks.project_id),
+		   (SELECT from_scratch FROM projects WHERE projects.id = tasks.project_id)
+		 FROM tasks WHERE id = ?`, id), &p.Path, &p.Managed, &p.FromScratch)
+	return t, p, err
 }
 
 // create handles POST /api/tasks/{id}/worktree — the Retry (worktree_error
@@ -66,7 +63,7 @@ func (h *worktreeHandlers) create(w http.ResponseWriter, r *http.Request) {
 	}
 	unlock := h.mgr.LockTaskLifecycle(id)
 	defer unlock()
-	t, repo, managed, err := h.loadTaskRepo(id)
+	t, project, err := h.loadTaskRepo(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return
@@ -75,15 +72,15 @@ func (h *worktreeHandlers) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if t.WorktreePath != nil {
-		writeJSON(w, http.StatusOK, t) // already has one — idempotent
+	if t.WorktreePath != nil || t.ProjectFolder != nil {
+		writeJSON(w, http.StatusOK, t) // Keep the task in its original directory.
 		return
 	}
 	// Slug recomputed from the CURRENT title; a kept branch from a previous
 	// cleanup is reused inside Create (plan 03-01's reuse path). managed gates
 	// the best-effort default-branch fetch (CKOUT-02) for the Retry path too —
 	// the single provisionWorktree choke point covers every worktree-creation surface.
-	_, _, _ = provisionWorktree(r.Context(), h.db, h.wt, t.ID, t.Title, repo, managed)
+	provisionTaskDirectory(r.Context(), h.db, h.wt, &t, project)
 	t2, err := scanTask(h.db.QueryRow(`SELECT `+taskColumns+` FROM tasks WHERE id = ?`, id))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -100,7 +97,7 @@ func (h *worktreeHandlers) get(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	t, repo, _, err := h.loadTaskRepo(id)
+	t, project, err := h.loadTaskRepo(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return
@@ -125,7 +122,7 @@ func (h *worktreeHandlers) get(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	branch := ""
-	if entry, err := h.wt.LinkedEntry(r.Context(), repo, path); err == nil {
+	if entry, err := h.wt.LinkedEntry(r.Context(), project.Path, path); err == nil {
 		branch = strings.TrimPrefix(entry.Branch, "refs/heads/")
 	}
 	count, sessionErr := cleanupSessionCount(r.Context(), h.db, h.mgr, h.tmuxClient, id)
@@ -159,7 +156,7 @@ func (h *worktreeHandlers) remove(w http.ResponseWriter, r *http.Request) {
 	}
 	unlock := h.mgr.LockTaskLifecycle(id)
 	defer unlock()
-	t, repo, _, err := h.loadTaskRepo(id)
+	t, project, err := h.loadTaskRepo(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return
@@ -176,7 +173,7 @@ func (h *worktreeHandlers) remove(w http.ResponseWriter, r *http.Request) {
 
 	removed, reason, err := CleanupWorktreeGated(
 		r.Context(), h.db, h.wt, h.mgr, h.tmuxClient,
-		id, repo, path, req.StopSessions, req.Force)
+		id, project.Path, path, req.StopSessions, req.Force)
 	if err != nil {
 		// Dialog shows: "Couldn't remove the worktree: {git error}".
 		writeError(w, http.StatusInternalServerError, err.Error())

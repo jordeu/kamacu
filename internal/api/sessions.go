@@ -38,7 +38,7 @@ func RecoverSessions(db *sql.DB, mgr *session.Manager) error {
 		case meta.Info.Global:
 			err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM global_task WHERE id=1 AND root_path=?)", meta.Cwd).Scan(&ok)
 		case meta.Info.TaskID > 0:
-			err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND project_id=? AND created_at=? AND worktree_path=?)", meta.Info.TaskID, meta.ProjectID, meta.TaskCreatedAt, meta.Cwd).Scan(&ok)
+			err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND project_id=? AND created_at=? AND working_dir=?)", meta.Info.TaskID, meta.ProjectID, meta.TaskCreatedAt, meta.Cwd).Scan(&ok)
 		default:
 			ok = meta.Info.Kind == session.KindBash
 		}
@@ -53,7 +53,7 @@ func RecoverSessions(db *sql.DB, mgr *session.Manager) error {
 			}
 		}
 		if meta.CaptureID {
-			captureConversation(db, s, meta.Cwd)
+			captureConversation(db, mgr, s, meta.Cwd)
 		}
 	})
 }
@@ -81,7 +81,7 @@ func persistLaunchID(db *sql.DB, sess *session.Session, piID string) error {
 
 // OpenCode creates its session on the first turn. Codex may only print the
 // resume ID on exit. Resume discovery for these launches after reattachment.
-func captureConversation(db *sql.DB, sess *session.Session, cwd string) {
+func captureConversation(db *sql.DB, mgr *session.Manager, sess *session.Session, cwd string) {
 	info := sess.Info()
 	switch info.Engine {
 	case "opencode":
@@ -89,7 +89,7 @@ func captureConversation(db *sql.DB, sess *session.Session, cwd string) {
 		if info.Global {
 			target = globalPersistTarget()
 		}
-		go captureOpencodeSessionAsync(db, sess, target, cwd)
+		go captureOpencodeSessionAsync(db, mgr, sess, target, cwd)
 	case "codex":
 		target := codexTaskPersistTarget(info.TaskID)
 		if info.Global {
@@ -562,13 +562,13 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 	if req.TaskID > 0 {
 		var path sql.NullString
 		err := h.db.QueryRow(
-			`SELECT p.id, t.created_at, t.worktree_path, t.claude_session_id, t.opencode_session_id, t.codex_session_id, t.pi_session_id, COALESCE(t.pi_import_file,''), t.adopted_root, a.engine, a.command, a.extra_params, t.model, a.model_argument, a.model_discovery_command
+			`SELECT p.id, t.created_at, t.working_dir, t.project_folder IS NOT NULL, t.claude_session_id, t.opencode_session_id, t.codex_session_id, t.pi_session_id, COALESCE(t.pi_import_file,''), t.adopted_root, a.engine, a.command, a.extra_params, t.model, a.model_argument, a.model_discovery_command
 			 FROM tasks t
 			 JOIN projects p ON p.id = t.project_id
 			 JOIN task_agents ta ON ta.task_id = t.id
 			 JOIN agents a ON a.id = ta.agent_id
 			 WHERE t.id = ?`, req.TaskID,
-		).Scan(&opts.ProjectID, &opts.TaskCreatedAt, &path, &csid, &ocsid, &cxid, &piID, &piFile, &adoptedRoot, &agentEngine, &agentCommand, &agentExtraParams, &taskModel, &modelArgument, &discoveryCommand)
+		).Scan(&opts.ProjectID, &opts.TaskCreatedAt, &path, &opts.ProjectFolder, &csid, &ocsid, &cxid, &piID, &piFile, &adoptedRoot, &agentEngine, &agentCommand, &agentExtraParams, &taskModel, &modelArgument, &discoveryCommand)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, &sessionCreateError{http.StatusNotFound, "task not found"}
 		}
@@ -579,6 +579,15 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 			return nil, &sessionCreateError{http.StatusConflict, "task has no worktree"} // D-30 server side
 		}
 		opts.Cwd, opts.TaskID = path.String, req.TaskID
+		if opts.ProjectFolder {
+			if fi, err := os.Stat(opts.Cwd); err != nil || !fi.IsDir() {
+				return nil, &sessionCreateError{http.StatusConflict, "project folder is missing: " + opts.Cwd}
+			}
+			// Codex --last could resume a different task in this folder.
+			if req.Resume && agentEngine == "codex" && cxid.String == "" {
+				return nil, &sessionCreateError{http.StatusConflict, "no session to resume"}
+			}
+		}
 		if adoptedRoot.Valid {
 			ctx := req.ctx
 			if ctx == nil {
@@ -989,7 +998,7 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 		}
 	}
 	if opts.CaptureID {
-		captureConversation(h.db, sess, opts.Cwd)
+		captureConversation(h.db, h.mgr, sess, opts.Cwd)
 	}
 	// GAP-01: restore the survivor's persisted custom label onto the reattached
 	// session. Spawn re-derived a fresh "Bash N" (it has no label param); without
@@ -1245,8 +1254,8 @@ func (h *sessionHandlers) delete(w http.ResponseWriter, r *http.Request) {
 // an ASYNC bounded poll, never a spawn-time read (the async-capture-timing
 // pitfall: asserting a non-empty id immediately after Spawn would race).
 
-// discoverOpenCodeSession returns the opencode ses_… id whose directory matches
-// dir, choosing the most-recently-updated one, or "" if none. It is an
+// discoverOpenCodeSession finds a conversation in dir, optionally restricting
+// the search to one created since a fresh launch in a shared folder. It is an
 // injectable package var so CI tests STUB it (no real opencode binary in CI);
 // the default implementation shells out to the real `opencode session list`.
 //
@@ -1258,7 +1267,7 @@ func (h *sessionHandlers) delete(w http.ResponseWriter, r *http.Request) {
 //
 // Both cmd.Dir and PWD are pinned to the worktree so the listing is scoped to
 // the right project AND the recorded directory matches the filter.
-var discoverOpenCodeSession = func(ctx context.Context, dir string) (string, error) {
+var discoverOpenCodeSession = func(ctx context.Context, dir string, since int64) (string, error) {
 	cmd := exec.CommandContext(ctx, "opencode", "session", "list", "--format", "json")
 	cmd.Dir = dir                              // scope the listing to the worktree's project
 	cmd.Env = append(os.Environ(), "PWD="+dir) // opencode resolves the project from $PWD
@@ -1266,13 +1275,12 @@ var discoverOpenCodeSession = func(ctx context.Context, dir string) (string, err
 	if err != nil {
 		return "", fmt.Errorf("opencode session list: %w", err)
 	}
-	return parseOpenCodeSessionList(out, dir)
+	return parseOpenCodeSessionList(out, dir, since)
 }
 
 // opencodeSessionEntry is the JSON shape of one element of `opencode session
 // list --format json` (verified against opencode 1.17.15). directory is the
-// session's worktree path (== kamacu's spawn cwd), so it is the stable
-// per-task key across a restart; updated/created are ms-epoch.
+// session's launch directory. Updated and Created are milliseconds since epoch.
 type opencodeSessionEntry struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
@@ -1282,12 +1290,12 @@ type opencodeSessionEntry struct {
 	Directory string `json:"directory"`
 }
 
-// parseOpenCodeSessionList returns the most-recently-updated opencode session id
-// whose directory matches dir, or "" if none. Tolerant of the "no sessions"
+// parseOpenCodeSessionList returns the most recently updated session in a
+// worktree, or the sole new session in a shared folder. Tolerates "no sessions"
 // shapes opencode emits (empty output, [] , null). An unexpected non-array JSON
 // shape is an error so the caller logs it (rather than silently returning "",
 // which would look identical to "no session yet" and hide a parser drift).
-func parseOpenCodeSessionList(out []byte, dir string) (string, error) {
+func parseOpenCodeSessionList(out []byte, dir string, since int64) (string, error) {
 	if len(bytes.TrimSpace(out)) == 0 {
 		return "", nil // opencode prints nothing when there are zero sessions
 	}
@@ -1299,6 +1307,16 @@ func parseOpenCodeSessionList(out []byte, dir string) (string, error) {
 	var bestUpdated int64
 	for _, e := range entries {
 		if e.ID == "" || e.Directory != dir {
+			continue
+		}
+		if since > 0 {
+			if e.Created < since {
+				continue
+			}
+			if bestID != "" {
+				return "", nil // Multiple new conversations. Don't guess.
+			}
+			bestID = e.ID
 			continue
 		}
 		// Most-recently-updated wins: a manual opencode in the same worktree
@@ -1330,7 +1348,11 @@ func taskPersistTarget(taskID int64) opencodePersistTarget {
 	return opencodePersistTarget{
 		owner: fmt.Sprintf("task %d", taskID),
 		persist: func(db *sql.DB, id string) error {
-			_, err := db.Exec(`UPDATE tasks SET opencode_session_id = ? WHERE id = ?`, id, taskID)
+			// A folder can also have a stopped sibling task with this ID.
+			_, err := db.Exec(`UPDATE tasks SET opencode_session_id = ? WHERE id = ?
+				AND (project_folder IS NULL OR NOT EXISTS (
+					SELECT 1 FROM tasks other WHERE other.id <> ? AND other.opencode_session_id = ?
+				))`, id, taskID, taskID, id)
 			return err
 		},
 	}
@@ -1363,7 +1385,19 @@ func globalPersistTarget() opencodePersistTarget {
 // (blocked on the session's done channel) until the on-exit final attempt.
 // All failures are warn-only: capture is best-effort and must never affect the
 // live session.
-func captureOpencodeSessionAsync(db *sql.DB, sess *session.Session, target opencodePersistTarget, worktreeDir string) {
+func captureOpencodeSessionAsync(db *sql.DB, mgr *session.Manager, sess *session.Session, target opencodePersistTarget, worktreeDir string) {
+	info := sess.Info()
+	var since int64
+	if !info.Global {
+		var shared bool
+		if err := db.QueryRow(`SELECT project_folder IS NOT NULL FROM tasks WHERE id=?`, info.TaskID).Scan(&shared); err != nil {
+			slog.Warn("checking OpenCode session directory", "owner", target.owner, "error", err)
+			return
+		}
+		if shared {
+			since = info.CreatedAt.UnixMilli()
+		}
+	}
 	done := sess.Done()
 	const (
 		pollInterval = 2 * time.Second
@@ -1374,13 +1408,34 @@ func captureOpencodeSessionAsync(db *sql.DB, sess *session.Session, target openc
 	attempt := func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		id, err := discoverOpenCodeSession(ctx, worktreeDir)
+		id, err := discoverOpenCodeSession(ctx, worktreeDir, since)
 		if err != nil {
 			slog.Warn("discovering opencode session id", "owner", target.owner, "error", err)
 			return false
 		}
 		if id == "" {
 			return false // no session row yet (the user hasn't run a turn)
+		}
+		if since > 0 {
+			// Two fresh OpenCode launches can share a directory. If either
+			// could have created this conversation, don't assign it to a task.
+			for _, other := range mgr.List() {
+				if other.Engine != "opencode" || other.ID == info.ID || other.Status != session.StatusRunning {
+					continue
+				}
+				var ambiguous bool
+				err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND working_dir=?
+					AND (opencode_session_id IS NULL OR opencode_session_id=?))`, other.TaskID, worktreeDir, id).Scan(&ambiguous)
+				if err != nil {
+					slog.Warn("checking OpenCode session ownership", "owner", target.owner, "error", err)
+					return false
+				}
+				if ambiguous {
+					slog.Warn("skipping ambiguous OpenCode conversation in shared folder", "owner", target.owner)
+					sess.MarkConversationCaptured()
+					return true
+				}
+			}
 		}
 		if err := target.persist(db, id); err != nil {
 			slog.Warn("persisting opencode session id", "owner", target.owner, "error", err)

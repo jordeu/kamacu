@@ -17,9 +17,9 @@ var searchIssues = github.SearchIssues
 var viewIssue = github.ViewIssue
 
 type issueProject struct {
-	ID         int64
-	Repo, Path string
-	Managed    bool
+	taskProject
+	ID   int64
+	Repo string
 }
 
 func (h *taskHandlers) issueProject(w http.ResponseWriter, r *http.Request) (issueProject, bool) {
@@ -38,8 +38,7 @@ func (h *taskHandlers) issueProject(w http.ResponseWriter, r *http.Request) (iss
 		return p, false
 	}
 	var repo sql.NullString
-	var managed int
-	err = h.db.QueryRowContext(r.Context(), "SELECT github_repo, repo_path, managed FROM projects WHERE id = ?", id).Scan(&repo, &p.Path, &managed)
+	err = h.db.QueryRowContext(r.Context(), "SELECT github_repo, repo_path, managed, from_scratch FROM projects WHERE id = ?", id).Scan(&repo, &p.Path, &p.Managed, &p.FromScratch)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "project not found")
 		return p, false
@@ -52,7 +51,7 @@ func (h *taskHandlers) issueProject(w http.ResponseWriter, r *http.Request) (iss
 		writeError(w, http.StatusBadRequest, "Link a GitHub repository in project settings first.")
 		return p, false
 	}
-	p.ID, p.Repo, p.Managed = id, repo.String, managed != 0
+	p.ID, p.Repo = id, repo.String
 	return p, true
 }
 
@@ -187,13 +186,6 @@ func (h *taskHandlers) importIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	branch, path, provErr := provisionWorktree(r.Context(), h.db, h.wt, task.ID, task.Title, p.Path, p.Managed)
-	if provErr != nil {
-		msg := provErr.Error()
-		task.WorktreeError = &msg
-	} else {
-		task.Branch = &branch
-		task.WorktreePath = &path
-	}
+	provisionTaskDirectory(r.Context(), h.db, h.wt, &task, p.taskProject)
 	writeJSON(w, http.StatusCreated, issueImportResult{Task: task})
 }

@@ -1,61 +1,10 @@
-import { useEffect, useState } from "react";
-import { Check, Copy, GitBranch } from "lucide-react";
+import { Folder, GitBranch } from "lucide-react";
 import type { Task } from "@/api/types";
+import { CopyPath } from "@/components/CopyPath";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-function CopyPath({ path }: { path: string }) {
-  const [state, setState] = useState<"idle" | "copied" | "manual">("idle");
-  useEffect(() => {
-    if (state !== "copied") return;
-    const reset = window.setTimeout(() => setState("idle"), 2000);
-    return () => window.clearTimeout(reset);
-  }, [state]);
-
-  if (state === "manual") {
-    return (
-      <input
-        readOnly
-        autoFocus
-        value={path}
-        aria-label="Worktree path"
-        className="w-40 min-w-0 rounded border bg-card p-1 font-mono text-xs"
-        onFocus={(event) => event.currentTarget.select()}
-        onBlur={() => setState("idle")}
-      />
-    );
-  }
-  return (
-    <Button
-      variant="ghost"
-      size="xs"
-      className="text-muted-foreground"
-      aria-label={state === "copied" ? "Copied" : "Copy path to worktree"}
-      title="Copy worktree path"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(path);
-          setState("copied");
-        } catch {
-          setState("manual");
-        }
-      }}
-    >
-      {state === "copied" ? <Check /> : <Copy />}
-      <span role="status" className={state === "copied" ? undefined : "max-md:sr-only"}>
-        {state === "copied" ? "Copied" : "Copy path"}
-      </span>
-    </Button>
-  );
-}
-
-/**
- * Worktree presence meta line (D-25/D-26) — single dense row between the
- * header and the tab strip. Three states derived from task fields:
- * worktree_path set -> active branch line; worktree_error set -> failed with
- * Retry; both null -> absent with Create worktree. Copy is the verbatim
- * UI-SPEC contract.
- */
+/** Show the task's working directory or the action to create a worktree. */
 export function WorktreeMetaLine({
   task,
   onCreate,
@@ -65,6 +14,16 @@ export function WorktreeMetaLine({
   onCreate: () => void;
   creating: boolean;
 }) {
+  if (task.project_folder) {
+    return (
+      <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+        <Folder className="size-3.5 shrink-0" />
+        <span className="shrink-0">Shared folder</span>
+        <span className="truncate font-mono" title={task.project_folder}>{task.project_folder}</span>
+        <CopyPath key={task.project_folder} path={task.project_folder} target="project folder" />
+      </div>
+    );
+  }
   // Active: branch in mono muted, git-branch icon, tooltip = absolute path.
   if (task.worktree_path) {
     return (

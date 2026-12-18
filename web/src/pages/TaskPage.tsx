@@ -148,7 +148,7 @@ function TaskPageContent({ task }: { task: Task }) {
     autoStartAttempt.current = taskId;
     navigate(location.pathname + location.search + location.hash, { replace: true, state: null });
     // Provisioning failures are already explained by the worktree banner.
-    if (task.worktree_path) {
+    if (task.worktree_path || task.project_folder) {
       startAgent.mutate(location.state.sendDescription === true ? { sendDescription: true } : undefined);
     }
   }, [location, task, taskId, navigate, startAgent]);
@@ -524,7 +524,7 @@ function TaskPageContent({ task }: { task: Task }) {
       label: "Diff",
       keepMounted: true,
       disabled: !task.worktree_path,
-      disabledTooltip: `The diff needs a worktree`,
+      disabledTooltip: task.project_folder ? "Diff is available for tasks in Git worktrees" : "The diff needs a worktree",
       content: (
         <div className="flex h-full min-h-0 w-full flex-col">
           <DiffTab
@@ -594,7 +594,8 @@ function TaskPageContent({ task }: { task: Task }) {
     }),
   ];
 
-  const canSpawn = Boolean(task.worktree_path) && !spawn.isPending;
+  const hasDirectory = Boolean(task.worktree_path || task.project_folder);
+  const canSpawn = hasDirectory && !spawn.isPending;
 
   const trailing = (
     <div className="flex items-center gap-2">
@@ -615,7 +616,7 @@ function TaskPageContent({ task }: { task: Task }) {
           </span>
         </TooltipTrigger>
         <TooltipContent>
-          {task.worktree_path
+          {hasDirectory
             ? "New bash session"
             : "Bash sessions need a worktree"}
         </TooltipContent>
@@ -898,6 +899,7 @@ function TaskPageContent({ task }: { task: Task }) {
         onOpenChange={setDeleteOpen}
         taskId={task.id}
         taskTitle={task.title}
+        sharedFolder={!!task.project_folder}
         projectId={projectId}
       />
     </div>
