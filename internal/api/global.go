@@ -302,7 +302,7 @@ func (h *globalHandlers) put(w http.ResponseWriter, r *http.Request) {
 	}
 	// Branch FIRST, validate AFTER the branch knows what it holds (14-RESEARCH
 	// Pitfall 1 — a naive validate-then-branch sends root_path:"" into
-	// validateRepoPath and 400s "path must be absolute" in the wrong branch).
+	// validateDirectoryPath and 400s "path must be absolute" in the wrong branch).
 	if req.RootPath == nil && req.Repo == nil && req.AgentID == nil {
 		writeError(w, http.StatusBadRequest, "nothing to update")
 		return
@@ -367,23 +367,24 @@ func (h *globalHandlers) put(w http.ResponseWriter, r *http.Request) {
 		newRoot = ""
 		newRepo = sql.NullString{}
 	} else if req.RootPath != nil {
-		// FOLDER variant (GCONF-01): git repo required (D-05,
-		// validateRepoPath verbatim — no project-overlap guard beyond
-		// this, D-26).
-		abs, err := validateRepoPath(*req.RootPath)
+		abs, err := validateDirectoryPath(*req.RootPath)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		// D-07 footguns on the POST-expansion absolute value (Pitfall 6):
-		// "~" and "~/" expand to $HOME inside validateRepoPath, so one
-		// equality catches every home spelling; "/" catches the fs root.
+		// Check symlink targets as well as the selected path. Keep the
+		// selected spelling for valid roots so agent session paths stay stable.
+		resolved, err := filepath.EvalSymlinks(abs)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "could not resolve folder path")
+			return
+		}
 		home, herr := os.UserHomeDir()
 		if herr != nil {
 			writeError(w, http.StatusInternalServerError, herr.Error())
 			return
 		}
-		if abs == home || abs == "/" {
+		if resolved == canonicalPath(home) || filepath.Dir(resolved) == resolved {
 			writeError(w, http.StatusBadRequest,
 				"the root can't be your home directory or the filesystem root")
 			return
@@ -393,12 +394,11 @@ func (h *globalHandlers) put(w http.ResponseWriter, r *http.Request) {
 		// managed clone belongs to its project — so a global root there
 		// is always a trap, never a choice. Reject equality AND the
 		// child prefix (Pitfall 5: separator-suffixed, expanded base).
-		base, berr := settings.ExpandHome("~/.kamacu")
-		if berr != nil {
-			writeError(w, http.StatusInternalServerError, berr.Error())
-			return
+		base := filepath.Join(home, ".kamacu")
+		under := func(path, parent string) bool {
+			return path == parent || strings.HasPrefix(path, parent+string(os.PathSeparator))
 		}
-		if abs == base || strings.HasPrefix(abs, base+string(os.PathSeparator)) {
+		if under(abs, base) || under(resolved, canonicalPath(base)) {
 			writeError(w, http.StatusBadRequest,
 				"the root can't live inside ~/.kamacu — everything there is Kamacu-managed machinery (a task worktree is gated-removed by cleanup, a managed clone belongs to its project), so a root there would be cleaned up by its owner")
 			return

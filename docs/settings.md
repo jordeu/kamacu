@@ -27,7 +27,7 @@ Use **Default for new projects → Save default** to change what Kamacu assigns 
 - Choose **Configure** to edit a launch command. For Claude Code, the server uses `claude` on its PATH or the `--claude-bin` override. The executable field in this dialog controls model discovery. Expand **Advanced launch settings** for extra Claude arguments.
 - To show choices in **New task → Model**, enter a model ID or use **Discover models**. Add the suggestions you want and **Save**. Discovery leaves the saved list unchanged until you do so.
 - To use a different CLI, choose **New agent**, supply a name and a launch command, and test it on a small task. In **Advanced model settings**, set a model argument such as `--model {{model}}` if the CLI supports it. A discovery command can print a JSON array or one ID per line. Commands run directly without shell evaluation.
-- **Agents → Scratchpad** controls the root folder and agent for work outside project tasks. Check that location before launching.
+- **Agents → Scratchpad** controls the root folder and agent for work outside project tasks. Choose an existing local folder with or without Git, or clone a GitHub repository when GitHub integration is enabled.
 
 ![Codex launch command, model list, advanced settings and model discovery](images/configure-agent.png)
 

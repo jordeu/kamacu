@@ -73,12 +73,10 @@ func newGlobalSessionServer(t *testing.T) (*httptest.Server, *session.Manager, *
 	return newGlobalSessionServerWithTmux(t, tmux.Client{})
 }
 
-// putGlobalFolderRoot seeds a folder root through the REAL PUT (validateRepoPath
-// included, mirroring the Phase-14 flow the spawn gates sit behind) and returns
-// the canonical stored root path.
+// putGlobalFolderRoot configures a plain directory through the Scratchpad API.
 func putGlobalFolderRoot(t *testing.T, srv *httptest.Server) string {
 	t.Helper()
-	status, body := doJSON(t, "PUT", srv.URL+"/api/global", map[string]any{"root_path": gitRepo(t)})
+	status, body := doJSON(t, "PUT", srv.URL+"/api/global", map[string]any{"root_path": t.TempDir()})
 	if status != http.StatusOK {
 		t.Fatalf("PUT /api/global folder root: status = %d; body=%v", status, body)
 	}
@@ -1020,9 +1018,6 @@ func TestGlobalAgentResumeNoId409(t *testing.T) {
 // + transcript makes the resume spawn carry --resume <csid>, and the
 // latest-spawn-wins persist rewrites the SAME id.
 func TestGlobalAgentResumeArgv(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not on PATH")
-	}
 	srv, mgr, db, globRoot, argsFile, _ := newGlobalAgentServer(t)
 	putGlobalFolderRoot(t, srv)
 
@@ -1131,7 +1126,7 @@ func TestGlobalAgentOpencodeCapture(t *testing.T) {
 }
 
 // TestGlobalOpencodeCaptureHost (host-gated e2e, Spike 2): the REAL opencode
-// binary in a temp-git-repo global root — after a first turn the capture
+// binary in a temporary global root — after a first turn the capture
 // poller persists the ses_… id to global_task. Skips where opencode is
 // absent. NOT HOME-sandboxed: the real binary resolves its own config/auth
 // from the real home; the session row it writes is keyed by the temp root
@@ -1139,9 +1134,6 @@ func TestGlobalAgentOpencodeCapture(t *testing.T) {
 func TestGlobalOpencodeCaptureHost(t *testing.T) {
 	if _, err := exec.LookPath("opencode"); err != nil {
 		t.Skip("opencode not on PATH")
-	}
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not on PATH")
 	}
 	srv, mgr, db, _, _, _ := newGlobalAgentServerOpt(t, false)
 	root := putGlobalFolderRoot(t, srv)
