@@ -90,6 +90,7 @@ func registerTools(s *mcp.Server, b *bridge) {
 	registerProjectTools(s, b)
 	registerWorkspaceTools(s, b)
 	registerSessionTools(s, b)
+	registerSessionImportTools(s, b)
 	registerReviewTools(s, b) // NEW — Phase 09 (list_pending_reviews / list_recently_reviewed / open_review)
 	registerInboxTools(s, b)
 	registerPresenceTools(s, b) // user-activity snapshot (get_user_activity)

@@ -48,6 +48,7 @@ type Task struct {
 	UpdatedAt     string              `json:"updated_at"`
 	Branch        *string             `json:"branch"`
 	WorktreePath  *string             `json:"worktree_path"`
+	Adopted       bool                `json:"adopted"`
 	WorktreeError *string             `json:"worktree_error"`
 	// Issue provenance is a one-time snapshot; imported issues remain board tasks.
 	IssueRepo   *string `json:"issue_repo"`
@@ -77,7 +78,7 @@ type taskHandlers struct {
 	tmuxClient tmux.Client
 }
 
-const taskColumns = `id, project_id, title, description, status, position, created_at, updated_at, branch, worktree_path, worktree_error, source, pr_number, pr_base_ref, issue_repo, issue_number, issue_url, recurrent, snoozed_until, snoozed_from, agent_id, model, workspace_agent_id, context_error`
+const taskColumns = `id, project_id, title, description, status, position, created_at, updated_at, branch, worktree_path, worktree_error, source, pr_number, pr_base_ref, issue_repo, issue_number, issue_url, recurrent, snoozed_until, snoozed_from, agent_id, model, workspace_agent_id, context_error, adopted_root IS NOT NULL`
 
 // Select the inherited agent in the INSERT so it reflects the configuration
 // at creation time. Projects with a pinned agent retain their existing behavior.
@@ -91,7 +92,7 @@ func scanTask(row interface{ Scan(...any) error }, extraColumns ...any) (Task, e
 		&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Position, &t.CreatedAt, &t.UpdatedAt,
 		&t.Branch, &t.WorktreePath, &t.WorktreeError, &t.Source, &t.PRNumber, &t.PRBaseRef,
 		&t.IssueRepo, &t.IssueNumber, &t.IssueURL, &t.Recurrent, &t.SnoozedUntil, &t.SnoozedFrom,
-		&t.AgentID, &t.Model, &t.WorkspaceAgentID, &t.ContextError,
+		&t.AgentID, &t.Model, &t.WorkspaceAgentID, &t.ContextError, &t.Adopted,
 	}
 	err := row.Scan(append(destinations, extraColumns...)...)
 	return t, err
@@ -129,7 +130,7 @@ func provisionWorktree(ctx context.Context, db *sql.DB, wt *worktree.Service, ta
 	// succeeds.
 	fail := func(err error) (string, string, error) {
 		if _, dbErr := db.ExecContext(ctx,
-			`UPDATE tasks SET worktree_error = ? WHERE id = ?`, err.Error(), taskID); dbErr != nil {
+			`UPDATE tasks SET worktree_error = ? WHERE id = ? AND adopted_root IS NULL`, err.Error(), taskID); dbErr != nil {
 			slog.Error("recording worktree error on task", "task", taskID, "error", dbErr)
 		}
 		return "", "", err
@@ -206,7 +207,7 @@ func provisionWorktree(ctx context.Context, db *sql.DB, wt *worktree.Service, ta
 			slog.Warn("submodule init failed; worktree still usable", "path", path, "error", subErr)
 		}
 		if _, dbErr := db.ExecContext(ctx,
-			`UPDATE tasks SET branch = ?, worktree_path = ?, worktree_error = NULL WHERE id = ?`,
+			`UPDATE tasks SET branch = ?, worktree_path = ?, worktree_error = NULL WHERE id = ? AND adopted_root IS NULL`,
 			branch, path, taskID); dbErr != nil {
 			slog.Error("recording worktree on task", "task", taskID, "error", dbErr)
 		}
@@ -968,6 +969,8 @@ func (h *taskHandlers) persistTaskMove(ctx context.Context, tx *sql.Tx, id int64
 	if status == "done" && previousStatus != "done" && recurrent && !spawned {
 		// NULL tells prepareContext to resolve current defaults after commit.
 		// Copy explicit sources verbatim so missing skills yield warnings, not errors.
+		// The successor gets a new checkout. An adopted conversation must
+		// stay with its original folder, including its absolute paths.
 		successor, err = scanTask(tx.QueryRowContext(ctx, `
 			INSERT INTO tasks (project_id, title, description, position, recurrent, workspace_agent_id,
 			                   context_uses_defaults, context_selection, context_key, context_error,
@@ -979,7 +982,9 @@ func (h *taskHandlers) persistTaskMove(ctx context.Context, tx *sql.Tx, id int64
 			       CASE WHEN NOT context_uses_defaults THEN context_selection END,
 			       CASE WHEN NOT context_uses_defaults THEN lower(hex(randomblob(16))) END,
 			       CASE WHEN context_selection IS NOT NULL THEN 'Context provisioning pending' END,
-			       claude_session_id, opencode_session_id, codex_session_id
+			       CASE WHEN adopted_root IS NULL THEN claude_session_id END,
+			       CASE WHEN adopted_root IS NULL THEN opencode_session_id END,
+			       CASE WHEN adopted_root IS NULL THEN codex_session_id END
 			FROM tasks WHERE id = ? RETURNING `+taskColumns, projectID, projectID, id))
 		if err != nil {
 			return Task{}, nil, err

@@ -245,6 +245,7 @@ func (r *Reaper) reconcilePRsOnce(ctx context.Context) {
 		`SELECT t.id, t.pr_number, t.worktree_path, p.github_repo, p.repo_path, t.context_key
 		   FROM tasks t JOIN projects p ON p.id = t.project_id
 		  WHERE t.source = 'github_pr'
+		    AND t.adopted_root IS NULL
 		    AND t.worktree_path IS NOT NULL
 		    AND p.github_repo IS NOT NULL`)
 	if err != nil {
@@ -465,7 +466,7 @@ func (r *Reaper) cleanupDoneOnce(ctx context.Context) {
 	if r.wt == nil || r.sessionMgr == nil {
 		return
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT t.id, t.worktree_path, p.repo_path FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.status='done' AND t.worktree_path IS NOT NULL`)
+	rows, err := r.db.QueryContext(ctx, `SELECT t.id, t.worktree_path, p.repo_path FROM tasks t JOIN projects p ON p.id=t.project_id WHERE t.status='done' AND t.worktree_path IS NOT NULL AND t.adopted_root IS NULL`)
 	if err != nil {
 		slog.Warn("reaper: listing Done worktrees", "error", err)
 		return

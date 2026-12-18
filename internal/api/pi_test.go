@@ -142,7 +142,7 @@ exec /bin/cat
 		t.Fatalf("failed reset changed the resume reference to %q: %v", saved, err)
 	}
 	root, err := pi.SessionRoot(db)
-	if err != nil || pi.CanResume(root, taskID, id, t.TempDir()) {
+	if err != nil || pi.CanResume(root, taskID, id, t.TempDir(), "") {
 		t.Fatalf("accepted resume in a different working directory: %v", err)
 	}
 	// A standalone Pi launch still gets task identity. Integration credentials

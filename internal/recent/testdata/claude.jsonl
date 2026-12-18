@@ -1,0 +1,6 @@
+{"type":"session-owner","sessionId":"00000000-0000-4000-8000-000000000001"}
+{"type":"user","isMeta":true,"sessionId":"00000000-0000-4000-8000-000000000001","cwd":"/sample","message":{"role":"user","content":"injected instructions"}}
+{"type":"user","isSidechain":false,"sessionId":"00000000-0000-4000-8000-000000000001","cwd":"/sample","gitBranch":"topic","message":{"role":"user","content":[{"type":"text","text":"Repair the search box"}]}}
+{"type":"assistant","sessionId":"00000000-0000-4000-8000-000000000001","cwd":"/sample","gitBranch":"topic","message":{"role":"assistant","content":[{"type":"thinking","thinking":"private"},{"type":"text","text":"Repaired."}]}}
+{"type":"ai-title","sessionId":"00000000-0000-4000-8000-000000000001","aiTitle":"Search box fix"}
+{"type":"user","sessionId":"00000000-0000-4000-8000-000000000001","cwd":"/sample","gitBranch":"topic","message":{"role":"user","content":[{"type":"tool_result","content":"tool output"}]}}

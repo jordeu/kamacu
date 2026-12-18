@@ -70,11 +70,42 @@ Check the version printed above. If you [built from source](operations.md#develo
 
 ### First launch
 
-The screenshots and steps that follow show the current source build with sample projects.
+On a fresh install, **Welcome to Kamacu** opens a two-step setup wizard. You can choose **Skip setup** and add a repository by hand, or bring your existing conversations onto the board.
 
-![First launch with a monitoring setup prompt, Add project and Configure agents](images/welcome.png)
+1. **Choose a default coding agent.** Kamacu looks for Claude Code, Codex, OpenCode and Pi on the server’s PATH and checks their local history. **Last used** shows the last activity found, even for an older session. **History** defaults to seven days. Kamacu suggests the installed agent with the most conversations in the selected period.
 
-Open **Configure agents** to see which CLI commands Kamacu can find. If yours is missing, install it on the machine running Kamacu. Restart the server if you changed its PATH, then use **Check commands**. Sign in through the CLI before starting your first task.
+   ![Kamacu detects three installed CLIs and suggests Codex based on 12 recent sessions](images/setup-agents.png)
+
+2. **Select Review sessions.** Choose a workspace for new projects or name a new workspace. Expand a project to check each conversation’s first prompt, summary, last activity, folder and branch. Check a whole project or individual sessions, then select **Import**. The scan is local. Import saves prompt excerpts on the selected tasks and leaves the full transcripts with their CLIs.
+
+   ![Review with two projects selected and 12 sessions ready to import](images/import-sessions.png)
+
+If a command is missing, install it on the machine running Kamacu. Restart the server if you changed its PATH, then use **Rescan**. You can import a saved conversation before installing its CLI. Sign in through the CLI and [choose a monitoring model](#choose-a-monitoring-model) before resuming.
+
+### Import recent sessions
+
+Open **Import recent sessions…** in the sidebar at any time. Use **Agents** to revisit detection. Kamacu skips conversations already linked to a task or the Scratchpad. It also skips folders that are missing or outside a Git checkout. For Claude, Codex and Pi the history window uses transcript modification times. For OpenCode it uses the local database’s session update time.
+
+Kamacu groups sessions by GitHub origin when present and by local Git repository otherwise. Linked worktrees share a project. An existing project stays in its workspace. A new project uses the local checkout, so import needs no clone or GitHub login.
+
+Each selected conversation gets its own **To Do** task, even on the same branch. Open a task marked **Original folder** and choose **Resume session**. Kamacu starts the original agent with its saved session ID in the same folder and moves the task to **In Progress**. It leaves external terminals alone. Close any other copy of the conversation first.
+
+**Tasks in the same checkout share files and uncommitted changes.** If the branch has changed since the conversation, review the warning before importing. Kamacu uses the checked-out branch without switching it. Completing or deleting an imported task leaves the original checkout and branch in place. Worktree cleanup also protects that folder after the task is gone.
+
+<details>
+<summary>Import or attach a conversation through MCP</summary>
+
+With [Kamacu MCP](install-mcp.md), call `list_recent_sessions` with an optional `days` value from 1 to 365. The result includes prompt excerpts, so use a trusted client. The default page size is 50. Pass each `next_offset` as `offset` to read the next page before importing.
+
+Pass an `engine` and `session_id` from the result to `import_session`. You can include `workspace_id` or `workspace_name` for new projects. To attach the conversation to an existing manual task in the same repository, pass `task_id` instead. Close its terminals first and choose a task without a saved conversation. Its previous worktree stays on disk. Repeating the import returns the existing task ID.
+
+</details>
+
+### Start with an empty board
+
+After skipping setup, use **Configure agents** to check CLI commands. The screenshots below show the current source build with sample projects.
+
+![Empty board after skipping setup, with Add project, Configure agents and a monitoring setup prompt](images/welcome.png)
 
 ## Choose a monitoring model
 
@@ -105,7 +136,7 @@ Choose **Add project**, paste the path into **Repository path** and check the su
 
 ![Adding a local checkout with the display name Atlas Maps](images/project.png)
 
-Each task uses a separate working directory. Commit the files you want the agent to see first. Uncommitted edits in your original checkout won’t follow the task. For an empty Git repository, Kamacu can create an initial empty commit when provisioning the first worktree.
+Tasks created with **New task** use separate working directories. Commit the files you want the agent to see first. Uncommitted edits in your original checkout won’t follow a new task. For an empty Git repository, Kamacu can create an initial empty commit when provisioning the first worktree.
 
 To clone a repository instead, sign in with `gh auth login`, enable [GitHub integration](settings.md#github) and use **GitHub repo** with an `owner/name` reference.
 

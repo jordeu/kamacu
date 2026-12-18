@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -13,6 +14,49 @@ import (
 	"kamacu/internal/tmux"
 	"kamacu/internal/worktree"
 )
+
+const adoptedReason = "Kamacu cannot remove an adopted directory"
+
+func canonicalPath(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
+}
+
+type adoptedDirectories []string
+
+func loadAdoptedDirectories(ctx context.Context, db *sql.DB) (adoptedDirectories, error) {
+	rows, err := db.QueryContext(ctx, "SELECT path FROM adopted_directories")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var dirs adoptedDirectories
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		dirs = append(dirs, path)
+	}
+	return dirs, rows.Err()
+}
+
+// Also protect a parent containing an adopted checkout. Git lists linked
+// worktree roots even when the session was run from a subdirectory.
+func (dirs adoptedDirectories) protects(path string) bool {
+	if len(dirs) == 0 {
+		return false
+	}
+	path = canonicalPath(path)
+	for _, root := range dirs {
+		if root == path || strings.HasPrefix(root, path+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
 
 // BlockedError is the D-01 permission-blocked signal: a worktree containing a
 // foreign-uid, mode-700 subtree (the container `./.db` case) cannot be deleted
@@ -106,6 +150,24 @@ func CleanupWorktreeGated(
 	taskID int64, repo, path string, sessionCount int,
 	stopSessions, force bool,
 ) (removed bool, reason string, err error) {
+	unlock := wt.LockOwnership()
+	defer unlock()
+	dirs, err := loadAdoptedDirectories(ctx, db)
+	if err != nil {
+		return false, "", err
+	}
+	if dirs.protects(path) {
+		return false, adoptedReason, nil
+	}
+	if taskID > 0 {
+		var adopted bool
+		if err := db.QueryRowContext(ctx, "SELECT adopted_root IS NOT NULL FROM tasks WHERE id=?", taskID).Scan(&adopted); err != nil {
+			return false, "", err
+		}
+		if adopted {
+			return false, adoptedReason, nil
+		}
+	}
 	// Gate 1 (D-32 sessions): never silently kill sessions. The count folds in
 	// live detached tmux survivors (D-92), so the gate trips for a detached
 	// tmux session too — the caller then passes stopSessions=true and the kill
@@ -162,7 +224,7 @@ func CleanupWorktreeGated(
 	// extra DELETE (13-02) is on top of this for the auto-cleanup case (D-07).
 	if taskID > 0 {
 		if _, uerr := db.Exec(
-			`UPDATE tasks SET branch = NULL, worktree_path = NULL, worktree_error = NULL WHERE id = ?`, taskID); uerr != nil {
+			`UPDATE tasks SET branch = NULL, worktree_path = NULL, worktree_error = NULL WHERE id = ? AND adopted_root IS NULL`, taskID); uerr != nil {
 			return false, "", uerr
 		}
 	}

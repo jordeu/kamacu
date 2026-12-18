@@ -5,6 +5,7 @@ import { FolderGit2, GitBranch, ListChecks, Plus } from "lucide-react";
 import { Link, Navigate, Route, Routes, useParams } from "react-router";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { useProjects, useWorkspaces } from "@/api/queries";
+import { useSetupStatus } from "@/api/sessionImport";
 import { useActiveWorkspace } from "@/lib/useActiveWorkspace";
 import { getWorkspaceProject, rememberWorkspaceProject } from "@/lib/workspaceProject";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,7 @@ const AutomationsPage = lazy(() => import("@/pages/AutomationsPage"));
 const NotificationsPage = lazy(() => import("@/pages/NotificationsPage"));
 const InboxPage = lazy(() => import("@/pages/InboxPage"));
 const WorkspaceOverviewPage = lazy(() => import("@/pages/WorkspaceOverviewPage"));
+const SessionImportPage = lazy(() => import("@/pages/SessionImportPage"));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
 const TaskPage = lazy(() => import("@/pages/TaskPage"));
 const TerminalPage = lazy(() => import("@/pages/TerminalPage"));
@@ -25,6 +27,7 @@ function RedirectToWorkspaceProject() {
   const projectsQuery = useProjects();
   const { data: projects, isLoading } = projectsQuery;
   const workspaceQuery = useWorkspaces();
+  const setup = useSetupStatus(projects?.length === 0);
   const { data: workspaces } = workspaceQuery;
   const { activeWorkspaceId } = useActiveWorkspace();
   const [addOpen, setAddOpen] = useState(false);
@@ -46,12 +49,16 @@ function RedirectToWorkspaceProject() {
       </div>
     );
   }
-  if (isLoading || activeWorkspaceId === null) {
+  if (isLoading || activeWorkspaceId === null || (projects?.length === 0 && setup.isPending)) {
     return (
       <p role="status" className="p-6 text-muted-foreground">
         Loading workspace…
       </p>
     );
+  }
+
+  if (projects?.length === 0 && setup.data?.needed) {
+    return <Navigate to="/import" replace />;
   }
 
   const project = getWorkspaceProject(activeWorkspaceId, projects ?? []);
@@ -207,6 +214,7 @@ export default function App() {
             </BoardWorkspaceSync>
           }
         />
+        <Route path="/import" element={<SessionImportPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         {/* Phase 16 — top-level Scratchpad route (plain sibling of
             /settings; no params, NOT wrapped in BoardWorkspaceSync — the

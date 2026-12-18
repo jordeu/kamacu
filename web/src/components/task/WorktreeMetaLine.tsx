@@ -69,10 +69,15 @@ export function WorktreeMetaLine({
   if (task.worktree_path) {
     return (
       <div className="flex min-w-0 items-center gap-1">
+        {task.adopted && (
+          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground" title="This task uses your original folder. Kamacu keeps it when you delete the task.">
+            Original folder
+          </span>
+        )}
         <GitBranch className="size-3 shrink-0 text-zinc-400" />
         <Tooltip>
           <TooltipTrigger asChild>
-            <span className="truncate text-xs font-mono text-muted-foreground">{task.branch}</span>
+            <span className="truncate text-xs font-mono text-muted-foreground">{task.branch || "Detached HEAD"}</span>
           </TooltipTrigger>
           <TooltipContent className="max-w-[85vw] break-all font-mono">
             {task.worktree_path}

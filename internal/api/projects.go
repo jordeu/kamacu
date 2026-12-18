@@ -799,11 +799,28 @@ func (h *projectHandlers) delete(w http.ResponseWriter, r *http.Request) {
 // delete() confirmed managed=1.
 func (h *projectHandlers) deleteManaged(w http.ResponseWriter, r *http.Request, id int64, clone string, force bool) {
 	ctx := r.Context()
+	adopted, err := loadAdoptedDirectories(ctx, h.db)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if adopted.protects(clone) {
+		writeError(w, http.StatusConflict, adoptedReason)
+		return
+	}
 
 	worktrees, err := h.projectWorktrees(ctx, id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	// A second, ordinary task can point at an adopted checkout. Block
+	// before deleting any sibling worktrees, including on forced deletion.
+	for _, wt := range worktrees {
+		if wt.path != "" && adopted.protects(wt.path) {
+			writeError(w, http.StatusConflict, adoptedReason)
+			return
+		}
 	}
 	// The clone's .git is shared by every linked worktree. Never remove it
 	// underneath a worktree outside this project's task records, even on force.
@@ -936,7 +953,7 @@ func (h *projectHandlers) deleteManaged(w http.ResponseWriter, r *http.Request, 
 // without a worktree. An empty path means there is no directory to remove.
 func (h *projectHandlers) projectWorktrees(ctx context.Context, projectID int64) ([]managedTaskWorktree, error) {
 	rows, err := h.db.QueryContext(ctx,
-		`SELECT id, COALESCE(worktree_path, '') FROM tasks WHERE project_id = ?`, projectID)
+		`SELECT id, CASE WHEN adopted_root IS NULL THEN COALESCE(worktree_path, '') ELSE '' END FROM tasks WHERE project_id = ?`, projectID)
 	if err != nil {
 		return nil, err
 	}

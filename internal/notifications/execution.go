@@ -822,8 +822,8 @@ func (ex *actionExecutor) handoff(ctx context.Context, a inboxaction.Action, key
 
 	if sid == "" {
 		var resume bool
-		var engine, piID, cwd string
-		if err = ex.s.DB.QueryRowContext(ctx, `SELECT CASE a.engine WHEN 'codex' THEN COALESCE(t.codex_session_id,'')!='' WHEN 'opencode' THEN COALESCE(t.opencode_session_id,'')!='' WHEN 'custom' THEN 0 WHEN 'pi' THEN 0 ELSE COALESCE(t.claude_session_id,'')!='' END, a.engine, COALESCE(t.pi_session_id,''), COALESCE(t.worktree_path,'') FROM tasks t JOIN task_agents ta ON ta.task_id=t.id JOIN agents a ON a.id=ta.agent_id WHERE t.id=?`, a.TaskID).Scan(&resume, &engine, &piID, &cwd); err != nil {
+		var engine, piID, cwd, piFile string
+		if err = ex.s.DB.QueryRowContext(ctx, `SELECT CASE a.engine WHEN 'codex' THEN COALESCE(t.codex_session_id,'')!='' WHEN 'opencode' THEN COALESCE(t.opencode_session_id,'')!='' WHEN 'custom' THEN 0 WHEN 'pi' THEN 0 ELSE COALESCE(t.claude_session_id,'')!='' END, a.engine, COALESCE(t.pi_session_id,''), COALESCE(t.worktree_path,''), COALESCE(t.pi_import_file,'') FROM tasks t JOIN task_agents ta ON ta.task_id=t.id JOIN agents a ON a.id=ta.agent_id WHERE t.id=?`, a.TaskID).Scan(&resume, &engine, &piID, &cwd, &piFile); err != nil {
 			return err
 		}
 		if engine == "pi" && piID != "" {
@@ -831,7 +831,7 @@ func (ex *actionExecutor) handoff(ctx context.Context, a inboxaction.Action, key
 			if err != nil {
 				return err
 			}
-			resume = pi.CanResume(root, a.TaskID, piID, cwd)
+			resume = pi.CanResume(root, a.TaskID, piID, cwd, piFile)
 		}
 		raw, err = ex.tool(ctx, a, key+"/start", "start_task_agent", map[string]any{"task_id": a.TaskID, "resume": resume}, true)
 		if err != nil {

@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"kamacu/internal/pi"
+	"kamacu/internal/recent"
 	"kamacu/internal/session"
 	"kamacu/internal/settings"
 	"kamacu/internal/store"
@@ -452,6 +453,10 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 	if kind == session.KindAgent {
 		unlockLaunch := h.mgr.LockAgentLaunch()
 		defer unlockLaunch()
+	}
+	// Attachment must not switch a task's directory while either a
+	// terminal or an agent is starting in its previous worktree.
+	if kind == session.KindAgent || req.TaskID > 0 {
 		unlockTask := h.mgr.LockTaskLifecycle(req.TaskID)
 		defer unlockTask()
 	}
@@ -473,19 +478,20 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 	// client Resume after a Reset minted a new id simply resumes the NEW id,
 	// which is correct newest-wins behavior).
 	var csid, ocsid, cxid, piID sql.NullString
-	var piFreshID, piFreshDir, discoveryCommand string
+	var piFreshID, piFreshDir, discoveryCommand, piFile string
+	var adoptedRoot sql.NullString
 	var taskModel, modelArgument string
 	var agentEngine, agentCommand, agentExtraParams string // M001: resolved alongside the task's worktree
 	if req.TaskID > 0 {
 		var path sql.NullString
 		err := h.db.QueryRow(
-			`SELECT p.id, t.worktree_path, t.claude_session_id, t.opencode_session_id, t.codex_session_id, t.pi_session_id, a.engine, a.command, a.extra_params, t.model, a.model_argument, a.model_discovery_command
+			`SELECT p.id, t.worktree_path, t.claude_session_id, t.opencode_session_id, t.codex_session_id, t.pi_session_id, COALESCE(t.pi_import_file,''), t.adopted_root, a.engine, a.command, a.extra_params, t.model, a.model_argument, a.model_discovery_command
 			 FROM tasks t
 			 JOIN projects p ON p.id = t.project_id
 			 JOIN task_agents ta ON ta.task_id = t.id
 			 JOIN agents a ON a.id = ta.agent_id
 			 WHERE t.id = ?`, req.TaskID,
-		).Scan(&opts.ProjectID, &path, &csid, &ocsid, &cxid, &piID, &agentEngine, &agentCommand, &agentExtraParams, &taskModel, &modelArgument, &discoveryCommand)
+		).Scan(&opts.ProjectID, &path, &csid, &ocsid, &cxid, &piID, &piFile, &adoptedRoot, &agentEngine, &agentCommand, &agentExtraParams, &taskModel, &modelArgument, &discoveryCommand)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, &sessionCreateError{http.StatusNotFound, "task not found"}
 		}
@@ -496,6 +502,28 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 			return nil, &sessionCreateError{http.StatusConflict, "task has no worktree"} // D-30 server side
 		}
 		opts.Cwd, opts.TaskID = path.String, req.TaskID
+		if adoptedRoot.Valid {
+			ctx := req.ctx
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			checkout, ok := recent.Resolve(ctx, opts.Cwd)
+			if !ok || checkout.Root != adoptedRoot.String {
+				return nil, &sessionCreateError{http.StatusConflict, "the original Git checkout is no longer available"}
+			}
+			// A shared checkout can contain several conversations. Never let a
+			// stale imported ID silently resume a different one (Codex --last).
+			if req.Resume && (agentEngine == "codex" || agentEngine == "opencode") {
+				key := recent.Key{Engine: agentEngine, ID: cxid.String}
+				if agentEngine == "opencode" {
+					key.ID = ocsid.String
+				}
+				scan, err := recent.Scan(ctx, time.Time{}, map[recent.Key]bool{key: true})
+				if err != nil || len(scan.Sessions) != 1 || scan.Sessions[0].CWD != opts.Cwd {
+					return nil, &sessionCreateError{http.StatusConflict, "the original conversation is no longer available in this folder"}
+				}
+			}
+		}
 	} else if req.Scope == "global" {
 		// GLOBAL branch (Phase 15, D-24/D-28..D-33): the singleton read-at-use —
 		// root + agent + resume ids resolved fresh per request, exactly where
@@ -815,7 +843,7 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 		}
 		var managedArgs []string
 		if req.Resume {
-			file, err := pi.ResumeFile(root, req.TaskID, piID.String, opts.Cwd)
+			file, err := pi.ResumeFile(root, req.TaskID, piID.String, opts.Cwd, piFile)
 			if err != nil {
 				return nil, &sessionCreateError{http.StatusConflict, "the previous Pi conversation is unavailable in this working directory"}
 			}
@@ -859,7 +887,7 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 		if req.Scope == "global" {
 			_, err = h.db.Exec(`UPDATE global_task SET pi_session_id = ? WHERE id = 1`, piFreshID)
 		} else {
-			_, err = h.db.Exec(`UPDATE tasks SET pi_session_id = ? WHERE id = ?`, piFreshID, req.TaskID)
+			_, err = h.db.Exec(`UPDATE tasks SET pi_session_id = ?, pi_import_file = NULL WHERE id = ?`, piFreshID, req.TaskID)
 		}
 		if err != nil {
 			sess.Stop()
@@ -885,12 +913,14 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 	// for global, the tasks UPDATE otherwise. Same warn-only degradation
 	// (Pattern 5).
 	if kind == session.KindAgent {
-		if req.Scope == "global" {
-			if _, err := h.db.Exec(`UPDATE global_task SET claude_session_id = ? WHERE id = 1`, sess.ClaudeSessionID()); err != nil {
-				slog.Warn("persisting claude_session_id", "scope", "global", "error", err)
+		if agentEngine == "claude" || agentEngine == "" {
+			if req.Scope == "global" {
+				if _, err := h.db.Exec(`UPDATE global_task SET claude_session_id = ? WHERE id = 1`, sess.ClaudeSessionID()); err != nil {
+					slog.Warn("persisting claude_session_id", "scope", "global", "error", err)
+				}
+			} else if _, err := h.db.Exec(`UPDATE tasks SET claude_session_id = ? WHERE id = ?`, sess.ClaudeSessionID(), req.TaskID); err != nil {
+				slog.Warn("persisting claude_session_id", "task", req.TaskID, "error", err)
 			}
-		} else if _, err := h.db.Exec(`UPDATE tasks SET claude_session_id = ? WHERE id = ?`, sess.ClaudeSessionID(), req.TaskID); err != nil {
-			slog.Warn("persisting claude_session_id", "task", req.TaskID, "error", err)
 		}
 		// M002/S03/T03 (Strategy B — subprocess discovery): opencode mints its
 		// own opaque ses_… id (unlike claude, where kamacu mints --session-id),

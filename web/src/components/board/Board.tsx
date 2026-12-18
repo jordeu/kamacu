@@ -223,7 +223,7 @@ export function Board({ tasks, projectId }: BoardProps) {
         // blocks or rolls back the move; declining keeps the worktree and
         // re-entering Done prompts again (no suppression state).
         onSuccess: (t) => {
-          if (status === "done" && t.worktree_path) setCleanupTask(t);
+          if (status === "done" && t.worktree_path && !t.adopted) setCleanupTask(t);
         },
       },
     );

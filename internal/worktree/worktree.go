@@ -121,8 +121,16 @@ func Slug(title string) string {
 // Retry spam can't race create/remove) and owns the central worktree root
 // (D-23, e.g. ~/.kamacu/worktrees).
 type Service struct {
-	mu   sync.Mutex
-	Root string
+	mu        sync.Mutex
+	ownership sync.Mutex
+	Root      string
+}
+
+// LockOwnership prevents adoption between a cleanup's ownership check and
+// removal. The Git mutation lock is separate because Remove takes it itself.
+func (s *Service) LockOwnership() func() {
+	s.ownership.Lock()
+	return s.ownership.Unlock
 }
 
 // NewService returns a Service rooted at root (absolute, already ~-expanded).

@@ -112,10 +112,12 @@ func (h *diffHandlers) diffTaskScope(w http.ResponseWriter, r *http.Request) (id
 	}
 	var wtNull sql.NullString
 	var managedInt int
+	// Git paths are relative to the checkout root. An imported session
+	// can run in a subdirectory or a different clone of this project.
 	err := h.db.QueryRow(
-		`SELECT worktree_path, source, pr_base_ref,
-		   (SELECT repo_path FROM projects WHERE projects.id = tasks.project_id),
-		   (SELECT managed FROM projects WHERE projects.id = tasks.project_id)
+		`SELECT COALESCE(adopted_root,worktree_path), source, pr_base_ref,
+		   COALESCE(adopted_root,(SELECT repo_path FROM projects WHERE projects.id = tasks.project_id)),
+		   adopted_root IS NULL AND (SELECT managed FROM projects WHERE projects.id = tasks.project_id)
 		 FROM tasks WHERE id = ?`, id).Scan(&wtNull, &source, &prBaseRef, &repo, &managedInt)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "task not found")

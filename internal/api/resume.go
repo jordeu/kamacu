@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"kamacu/internal/recent"
 )
 
 // transcriptExists reports whether claude has a transcript for the given
@@ -33,7 +35,7 @@ func defaultTranscriptGlobRoot() string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".claude", "projects")
+	return recent.ClaudeProjects(home)
 }
 
 // Status polling checks many tasks. Scan transcripts once, outside DB cursors,
