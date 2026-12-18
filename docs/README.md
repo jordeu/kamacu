@@ -12,4 +12,5 @@ Start with [installation and your first task](getting-started.md). The [visual t
 | [PR work context](pr-work-context.md) | Understand how sessions and tasks are associated with pull requests |
 | [Operations and development](operations.md) | Set up private access, build from source, troubleshoot logs and refresh screenshots |
 | [Agent-assisted installation](install.md) | Ask a coding agent to install or update the binary and optionally configure a login service |
+| [MCP tool guide](mcp.md) | Find tools by UI action, restrict access and follow example workflows |
 | [MCP installation](install-mcp.md) | Register the stdio bridge and verify tools and HTML artifacts |

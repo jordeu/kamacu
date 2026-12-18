@@ -142,6 +142,22 @@ func testArtifactHTTPUploadAndIsolationHeaders(t *testing.T, enabled bool) {
 	if err != nil || bytes.Contains(content, payload) || bytes.Contains(content, []byte(`report("unsupported")`)) != enabled {
 		t.Fatal("HTML must remain inert until browser policy verification", err)
 	}
+	source := file + "?source=1"
+	for _, invalid := range []string{"", "wrong", u.Headers["Authorization"]} {
+		if resp = request("GET", source, invalid, nil); resp.StatusCode != http.StatusUnauthorized {
+			t.Fatal("source must require the instance credential", resp.Status)
+		}
+	}
+	resp = request("GET", source, "test-token", nil)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/octet-stream" ||
+		resp.Header.Get("Content-Disposition") != "attachment" || resp.Header.Get("Access-Control-Allow-Origin") != "" ||
+		resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Cache-Control") != "no-store" ||
+		resp.Header.Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
+		t.Fatal("source must be an inert download", resp.Status, resp.Header)
+	}
+	if data, err := io.ReadAll(resp.Body); err != nil || !bytes.Equal(data, payload) {
+		t.Fatal("expected original HTML bytes", err)
+	}
 	if resp = request("GET", strings.Replace(file, a.Revision, "missing", 1), "", nil); resp.StatusCode != 404 {
 		t.Fatal(resp.Status)
 	}

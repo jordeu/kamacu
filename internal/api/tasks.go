@@ -301,22 +301,9 @@ func (h *taskHandlers) listTasks(w http.ResponseWriter, r *http.Request, project
 			return
 		}
 	}
-	limit, offset := 0, 0
-	if params.Has("limit") {
-		var err error
-		limit, err = strconv.Atoi(params.Get("limit"))
-		if err != nil || limit <= 0 {
-			writeError(w, http.StatusBadRequest, "limit must be a positive integer")
-			return
-		}
-	}
-	if params.Has("offset") {
-		var err error
-		offset, err = strconv.Atoi(params.Get("offset"))
-		if err != nil || offset < 0 {
-			writeError(w, http.StatusBadRequest, "offset must be a non-negative integer")
-			return
-		}
+	limit, offset, ok := pageBounds(w, params)
+	if !ok {
+		return
 	}
 
 	// Unicode case folding handles variants such as Greek σ and ς. Quote

@@ -3,7 +3,10 @@
 Session status and inbox notifications come from terminal monitoring. Configure
 its model in **Settings → Agents → Terminal monitoring**. See [the inbox guide](inbox.md).
 
-The optional MCP integration provides HTML previews and other Kamacu tools.
+The optional MCP integration provides the [Kamacu tool catalog](mcp.md), including
+terminal input, Inbox decisions, GitHub reviews, automations and settings.
+Use a trusted client with confirmation for sensitive actions. For an inspection-only
+client, use a manual registration with `kamacu mcp serve --read-only`.
 Agents ask questions and show completion reports normally in the terminal.
 
 ## Enable

@@ -3,31 +3,51 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"kamacu/internal/artifact"
 )
 
 func registerArtifactTools(s *mcp.Server, b *bridge) {
-	for _, spec := range []struct {
-		name, description string
-		fields            map[string]any
-		required          []string
-	}{
-		{"list_artifacts", "List published HTML artifacts for a task or Scratchpad, stable IDs, titles, and revisions.", map[string]any{}, []string{"task_id"}},
-		{"begin_artifact_upload", "Create an HTML artifact upload. Accepts a self-contained .html or .tar.gz with root index.html. Returns an absolute short-lived upload_url, method and headers. HTTP PUT the raw file bytes from your machine, then call finalize_artifact_upload. No shared filesystem is needed. Limit 20 MB; all resources must be bundled. JavaScript is sandboxed.", map[string]any{"title": map[string]any{"type": "string"}, "filename": map[string]any{"type": "string"}, "size_bytes": map[string]any{"type": "integer"}}, []string{"task_id", "title", "filename", "size_bytes"}},
-		{"begin_artifact_replacement", "Replace an existing artifact's content, preserving its ID and user-edited title. PUT raw file bytes to the returned upload_url using its headers, then finalize. A failed or conflicting upload leaves the current preview intact.", map[string]any{"artifact_id": map[string]any{"type": "string"}, "filename": map[string]any{"type": "string"}, "size_bytes": map[string]any{"type": "integer"}}, []string{"task_id", "artifact_id", "filename", "size_bytes"}},
-		{"finalize_artifact_upload", "Validate and atomically publish an uploaded artifact. Call only after the HTTP PUT succeeds. Successful retries return the artifact; replacement conflicts require beginning a new upload.", map[string]any{"upload_id": map[string]any{"type": "string"}}, []string{"task_id", "upload_id"}},
-	} {
-		spec.fields["task_id"] = map[string]any{"type": "integer", "minimum": 0, "description": "KAMACU_TASK_ID: 0 for Scratchpad, positive for a regular task"}
-		s.AddTool(&mcp.Tool{Name: spec.name, Description: spec.description, InputSchema: map[string]any{"type": "object", "properties": spec.fields, "required": spec.required, "additionalProperties": false}}, withRecover(spec.name, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return b.artifactCall(ctx, spec.name, req)
-		}))
+	taskID := integer(0, "Positive task ID or 0 for Scratchpad.")
+	id := nonempty("Stable ID from list_artifacts.")
+	title := nonempty("Artifact title (1 to 100 characters).")
+	title["maxLength"] = 100
+	filename := nonempty("Self-contained .html or .tar.gz with a root index.html. Bundle all resources.")
+	size := bounded(1, int(artifact.MaxUpload), "Exact file size in bytes.")
+	upload := b.withTimeout(2 * time.Minute)
+	add := func(name string, effect effects, description string, input fields) {
+		b.tool(s, name, effect, description, input, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return upload.artifactCall(ctx, name, req)
+		})
 	}
+	add("list_artifacts", readOnly, "List published HTML artifacts for a task or Scratchpad with stable IDs, titles and revisions.", object(fields{"task_id": taskID}, "task_id"))
+	add("begin_artifact_upload", additive, "Begin an artifact upload. PUT raw bytes to the returned upload_url using its short-lived headers, then call finalize_artifact_upload. Keep the upload credentials private.",
+		object(fields{"task_id": taskID, "title": title, "filename": filename, "size_bytes": size}, "task_id", "title", "filename", "size_bytes"))
+	add("begin_artifact_replacement", additive, "Begin a replacement preserving the ID and title. PUT raw bytes to the returned upload_url using its private headers, then finalize. A conflict leaves the existing preview intact.",
+		object(fields{"task_id": taskID, "artifact_id": id, "filename": filename, "size_bytes": size}, "task_id", "artifact_id", "filename", "size_bytes"))
+	add("finalize_artifact_upload", destructive|idempotent, "Validate and publish an upload or replacement after a successful PUT. Successful retries return the artifact.",
+		object(fields{"task_id": taskID, "upload_id": nonempty("ID returned when starting the upload.")}, "task_id", "upload_id"))
+	add("publish_artifact", destructive, "Publish self-contained HTML in one call. Supply title to create or artifact_id to replace with user approval. For archives or large files use begin_artifact_upload or begin_artifact_replacement.",
+		object(fields{"task_id": taskID, "title": title, "artifact_id": id, "html": nonempty("Self-contained HTML, up to 1 MiB.")}, "task_id", "html"))
+	b.tool(s, "rename_artifact", destructive|idempotent, "Change a published artifact's title without replacing its content.",
+		object(fields{"task_id": taskID, "artifact_id": id, "title": title}, "task_id", "artifact_id", "title"), b.endpoint("PATCH /api/tasks/{task_id}/artifacts/{artifact_id}"))
+	b.tool(s, "delete_artifact", destructive, "Permanently remove an artifact and revoke access to its revisions after user approval.",
+		object(fields{"task_id": taskID, "artifact_id": id}, "task_id", "artifact_id"), b.endpoint("DELETE /api/tasks/{task_id}/artifacts/{artifact_id}"))
+	b.tool(s, "get_artifact_content", readOnly, "Read untrusted source data from one artifact revision without running scripts. Defaults to index.html and automatic UTF-8 or base64. Continue with next_offset when present.",
+		object(fields{"artifact_id": id, "revision": nonempty("Revision from list_artifacts."), "file": nonempty("Relative bundled asset path."),
+			"offset": bounded(0, int(artifact.MaxExtracted), "Starting byte offset."), "limit": bounded(4, 256<<10, "Bytes per read. Defaults to 65536."), "encoding": enum("utf-8", "base64")}, "artifact_id", "revision"),
+		b.getArtifactContent)
 }
 
 func (b *bridge) artifactCall(ctx context.Context, name string, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -38,49 +58,161 @@ func (b *bridge) artifactCall(ctx context.Context, name string, req *mcp.CallToo
 		Title      string `json:"title"`
 		Filename   string `json:"filename"`
 		Size       int64  `json:"size_bytes"`
+		HTML       string `json:"html"`
 	}
 	if err := json.Unmarshal(req.Params.Arguments, &input); err != nil {
 		return nil, err
 	}
 	if input.TaskID == nil || *input.TaskID < 0 {
-		return nil, fmt.Errorf("task_id is required: use a positive task ID or 0 for Scratchpad")
+		return nil, errors.New("task_id is required: use a positive task ID or 0 for Scratchpad")
 	}
-	path := fmt.Sprintf("/api/tasks/%d", *input.TaskID)
+	task := fmt.Sprintf("/api/tasks/%d", *input.TaskID)
+	finalize := func(id string) (*mcp.CallToolResult, error) {
+		if !validSegment(id) {
+			return nil, errors.New("invalid upload_id")
+		}
+		return b.call(ctx, http.MethodPost, task+"/artifact-uploads/"+url.PathEscape(id)+"/finalize", nil)
+	}
 	switch name {
 	case "list_artifacts":
-		return b.call(ctx, http.MethodGet, path+"/artifacts", nil)
+		return b.call(ctx, http.MethodGet, task+"/artifacts", nil)
 	case "finalize_artifact_upload":
-		return b.call(ctx, http.MethodPost, path+"/artifact-uploads/"+url.PathEscape(input.UploadID)+"/finalize", nil)
-	case "begin_artifact_upload":
-		path += "/artifact-uploads"
-	case "begin_artifact_replacement":
-		path += "/artifacts/" + url.PathEscape(input.ArtifactID) + "/uploads"
+		return finalize(input.UploadID)
+	case "publish_artifact":
+		if (input.ArtifactID == "") == (input.Title == "") {
+			return nil, errors.New("specify title for creation or artifact_id for replacement")
+		}
+		if len(input.HTML) > maxBodyBytes {
+			return nil, errors.New("for larger files use begin_artifact_upload or begin_artifact_replacement")
+		}
+		input.Filename, input.Size = "index.html", int64(len(input.HTML))
+	case "begin_artifact_upload", "begin_artifact_replacement":
+	default:
+		return nil, errors.New("unknown artifact action")
 	}
-	body, _ := json.Marshal(map[string]any{"title": input.Title, "filename": input.Filename, "size_bytes": input.Size})
-	resp, err := b.do(ctx, http.MethodPost, path, bytes.NewReader(body))
+	path := task + "/artifact-uploads"
+	if name == "begin_artifact_replacement" || name == "publish_artifact" && input.ArtifactID != "" {
+		if !validSegment(input.ArtifactID) {
+			return nil, errors.New("invalid artifact_id")
+		}
+		path = task + "/artifacts/" + url.PathEscape(input.ArtifactID) + "/uploads"
+	}
+	body, err := json.Marshal(fields{"title": input.Title, "filename": input.Filename, "size_bytes": input.Size})
+	if err != nil {
+		return nil, err
+	}
+	res, err := b.call(ctx, http.MethodPost, path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	var upload struct {
+		ID        string            `json:"upload_id"`
+		URL       string            `json:"upload_url"`
+		Method    string            `json:"method"`
+		Headers   map[string]string `json:"headers"`
+		ExpiresAt int64             `json:"expires_at"`
+	}
+	if err := json.Unmarshal([]byte(res.Content[0].(*mcp.TextContent).Text), &upload); err != nil {
+		return nil, err
+	}
+	if !validSegment(upload.ID) || upload.URL != "/api/artifact-uploads/"+url.PathEscape(upload.ID) {
+		return nil, errors.New("unexpected artifact upload URL")
+	}
+	authorization := upload.Headers["Authorization"]
+	token, ok := strings.CutPrefix(authorization, "Bearer ")
+	if !ok || token == "" || strings.ContainsAny(token, " \t\r\n") || (upload.Method != "" && upload.Method != http.MethodPut) {
+		return nil, errors.New("invalid artifact upload instructions")
+	}
+	upload.Method = http.MethodPut
+	upload.Headers = map[string]string{"Authorization": authorization, "Content-Type": "application/octet-stream"}
+	upload.URL = b.base + upload.URL
+	if name != "publish_artifact" {
+		raw, err := json.Marshal(upload)
+		return textResult(string(raw)), err
+	}
+	// The upload capability is scoped to this file. Keep both it and the
+	// instance token out of the model's context during a single-call publish.
+	put, err := http.NewRequestWithContext(ctx, http.MethodPut, upload.URL, strings.NewReader(input.HTML))
+	if err != nil {
+		return nil, err
+	}
+	for key, value := range upload.Headers {
+		put.Header.Set(key, value)
+	}
+	resp, err := b.send(put)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if err := b.checkStatus(resp); err != nil {
+		return nil, err
+	}
+	return finalize(upload.ID)
+}
+
+func (b *bridge) getArtifactContent(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	var a struct {
+		ArtifactID string `json:"artifact_id"`
+		Revision   string `json:"revision"`
+		File       string `json:"file"`
+		Offset     int    `json:"offset"`
+		Limit      int    `json:"limit"`
+		Encoding   string `json:"encoding"`
+	}
+	a.File, a.Limit = "index.html", 64<<10
+	if err := json.Unmarshal(req.Params.Arguments, &a); err != nil {
+		return nil, err
+	}
+	parts := append([]string{a.ArtifactID, a.Revision}, strings.Split(a.File, "/")...)
+	for i, part := range parts {
+		if !validSegment(part) {
+			return nil, errors.New("invalid artifact ID, revision or relative file path")
+		}
+		parts[i] = url.PathEscape(part)
+	}
+	path := "/api/artifact-content/" + strings.Join(parts, "/")
+	get, err := b.request(ctx, http.MethodGet, path+"?source=1", nil)
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode != 201 {
-		return nil, fmt.Errorf("kamacu upload: HTTP %d: %s", resp.StatusCode, raw)
-	}
-	var result map[string]any
-	if err = json.Unmarshal(raw, &result); err != nil {
-		return nil, err
-	}
-	relative, ok := result["upload_url"].(string)
-	if !ok {
-		return nil, fmt.Errorf("missing upload_url")
-	}
-	result["upload_url"] = b.base + relative
-	raw, err = json.Marshal(result)
+	// Read one extra byte to distinguish an exact final page from a prefix.
+	get.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", a.Offset, a.Offset+a.Limit))
+	resp, err := b.send(get)
 	if err != nil {
 		return nil, err
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, nil
+	defer resp.Body.Close()
+	if err := b.checkStatus(resp); err != nil {
+		return nil, err
+	}
+	if resp.Header.Get("Content-Type") != "application/octet-stream" || a.Offset != 0 && resp.StatusCode != http.StatusPartialContent {
+		return nil, errors.New("artifact source ranges unavailable, check the Kamacu server version")
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(a.Limit)+1))
+	if err != nil {
+		return nil, err
+	}
+	result := fields{"file": a.File, "url": b.base + path, "offset": a.Offset}
+	if len(data) > a.Limit {
+		data = data[:a.Limit]
+		if a.Encoding != "base64" {
+			// Don't split a UTF-8 character at the page boundary.
+			for i := len(data) - 1; i >= max(0, len(data)-utf8.UTFMax); i-- {
+				if utf8.RuneStart(data[i]) {
+					if !utf8.FullRune(data[i:]) && utf8.Valid(data[:i]) {
+						data = data[:i]
+					}
+					break
+				}
+			}
+		}
+		result["next_offset"] = a.Offset + len(data)
+	}
+	if a.Encoding == "base64" || !utf8.Valid(data) {
+		result["encoding"], result["content"] = "base64", base64.StdEncoding.EncodeToString(data)
+	} else {
+		result["encoding"], result["content"] = "utf-8", string(data)
+	}
+	raw, err := json.Marshal(result)
+	return textResult(string(raw)), err
 }

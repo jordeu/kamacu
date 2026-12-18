@@ -307,11 +307,8 @@ func TestBridge_UpdateTask_NoFields_KamacuReturnsCurrentRow(t *testing.T) {
 	}
 }
 
-// TestBridge_MoveTask_HardcodedAfterIDNull (MCPTASK-05, D-06): the move_task
-// handler hardcodes after_id: nil in the body (the MCP tool exposes NO
-// after_id arg). The request goes to POST /api/tasks/{id}/move with a body
-// decoding to {"status":..., "after_id":null}.
-func TestBridge_MoveTask_HardcodedAfterIDNull(t *testing.T) {
+// Omission keeps the original top-of-column behavior.
+func TestBridge_MoveTask_DefaultAfterIDNull(t *testing.T) {
 	var (
 		gotPath   string
 		gotMethod string

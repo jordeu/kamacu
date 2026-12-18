@@ -1,7 +1,6 @@
 package mcp
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,212 +8,61 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// registerTaskTools registers context discovery and the six task resource MCP tools (D-07
-// per-resource split): list_tasks, get_task, create_task, update_task,
-// move_task, delete_task. Each tool is a thin HTTP-bridge handler that
-// builds a path and optional body, then delegates the response-handling
-// half to bridge.call (Plan 01's shared helper). MCPTASK-01..06.
-//
-// The API validates task values. The bridge checks only argument shapes
-// that cannot be represented in the HTTP request, such as an empty status array.
-//
-// The low-level Server.AddTool is used with an explicit map[string]any
-// InputSchema — NOT the typed generic mcp.AddTool[In, Out] helper (Phase
-// 06 lock; SDK v1.6.1's Tool.InputSchema field is `any`).
 func registerTaskTools(s *mcp.Server, b *bridge) {
-	s.AddTool(&mcp.Tool{
-		Name:        "list_project_context",
-		Description: "List selectable skills and memories for a project, including overridden versions and default inclusion.",
-		InputSchema: map[string]any{
-			"type":       "object",
-			"properties": map[string]any{"project_id": map[string]any{"type": "integer"}},
-			"required":   []string{"project_id"},
-		},
-	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		var args struct {
-			ProjectID int64 `json:"project_id"`
-		}
-		if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
-			return nil, err
-		}
-		return b.call(ctx, http.MethodGet, fmt.Sprintf("/api/projects/%d/context", args.ProjectID), nil)
-	})
-	// 1. list_tasks (MCPTASK-01).
-	s.AddTool(
-		&mcp.Tool{
-			Name:        "list_tasks",
-			Description: "List manual board tasks ordered by status, position, then id. Before creating a task, check for duplicates in one call with project_id, query (a distinctive phrase from the issue), and compact=true. Searches titles and descriptions across all statuses by default. Use limit and offset to page through matches.",
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"project_id": map[string]any{
-						"type":        "integer",
-						"description": "Optional project id. When supplied, lists tasks for that project via GET /api/projects/{id}/tasks. When omitted, lists all manual tasks across all projects via GET /api/tasks.",
-					},
-					"status": map[string]any{
-						"type": "array", "minItems": 1,
-						"items":       map[string]any{"type": "string", "enum": []string{"todo", "in_progress", "in_review", "done"}},
-						"description": "Include tasks with any of these statuses.",
-					},
-					"query":   map[string]any{"type": "string", "description": "Case-insensitive literal substring of the title or description."},
-					"compact": map[string]any{"type": "boolean", "description": "Return only id, project_id, title and status."},
-					"limit":   map[string]any{"type": "integer", "minimum": 1, "description": "Maximum number of matches to return."},
-					"offset":  map[string]any{"type": "integer", "minimum": 0, "description": "Number of matches to skip."},
-				},
-			},
-		},
-		func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return b.listTasks(ctx, req)
-		},
-	)
-
-	// 2. get_task (MCPTASK-02).
-	s.AddTool(
-		&mcp.Tool{
-			Name:        "get_task",
-			Description: "Fetch a single task by id. Returns the raw JSON object from GET /api/tasks/{id}. A missing/invalid task id surfaces Kamacu's 404 body verbatim.",
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"task_id": map[string]any{
-						"type":        "integer",
-						"description": "The task id.",
-					},
-				},
-				"required": []string{"task_id"},
-			},
-		},
-		func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return b.getTask(ctx, req)
-		},
-	)
-
-	// 3. create_task (MCPTASK-03).
-	s.AddTool(
-		&mcp.Tool{
-			Name:        "create_task",
-			Description: "Create a task at the top of To Do without starting its agent. Returns the task with its shared project_folder for a project started from scratch before its first commit, or its Git worktree_path and branch. Git provisioning can take up to 30 seconds. A failure is saved in worktree_error and the task is still created.",
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"context":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "IDs from list_project_context. Omit for defaults or pass [] for no context."},
-					"agent_id": map[string]any{"type": "integer", "description": "Optional agent override. Uses the project's configured default when omitted."},
-					"model":    map[string]any{"type": "string", "description": "Optional model ID from the selected agent configured list; empty uses the agent default."},
-					"project_id": map[string]any{
-						"type":        "integer",
-						"description": "The project id to create the task under.",
-					},
-					"title": map[string]any{
-						"type":        "string",
-						"description": "The task title (trimmed, must be non-empty).",
-					},
-					"description": map[string]any{
-						"type":        "string",
-						"description": "Optional task description (markdown).",
-					},
-				},
-				"required": []string{"project_id", "title"},
-			},
-		},
-		func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return b.createTask(ctx, req)
-		},
-	)
-
-	// 4. update_task (MCPTASK-04, D-03 flat optional args).
-	s.AddTool(
-		&mcp.Tool{
-			Name:        "update_task",
-			Description: "Partial-PATCH a task's editable fields (title and/or description). Returns the raw JSON object from PATCH /api/tasks/{id}. Only supplied fields are written; omitted fields are left untouched. Status and position changes go through move_task exclusively.",
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"task_id": map[string]any{
-						"type":        "integer",
-						"description": "The task id.",
-					},
-					"title": map[string]any{
-						"type":        "string",
-						"description": "Optional new title (trimmed, must be non-empty when supplied).",
-					},
-					"description": map[string]any{
-						"type":        "string",
-						"description": "Optional new description (clearing with an empty string is legal).",
-					},
-				},
-				"required": []string{"task_id"},
-			},
-		},
-		func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return b.updateTask(ctx, req)
-		},
-	)
-
-	// 5. move_task (MCPTASK-05, D-06 after_id: null — top of column).
-	s.AddTool(
-		&mcp.Tool{
-			Name:        "move_task",
-			Description: "Move a task to the top of a target status column. Returns the raw JSON object from POST /api/tasks/{id}/move. The task always lands at the TOP of the target column (the bridge sends after_id: null; Kamacu computes position via MIN(position) - 1.0). PR-review tasks (source != 'manual') are rejected by Kamacu with 409.",
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"task_id": map[string]any{
-						"type":        "integer",
-						"description": "The task id.",
-					},
-					"status": map[string]any{
-						"type":        "string",
-						"enum":        []string{"todo", "in_progress", "in_review", "done"},
-						"description": "Target column. The task lands at the TOP of the target column.",
-					},
-				},
-				"required": []string{"task_id", "status"},
-			},
-		},
-		func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return b.moveTask(ctx, req)
-		},
-	)
-
-	// 6. delete_task (MCPTASK-06).
-	s.AddTool(
-		&mcp.Tool{
-			Name:        "delete_task",
-			Description: "Hard-delete a task (204 on success, 404 if missing). Stops the task's sessions, including detached tmux terminals, and removes its clean linked worktree if there are no local-only commits. Branches, stashes, adopted directories and worktrees with unsaved or unverifiable work are kept.",
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"task_id": map[string]any{
-						"type":        "integer",
-						"description": "The task id.",
-					},
-				},
-				"required": []string{"task_id"},
-			},
-		},
-		func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return b.deleteTask(ctx, req)
-		},
-	)
+	taskID := integer(1, "Task ID.")
+	projectID := integer(1, "Project ID.")
+	status := enum("todo", "in_progress", "in_review", "done")
+	task := object(fields{"task_id": taskID}, "task_id")
+	b.tool(s, "list_project_context", readOnly, "List selectable skills and memories, including overridden versions and default inclusion.",
+		object(fields{"project_id": projectID}, "project_id"), b.endpoint("GET /api/projects/{project_id}/context"))
+	b.tool(s, "get_task_context", readOnly, "Inspect a task's selected context and availability. Each entry ID is generation/index.",
+		task, b.endpoint("GET /api/tasks/{task_id}/context"))
+	b.tool(s, "get_task_context_entry", readOnly, "Preview an available skill or memory. Split its ID from get_task_context at the slash. Check truncated.",
+		object(fields{"task_id": taskID, "generation": nonempty("First part of the entry ID."), "index": integer(0, "Second part of the entry ID.")}, "task_id", "generation", "index"),
+		b.endpoint("GET /api/tasks/{task_id}/context/{generation}/{index}"))
+	b.tool(s, "list_tasks", readOnly, "Search manual board tasks across statuses, ordered by status, position and ID. Check for duplicates with query and compact before creating. Page with limit and offset.",
+		object(fields{
+			"project_id": projectID, "workspace_id": integer(1, "Workspace filter. Omit with project_id."),
+			"status": array(status, 1), "query": str("Case-insensitive literal title or description substring."),
+			"compact": boolean("Only return ID, project ID, title and status."),
+			"limit":   integer(1, "Maximum matches."), "offset": integer(0, "Matches to skip."),
+		}), b.listTasks)
+	b.tool(s, "get_task", readOnly, "Read a task including its agent, model, worktree and PR associations.", task, b.getTask)
+	b.tool(s, "create_task", additive|openWorld, "Create a To Do task. Projects started from scratch use a shared project_folder until their first commit. New tasks then get a worktree_path. Check worktree_error. Use start_task_agent separately when asked.",
+		object(fields{
+			"project_id": projectID, "title": nonempty("Task title."), "description": str("Task details in Markdown."),
+			"agent_id": integer(1, "Override the project default."), "model": str("Configured model ID or empty for the agent default."),
+			"context": array(nonempty("ID from list_project_context. Omit context for defaults or pass [] for none."), 0),
+		}, "project_id", "title"), b.createTask)
+	b.tool(s, "update_task", destructive|idempotent, "Edit only supplied fields. For agent/model changes, pass current overrides from get_task as expected values to detect conflicts. Stop the agent first.",
+		object(fields{
+			"task_id": taskID, "title": nonempty("New title."), "description": str("Markdown, empty to clear."),
+			"recurrent": boolean("Create the next occurrence when this task reaches Done."),
+			"agent_id":  optionalID("Override agent or null to inherit."), "model": str("Model ID or empty for agent default."),
+			"expected_agent_id": optionalID("Previous override including null."), "expected_model": str("Previous model override."),
+		}, "task_id"), b.updateTask)
+	b.tool(s, "move_task", destructive, "Move or reorder a manual task. Moving a recurrent task to Done may create another task. Use expected_status to guard against a concurrent move.",
+		object(fields{"task_id": taskID, "status": status, "after_id": optionalID("Preceding task in the destination column. Omit or pass null for the top."), "expected_status": status}, "task_id", "status"), b.moveTask)
+	b.tool(s, "snooze_task", destructive, "Move an In Progress or In Review task to To Do until a future time.",
+		object(fields{"task_id": taskID, "until": nonempty("Future RFC 3339 timestamp with time zone.")}, "task_id", "until"), b.endpoint("POST /api/tasks/{task_id}/snooze"))
+	b.tool(s, "reactivate_task", destructive|idempotent, "Restore a snoozed task to its previous column now.", task, b.endpoint("POST /api/tasks/{task_id}/reactivate"))
+	b.tool(s, "delete_task", destructive, "Permanently delete a task and its artifacts, stop sessions and remove the clean linked worktree if safe. Branches and adopted directories are retained. Requires user approval.", task, b.deleteTask)
 }
 
-// listTasks is the body of the list_tasks tool handler (MCPTASK-01). It
-// calls GET /api/tasks (the unscoped manual-only list — D-01 from Plan 01)
-// when project_id is omitted, or GET /api/projects/{id}/tasks (the board
-// fetch) when project_id is supplied. The handler delegates the response-
-// handling half to bridge.call.
 func (b *bridge) listTasks(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var args struct {
-		ProjectID *int64   `json:"project_id"`
-		Status    []string `json:"status"`
-		Query     string   `json:"query"`
-		Compact   bool     `json:"compact"`
-		Limit     *int     `json:"limit"`
-		Offset    *int     `json:"offset"`
+		ProjectID   *int64   `json:"project_id"`
+		WorkspaceID *int64   `json:"workspace_id"`
+		Status      []string `json:"status"`
+		Query       string   `json:"query"`
+		Compact     bool     `json:"compact"`
+		Limit       *int     `json:"limit"`
+		Offset      *int     `json:"offset"`
 	}
 	// Only unmarshal when there are arguments — an empty/nil Arguments slice
 	// would error on json.Unmarshal, but the MCP SDK may deliver a request
@@ -234,6 +82,12 @@ func (b *bridge) listTasks(ctx context.Context, req *mcp.CallToolRequest) (*mcp.
 		return nil, errors.New("list_tasks: status must contain at least one value")
 	}
 	params := url.Values{}
+	if args.WorkspaceID != nil {
+		if args.ProjectID != nil {
+			return nil, errors.New("choose either project_id or workspace_id")
+		}
+		params.Set("workspace_id", strconv.FormatInt(*args.WorkspaceID, 10))
+	}
 	for _, status := range args.Status {
 		params.Add("status", status)
 	}
@@ -262,107 +116,35 @@ func (b *bridge) listTasks(ctx context.Context, req *mcp.CallToolRequest) (*mcp.
 	return result, err
 }
 
-// getTask is the body of the get_task tool handler (MCPTASK-02). It calls
-// GET /api/tasks/{id}. A missing/invalid task_id surfaces Kamacu's 404 body
-// verbatim through the D-05 wrap.
 func (b *bridge) getTask(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var args struct {
-		TaskID int64 `json:"task_id"`
-	}
-	if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
-		return nil, fmt.Errorf("get_task: invalid arguments: %w", err)
-	}
-	return b.call(ctx, http.MethodGet, fmt.Sprintf("/api/tasks/%d", args.TaskID), nil)
+	return b.endpoint("GET /api/tasks/{task_id}")(ctx, req)
 }
 
-// createTask saves the task without starting an agent. The API assigns its
-// shared project folder or provisions a worktree before returning.
 func (b *bridge) createTask(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var args struct {
-		Context     json.RawMessage `json:"context"`
-		AgentID     *int64          `json:"agent_id"`
-		Model       string          `json:"model"`
-		ProjectID   int64           `json:"project_id"`
-		Title       string          `json:"title"`
-		Description string          `json:"description"`
-	}
-	if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
-		return nil, fmt.Errorf("create_task: invalid arguments: %w", err)
-	}
-	payload := map[string]any{"title": args.Title, "description": args.Description}
-	if args.Context != nil {
-		payload["context"] = args.Context
-	}
-	if args.AgentID != nil {
-		payload["agent_id"] = *args.AgentID
-	}
-	if args.Model != "" {
-		payload["model"] = args.Model
-	}
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return nil, fmt.Errorf("create_task: marshal body: %w", err)
-	}
-	return b.call(ctx, http.MethodPost, fmt.Sprintf("/api/projects/%d/tasks", args.ProjectID), bytes.NewReader(body))
+	return b.withTimeout(time.Minute).endpoint("POST /api/projects/{project_id}/tasks", func(a arguments) error {
+		if _, ok := a["description"]; !ok {
+			a["description"] = ""
+		}
+		if a["model"] == "" {
+			delete(a, "model")
+		}
+		return nil
+	})(ctx, req)
 }
 
-// updateTask is the body of the update_task tool handler (MCPTASK-04,
-// D-03 flat optional args). It PATCHes only the supplied fields to
-// /api/tasks/{id} — pointer fields distinguish nil (omitted) from "" (clear).
-// Kamacu's partial-PATCH leaves omitted keys untouched; an empty body returns
-// the current row without error.
 func (b *bridge) updateTask(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var args struct {
-		TaskID      int64   `json:"task_id"`
-		Title       *string `json:"title"`
-		Description *string `json:"description"`
-	}
-	if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
-		return nil, fmt.Errorf("update_task: invalid arguments: %w", err)
-	}
-	body := map[string]any{}
-	if args.Title != nil {
-		body["title"] = *args.Title
-	}
-	if args.Description != nil {
-		body["description"] = *args.Description
-	}
-	jsonBody, err := json.Marshal(body)
-	if err != nil {
-		return nil, fmt.Errorf("update_task: marshal body: %w", err)
-	}
-	return b.call(ctx, http.MethodPatch, fmt.Sprintf("/api/tasks/%d", args.TaskID), bytes.NewReader(jsonBody))
+	return b.endpoint("PATCH /api/tasks/{task_id}")(ctx, req)
 }
 
-// moveTask is the body of the move_task tool handler (MCPTASK-05,
-// D-06 after_id: null — top of column). It POSTs {status, after_id: null} to
-// /api/tasks/{id}/move. The MCP tool exposes NO after_id arg (the bridge
-// hardcodes it); Kamacu's handler computes the new position via
-// MIN(position) - 1.0 for null after_id (top of the target column).
 func (b *bridge) moveTask(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var args struct {
-		TaskID int64  `json:"task_id"`
-		Status string `json:"status"`
-	}
-	if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
-		return nil, fmt.Errorf("move_task: invalid arguments: %w", err)
-	}
-	body, err := json.Marshal(map[string]any{"status": args.Status, "after_id": nil})
-	if err != nil {
-		return nil, fmt.Errorf("move_task: marshal body: %w", err)
-	}
-	return b.call(ctx, http.MethodPost, fmt.Sprintf("/api/tasks/%d/move", args.TaskID), bytes.NewReader(body))
+	return b.endpoint("POST /api/tasks/{task_id}/move", func(a arguments) error {
+		if _, ok := a["after_id"]; !ok {
+			a["after_id"] = nil
+		}
+		return nil
+	})(ctx, req)
 }
 
-// deleteTask is the body of the delete_task tool handler (MCPTASK-06). It
-// DELETEs /api/tasks/{id}. The existing gated cleanup (stop sessions, kill
-// tmux, delete row) runs unchanged through the bridge.
 func (b *bridge) deleteTask(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	var args struct {
-		TaskID int64 `json:"task_id"`
-	}
-	if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
-		return nil, fmt.Errorf("delete_task: invalid arguments: %w", err)
-	}
-	return b.call(ctx, http.MethodDelete, fmt.Sprintf("/api/tasks/%d", args.TaskID), nil)
+	return b.withTimeout(75*time.Second).endpoint("DELETE /api/tasks/{task_id}")(ctx, req)
 }

@@ -1,0 +1,165 @@
+# tool method URI [arguments [expected-body]]
+# "=" forwards the whole input. Omitted expected-body means no payload.
+list_workspaces GET /api/workspaces
+create_workspace POST /api/workspaces {"name":"North"} =
+update_workspace PATCH /api/workspaces/1 {"workspace_id":1,"name":"South","default_agent_id":null} {"name":"South","default_agent_id":null}
+delete_workspace DELETE /api/workspaces/1 {"workspace_id":1}
+move_project_to_workspace PATCH /api/projects/2 {"workspace_id":1,"project_id":2} {"workspace_id":1}
+list_projects GET /api/projects?workspace_id=1 {"workspace_id":1}
+get_project GET /api/projects/2 {"project_id":2}
+get_project_github_origin GET /api/projects/2/github-origin {"project_id":2}
+create_project POST /api/projects {"repo_path":"/tmp/local","agent_id":null} {"name":"","repo_path":"/tmp/local","repo":"","agent_id":null}
+create_project POST /api/projects {"name":"Prototype"} {"name":"Prototype","repo_path":"","repo":""}
+update_project PATCH /api/projects/2 {"project_id":2,"agent_id":null,"github_repo":"","pinned":false} {"agent_id":null,"github_repo":"","pinned":false}
+delete_project DELETE /api/projects/2 {"project_id":2,"force":true} {"force":true}
+
+list_project_context GET /api/projects/2/context {"project_id":2}
+get_task_context GET /api/tasks/3/context {"task_id":3}
+get_task_context_entry GET /api/tasks/3/context/gen/0 {"task_id":3,"generation":"gen","index":0}
+list_tasks GET /api/tasks?compact=true&limit=2&offset=2&query=Go%26JS&status=todo&status=in_review&workspace_id=1 {"workspace_id":1,"compact":true,"status":["todo","in_review"],"query":"Go&JS","limit":2,"offset":2}
+list_tasks GET /api/projects/2/tasks {"project_id":2}
+get_task GET /api/tasks/3 {"task_id":3}
+create_task POST /api/projects/2/tasks {"project_id":2,"title":"Fix","context":[],"agent_id":4,"model":"mini"} {"title":"Fix","description":"","context":[],"agent_id":4,"model":"mini"}
+update_task PATCH /api/tasks/3 {"task_id":3,"agent_id":null,"model":"","expected_agent_id":4,"expected_model":"mini","recurrent":false} {"agent_id":null,"model":"","expected_agent_id":4,"expected_model":"mini","recurrent":false}
+move_task POST /api/tasks/3/move {"task_id":3,"status":"in_progress","after_id":5,"expected_status":"todo"} {"status":"in_progress","after_id":5,"expected_status":"todo"}
+snooze_task POST /api/tasks/3/snooze {"task_id":3,"until":"2099-01-01T10:00:00Z"} {"until":"2099-01-01T10:00:00Z"}
+reactivate_task POST /api/tasks/3/reactivate {"task_id":3}
+delete_task DELETE /api/tasks/3 {"task_id":3}
+
+get_task_worktree GET /api/tasks/3/worktree {"task_id":3}
+create_task_worktree POST /api/tasks/3/worktree {"task_id":3}
+remove_task_worktree DELETE /api/tasks/3/worktree {"task_id":3,"stop_sessions":true,"force":false} {"stop_sessions":true,"force":false}
+list_worktrees GET /api/worktrees
+remove_worktree POST /api/worktrees/remove {"repo":"repo","path":"wt","task_id":0,"force":true} =
+clear_worktree_pointer POST /api/worktrees/clear-pointer {"task_id":3} =
+preview_worktree_cleanup POST /api/worktrees/clean-eligible?dry_run=1 {"include_dirty":true} =
+clean_eligible_worktrees POST /api/worktrees/clean-eligible?stream=1 {"include_unpushed":false,"targets":[{"repo":"repo","path":"wt","task_id":0,"reason":"orphaned"}]} =
+get_task_diff GET /api/tasks/3/diff?limit=1&offset=0&path=src%2Fa&summary=1 {"task_id":3,"path":"src/a","summary":true,"limit":1,"offset":0}
+get_diff_content GET /api/tasks/3/diff/content?base=main&mergeBase=abcd&path=src%2Fa&version=v {"task_id":3,"path":"src/a","version":"v","base":"main","merge_base":"abcd"}
+set_diff_viewed PUT /api/tasks/3/diff/viewed {"task_id":3,"path":"src/a","hash":"h","viewed":false} {"path":"src/a","hash":"h","viewed":false}
+send_diff_feedback POST /api/tasks/3/diff/feedback {"task_id":3,"session_id":"s","base":"main","merge_base":"abcd","message":"Fix","notes":[{"path":"src/a","side":"file","intent":"change","version":"v","text":"Fix"}]} {"sessionId":"s","base":"main","mergeBase":"abcd","message":"Fix","notes":[{"path":"src/a","side":"file","intent":"change","version":"v","text":"Fix"}]}
+
+list_sessions GET /api/sessions?scope=global {"scope":"global","include_orphaned":true}
+wait_for_session_change GET /api/sessions/events {"duration_seconds":3}
+get_session GET /api/sessions/s {"session_id":"s"}
+get_session_output GET /api/sessions/s/output?bytes=128 {"session_id":"s","bytes":128,"encoding":"utf-8"}
+subscribe_session_output GET /api/sessions/s/subscribe?duration_seconds=2&include_history=true {"session_id":"s","duration_seconds":2,"include_history":true,"encoding":"utf-8"}
+start_task_agent POST /api/sessions {"task_id":3,"send_description":true} {"task_id":3,"kind":"agent","resume":false,"send_description":true}
+start_global_agent POST /api/sessions {"resume":true} {"scope":"global","kind":"agent","resume":true}
+start_shell POST /api/sessions {"scope":"global","reattach_tmux_name":"shell"} =
+rename_session PATCH /api/sessions/s {"session_id":"s","label":"build"} {"label":"build"}
+stop_session POST /api/sessions/s/stop {"session_id":"s"}
+delete_session DELETE /api/sessions/s {"session_id":"s"}
+send_session_message POST /api/sessions/s/input {"session_id":"s","message":"hello"} {"message":"hello"}
+send_session_keys POST /api/sessions/s/keys {"session_id":"s","keys":"a\r"} {"keys":"a\r"}
+resize_session POST /api/sessions/s/resize {"session_id":"s","rows":36,"cols":110,"force_redraw":true} {"rows":36,"cols":110,"force_redraw":true}
+get_user_activity GET /api/presence
+get_setup_status GET /api/setup
+list_recent_sessions GET /api/session-import?days=5&limit=50&offset=2 {"days":5,"offset":2}
+import_session POST /api/session-import {"engine":"codex","session_id":"abc","task_id":3,"expected_cwd":"/repo","expected_branch":""} {"task_id":3,"sessions":[{"engine":"codex","session_id":"abc","expected_cwd":"/repo","expected_branch":""}]}
+import_sessions POST /api/session-import {"complete_setup":true,"default_engine":"claude","sessions":[]} =
+get_pending_check GET /api/pending
+preview_pending_check POST /api/pending/preview {"scope":"project","project_id":2,"statuses":["in_progress"],"terminal_states":["closed"]} =
+start_pending_check POST /api/pending {"scope":"anywhere","statuses":["in_review"],"terminal_states":["active"]} =
+cancel_pending_check POST /api/pending/cancel {"id":"job"} =
+
+get_github_status GET /api/github/status?check=1 {"check":true}
+list_issues GET /api/projects/2/issues?assigned_to_me=true&include_closed=false&page=2&q=Go%26JS {"project_id":2,"q":"Go&JS","include_closed":false,"assigned_to_me":true,"page":2}
+get_issue GET /api/projects/2/issues/8 {"project_id":2,"issue_number":8}
+import_issue POST /api/projects/2/issues/8/import {"project_id":2,"issue_number":8}
+list_pending_reviews GET /api/projects/2/pull-requests?refresh=1 {"project_id":2,"refresh":true}
+list_recently_reviewed GET /api/projects/2/pull-requests?include_hidden=1 {"project_id":2,"include_hidden":true}
+list_pull_requests GET /api/projects/2/pull-requests?scope=open {"project_id":2,"scope":"open"}
+get_pull_request GET /api/projects/2/pull-requests/5 {"project_id":2,"pr_number":5}
+set_pr_visibility PUT /api/projects/2/pull-requests/5/visibility {"project_id":2,"pr_number":5,"hidden":false} {"hidden":false}
+get_pr_status GET /api/projects/2/pull-requests/5/status {"project_id":2,"pr_number":5}
+list_task_pr_statuses GET /api/projects/2/task-pr-statuses?active=1&refresh=1 {"project_id":2,"active":true,"refresh":true}
+refresh_task_pr_status POST /api/projects/2/task-pr-statuses/refresh {"project_id":2,"repository":"a/b","number":5} {"repository":"a/b","number":5}
+open_review POST /api/projects/2/pull-requests/5/review {"project_id":2,"pr_number":5}
+post_pr_review POST /api/projects/2/pull-requests/5/reviews {"project_id":2,"pr_number":5,"verdict":"comment","body":"Feedback","inline_comments":[{"line":3,"path":"a","body":"Note"}]} {"verdict":"comment","body":"Feedback","inline_comments":[{"line":3,"path":"a","body":"Note"}]}
+get_pr_context GET /api/pr-context?number=5&repository=a%2Fb {"repository":"a/b","number":5}
+get_task_pr_context GET /api/tasks/3/pr-context {"task_id":3}
+set_task_pr_link PUT /api/tasks/3/pr-links {"task_id":3,"repository":"a/b","number":5,"role":"implementation","evidence":"link"} {"repository":"a/b","number":5,"role":"implementation","evidence":"link"}
+get_activity GET /api/activity?scope=workspace%3A1&window=month {"scope":"workspace:1","window":"month"}
+
+list_artifacts GET /api/tasks/0/artifacts {"task_id":0}
+begin_artifact_upload POST /api/tasks/0/artifact-uploads {"task_id":0,"title":"Report","filename":"index.html","size_bytes":10} {"title":"Report","filename":"index.html","size_bytes":10}
+begin_artifact_replacement POST /api/tasks/3/artifacts/a/uploads {"task_id":3,"artifact_id":"a","filename":"index.html","size_bytes":10} {"title":"","filename":"index.html","size_bytes":10}
+finalize_artifact_upload POST /api/tasks/0/artifact-uploads/u/finalize {"task_id":0,"upload_id":"u"}
+publish_artifact POST /api/tasks/0/artifact-uploads {"task_id":0,"title":"Report","html":"<p>é</p>"} {"title":"Report","filename":"index.html","size_bytes":9}
+get_artifact_content GET /api/artifact-content/a/rev/assets/test%20file.js?source=1 {"artifact_id":"a","revision":"rev","file":"assets/test\u0020file.js","limit":40}
+rename_artifact PATCH /api/tasks/3/artifacts/a {"task_id":3,"artifact_id":"a","title":"New"} {"title":"New"}
+delete_artifact DELETE /api/tasks/3/artifacts/a {"task_id":3,"artifact_id":"a"}
+
+list_inbox GET /api/inbox?offset=10&order=oldest&view=snoozed {"offset":10,"view":"snoozed","order":"oldest"}
+get_inbox_message GET /api/inbox/q {"question_id":"q"}
+get_inbox_history GET /api/inbox/q/history?offset=10 {"question_id":"q","offset":10}
+get_inbox_catch_up GET /api/inbox/catch-up?limit=1&offset=2 {"limit":1,"offset":2}
+list_task_completions GET /api/inbox/tasks/0/completions {"task_id":0}
+answer_inbox_message POST /api/inbox/q/answer {"question_id":"q","revision":2,"option_id":"o"} {"revision":2,"option_id":"o"}
+dismiss_inbox_message POST /api/inbox/q/dismiss {"question_id":"q","revision":2} {"revision":2}
+requeue_inbox_message POST /api/inbox/q/requeue {"question_id":"q","revision":2} {"revision":2}
+snooze_inbox_message POST /api/inbox/q/snooze {"question_id":"q","revision":2,"until":null} {"revision":2,"until":null}
+list_feedback POST /api/agent-feedback/list {"offset":10} =
+ask_feedback POST /api/agent-feedback/ask {"request_key":"k","abstract":"A","summary":"Summary","context":"Details","question":"Which?"} =
+report_completion POST /api/agent-feedback/complete {"request_key":"k","abstract":"A","summary":"Summary","context":"Details"} =
+resolve_feedback POST /api/agent-feedback/resolve {"question_id":"q","revision":2,"answer":"yes"} =
+reopen_feedback POST /api/agent-feedback/reopen {"question_id":"q","revision":2,"user_requested":true} =
+acknowledge_feedback POST /api/agent-feedback/acknowledge {"question_id":"q","revision":2} =
+
+list_notifications GET /api/notifications?offset=2&status=archived {"status":"archived","offset":2}
+get_notification_status GET /api/notifications/status
+process_notifications POST /api/notifications/process
+update_notification PATCH /api/notifications/4 {"event_id":4,"status":"pending"} {"status":"pending"}
+continue_notification POST /api/notifications/messages/q/continue {"question_id":"q"}
+get_notification_action GET /api/notifications/actions/action {"action_id":"action"}
+get_notification_batch GET /api/notifications/batches/b?input=1 {"batch_id":"b","input":true}
+preview_notification_repair GET /api/notifications/repair
+repair_notifications POST /api/notifications/repair {"items":[{"event_id":1,"batch_id":"b","revision":2}]} =
+list_notification_sources GET /api/notifications/sources
+create_notification_source POST /api/notifications/sources {"name":"repo"} {"name":"repo","provider":"github","config":{}}
+update_notification_source PATCH /api/notifications/sources/source {"source_id":"source","enabled":false} {"enabled":false}
+delete_notification_source DELETE /api/notifications/sources/source {"source_id":"source"}
+
+get_automation_activity GET /api/automations/activity?offset=5&project_id=2 {"project_id":2,"offset":5}
+get_inbox_agent_config GET /api/inbox-agent/config
+update_inbox_agent_config PUT /api/inbox-agent/config {"profile_id":null,"revision":0,"context_bytes":64000,"output_tokens":2048,"timeout_seconds":30,"replies_paused":true,"snooze_review_paused":false,"rules":[{"text":"Ask","enabled":true,"project_id":0}]} =
+test_inbox_agent POST /api/inbox-agent/config/test
+preview_inbox_rules POST /api/inbox-agent/preview {"project_id":2,"rules":[{"text":"Ask","enabled":true}]} =
+recheck_inbox_message POST /api/inbox-agent/preview {"question_id":"q","revision":1} =
+get_inbox_agent_usage GET /api/inbox-agent/usage
+get_notification_config GET /api/notifications/config
+update_notification_config PUT /api/notifications/config {"profile_id":2,"revision":3,"context_bytes":64000,"output_tokens":2048,"timeout_seconds":900,"max_reads":0} =
+test_notification_model POST /api/notifications/config/test
+get_notification_usage GET /api/notifications/usage
+list_notification_rules GET /api/notifications/rules?limit=1 {"limit":1}
+get_notification_rules GET /api/notifications/rules/r {"rule_set_id":"r"}
+save_notification_rules PUT /api/notifications/rules {"base_revision":3,"rules":[]} {"base_revision":3,"rules":[],"future_only":true}
+suggest_notification_rules POST /api/notifications/rules/improvements {"base_revision":3,"question_id":"q","kind":"wrong_task","instructions":"Clarify"} =
+preview_notification_rules POST /api/notifications/rules/previews {"rule_set_id":"r","event_ids":[1],"project_id":0,"rules":[]} =
+get_notification_rule_preview GET /api/notifications/rules/previews/p {"preview_id":"p"}
+
+get_health GET /api/healthz
+get_settings GET /api/settings
+set_setting PUT /api/settings/shell {"key":"shell","value":"/bin/bash"} {"value":"/bin/bash"}
+get_global GET /api/global
+update_global PUT /api/global {"root_path":"/tmp/local","agent_id":4} =
+list_integrations GET /api/integrations
+manage_integration POST /api/integrations/codex/repair {"engine":"codex","action":"repair"}
+get_usage GET /api/usage?refresh=1 {"refresh":true}
+get_telegram GET /api/telegram
+configure_telegram PUT /api/telegram {"action":"enable"} {"action":"enable","token":"bot-secret"}
+get_update_status GET /api/update
+install_update POST /api/update {"version":"1.0.0"} =
+list_agents GET /api/agents
+list_agent_statuses GET /api/agents/status
+create_agent POST /api/agents {"name":"MyAgent","command":"tool","models":["m"],"model_argument":"--model","model_discovery_command":"discover"} =
+update_agent PATCH /api/agents/4 {"agent_id":4,"models":[],"extra_params":"","engine":"custom"} {"models":[],"extra_params":"","engine":"custom"}
+delete_agent DELETE /api/agents/4 {"agent_id":4}
+set_default_agent POST /api/agents/4/default {"agent_id":4}
+discover_agent_models POST /api/agents/discover-models {"engine":"custom","model_discovery_command":"discover"} =
+get_monitor GET /api/monitor
+save_monitor_profile POST /api/monitor/profiles {"name":"Local","backend":"codex_cli","id":1,"revision":4,"executable":"codex"} =
+test_monitor_profile POST /api/monitor/test {"name":"Provider","backend":"openai_compatible","endpoint":"https://example.test","credential_env":"EXAMPLE_KEY","model":"small"} =
+delete_monitor_profile DELETE /api/monitor/profiles/2 {"profile_id":2}
+set_monitor_selection PUT /api/monitor/selection {"workspace_id":1,"profile_id":null} =

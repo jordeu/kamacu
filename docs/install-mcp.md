@@ -17,16 +17,16 @@ You are the intended executor of that line: carry out steps 1–5 below.
 
 ## 1. What you are installing
 
-`kamacu mcp serve` is a stdio MCP server that bridges to the JSON API of the
-running Kamacu app, giving you ~30 tools to drive Kamacu boards programmatically
-(`list_projects`, `create_task`, `move_task`, `start_task_agent`,
-`post_pr_review`, …).
+`kamacu mcp serve` is a stdio MCP server that calls the running Kamacu app.
+The [tool guide](mcp.md) maps UI actions to tools and covers the read-only and
+allowlist options. The default installation grants the full catalog, including
+terminal input, Inbox decisions, file deletion and host configuration.
+Use a trusted client with confirmation for sensitive actions.
 
-**Hard prerequisite: the Kamacu app must already be running and reachable**
-(someone started `kamacu serve`). It normally runs on this machine; remote
-agents can use a trusted tunnel and set `KAMACU_HOOK_BASE` to their reachable
-base URL. No shared filesystem is needed. The MCP server is only a bridge —
-without the app it starts fine but every tool call fails (see step 4).
+**The Kamacu app must be running and reachable.** The app normally runs on this
+machine. Remote agents can use a trusted tunnel with `KAMACU_HOOK_BASE` set to
+their reachable base URL. No shared filesystem is needed. A successful stdio
+handshake alone tells you nothing about app connectivity.
 
 ## 2. Preflight — run these first
 
@@ -66,19 +66,14 @@ do not expand `~` or `$HOME` — always write the fully resolved absolute path.*
 
 ### 2.3 Environment variables — usually none needed
 
-Agents spawned *inside* Kamacu receive `KAMACU_HOOK_BASE` and
-`KAMACU_HOOK_TOKEN` injected. You, installing from a plain terminal, need
-**neither**:
-
-- `KAMACU_HOOK_BASE` defaults to `http://127.0.0.1:7333`, which is where the
-  app listens by default. Set it only if the user started the app with a
-  non-default `--addr`.
-- `KAMACU_HOOK_TOKEN` is required for HTML artifact upload control and the
-  presence snapshot and inbox feedback. Built-in agents started by Kamacu receive it automatically. An
-  externally configured agent needs the current instance token through its
-  trusted environment configuration to use these tools. Existing project,
-  task, workspace, session, and review tools do not require it. The app still
-  binds to loopback by default; this does not enable public remote access.
+- `KAMACU_HOOK_BASE` defaults to `http://127.0.0.1:7333`. Set it for a
+  non-default address. Use a URL without credentials, query or fragment.
+- `KAMACU_HOOK_TOKEN` is required for artifact upload control, artifact source
+  reads, presence snapshots and legacy feedback. Built-in agents started by
+  Kamacu receive it automatically. For an external client, supply the current
+  token through a trusted environment only if these operations are needed.
+- Initial Telegram setup can read `KAMACU_TELEGRAM_BOT_TOKEN` from the MCP
+  process. Keep it out of tool arguments and remove it after setup.
 
 ## 3. Enable the agent integration
 
@@ -101,8 +96,10 @@ repair, removal, update behavior, and client configuration paths, see
 
 ### Manual MCP registration
 
-Use the following instructions for another MCP client or a manually maintained
-configuration. Pick your client.
+For a restricted client, append `--read-only` or a comma-separated selection
+such as `--tools=list_projects,list_tasks,get_task` to the server command
+in a manual registration. Combining both options rejects any requested write
+tool. See [access options](mcp.md#choose-the-access-you-need) for examples.
 
 ### Before you add: check for an existing kamacu entry
 
@@ -199,27 +196,44 @@ object only if the app runs on a non-default port.
 
 ## 4. Verify the install — run this yourself
 
-A client's "connected" badge only proves the stdio handshake; it does NOT
-prove the bridge reaches the app (the handshake succeeds even with the app
-down). Call a real tool over stdio:
+Call a real read-only tool over stdio. The example uses Python 3 to exchange
+newline-delimited JSON-RPC messages and checks both the current MCP discovery
+flow and connectivity to the Kamacu app. Use the same base URL as the client.
 
 ```sh
-KAMACU_BIN=<KAMACU_BIN> sh -c '
-( echo "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"install-check\",\"version\":\"0\"}}}"
-  echo "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"
-  echo "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"list_projects\",\"arguments\":{}}}"
-  # hold stdin open (bounded ~15s) so the server can finish replying
-  for i in $(seq 1 150); do sleep 0.1; done
-) | "$KAMACU_BIN" mcp serve 2>/dev/null | grep -m1 "\"id\":2"'
+KAMACU_BIN="<KAMACU_BIN>" python3 - <<'CHECK'
+import json, os, subprocess
+
+meta = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientInfo": {"name": "install-check", "version": "1"},
+    "io.modelcontextprotocol/clientCapabilities": {},
+}
+with subprocess.Popen(
+    [os.environ["KAMACU_BIN"], "mcp", "serve", "--read-only"],
+    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+) as server:
+    def call(i, method, **params):
+        request = {"jsonrpc": "2.0", "id": i, "method": method,
+                   "params": {"_meta": meta, **params}}
+        print(json.dumps(request), file=server.stdin, flush=True)
+        response = json.loads(server.stdout.readline())
+        if "error" in response:
+            raise SystemExit(response["error"])
+        return response["result"]
+
+    print(call(1, "server/discover")["supportedVersions"])
+    health = call(2, "tools/call", name="get_health", arguments={})
+    if health.get("isError"):
+        raise SystemExit(health["content"][0]["text"])
+    print(health["structuredContent"])
+CHECK
 ```
 
-The reader returns as soon as the tool response arrives, not after a fixed
-delay. **Success**: the printed line is a JSON-RPC `result` whose
-`content[0].text` is a JSON array of projects (possibly `[]`).
-**Failure — app down**: the printed line is
-`"error":{"code":0,"message":"kamacu bridge: Get \"http://127.0.0.1:7333/api/projects\": dial tcp 127.0.0.1:7333: connect: connection refused"}` — start the app (see
-troubleshooting). **Nothing printed at all** means the server process itself
-did not answer — re-check the binary path from step 2.2.
+Expect a list of supported protocol versions followed by the app's status
+and version. A tool error containing `connection refused` means the bridge
+could not connect to the app. Older MCP clients can still use `initialize`
+and `notifications/initialized`.
 
 Then confirm your client sees it (`claude mcp list` / `opencode mcp list` /
 your client's equivalent), and report both results to the user.
@@ -238,20 +252,20 @@ your client's equivalent), and report both results to the user.
 ## Feedback inbox
 
 Task agents also receive `KAMACU_TASK_ID` and `KAMACU_SESSION_ID`. Keep these
-inherited from the launching process; do not hard-code them in MCP configuration.
-If your client filters subprocess environment variables, allow all four
-`KAMACU_*` names listed above. Restart existing task agents after upgrading so
-they receive the task identity. See [the inbox protocol](inbox.md) for question
-creation, polling, reporting terminal answers, and recovery.
+inherited from the launcher. New questions and completions are detected from
+terminal output. The [Inbox guide](inbox.md) covers user replies and recovery.
+Use the separate [user-side tools](mcp.md#inbox-notifications-and-automations)
+only for the user's explicit decisions.
 
 ## HTML artifacts
 
-Artifacts are interactive previews attached to project tasks. Each appears as a
-named tab after Diff. Users can double-click a tab title to rename it or use its
-remove control. Agents can create, list, and replace content; replacements keep
-the artifact ID and any user-edited title.
+Artifacts are interactive previews attached to a task or Scratchpad
+(`task_id: 0`). For self-contained HTML up to 1 MiB, use `publish_artifact`
+with `task_id`, `html` and either `title` for creation or `artifact_id` for
+replacement. Use `get_artifact_content` to read source files in bounded pages,
+`rename_artifact` to change the title, or `delete_artifact` to remove a preview.
 
-Package one of:
+For larger uploads and multi-file bundles, choose one of the following formats.
 
 - A `.html` file containing its CSS, JavaScript, and images inline.
 - A `.tar.gz` containing `index.html` at the root plus local supporting files.

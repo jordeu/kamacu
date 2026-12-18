@@ -64,9 +64,17 @@ func (c *NotificationClient) Call(ctx context.Context, name string, args json.Ra
 	if !available {
 		return "", errors.New("unknown Kamacu MCP tool")
 	}
-	var arguments map[string]any
+	var arguments map[string]json.RawMessage
 	if err := json.Unmarshal(args, &arguments); err != nil {
 		return "", err
+	}
+	// Always decode and budget terminal bytes here, even if the caller
+	// requested UTF-8. Leave invalid options for the MCP schema validator.
+	if name == "get_session_output" || name == "subscribe_session_output" {
+		var encoding string
+		if json.Unmarshal(arguments["encoding"], &encoding) == nil && encoding == "utf-8" {
+			delete(arguments, "encoding")
+		}
 	}
 	result, err := c.client.CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: arguments})
 	if err != nil {

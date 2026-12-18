@@ -346,7 +346,7 @@ func (h *inboxHandlers) pendingCompletions(w http.ResponseWriter, r *http.Reques
 		inboxError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeArrayPage(w, r, items)
 }
 
 func (h *inboxHandlers) catchUp(w http.ResponseWriter, r *http.Request) {
@@ -355,7 +355,7 @@ func (h *inboxHandlers) catchUp(w http.ResponseWriter, r *http.Request) {
 		inboxError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeArrayPage(w, r, items)
 }
 func (h *inboxHandlers) history(w http.ResponseWriter, r *http.Request) {
 	offset := 0

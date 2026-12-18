@@ -79,8 +79,8 @@ func TestFeedbackToolIdentityAndTransport(t *testing.T) {
 		t.Fatal(path)
 	}
 	b.taskID = -1
-	_, err = cs.CallTool(ctx, &sdk.CallToolParams{Name: "list_feedback", Arguments: map[string]any{}})
-	if err == nil || !strings.Contains(err.Error(), "KAMACU_TASK_ID") {
+	r, err = cs.CallTool(ctx, &sdk.CallToolParams{Name: "list_feedback", Arguments: map[string]any{}})
+	if err != nil || !r.IsError || !strings.Contains(r.Content[0].(*sdk.TextContent).Text, "KAMACU_TASK_ID") {
 		t.Fatalf("missing identity: %v", err)
 	}
 }

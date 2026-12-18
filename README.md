@@ -51,7 +51,8 @@ The steps and screenshots below show the [current source build](docs/operations.
 | Reply from a phone, snooze a question or catch up on completions | [Inbox](docs/tour.md#answer-a-question) |
 | Turn repeated decisions into rules | [Automations](docs/tour.md#handle-repeated-decisions) |
 | Pick agent models, reuse prompts or free disk space | [Settings](docs/settings.md) |
-| Give agents project instructions, skills and MCP tools | [Agent integration](docs/agent-integration.md) |
+| Give agents project instructions and skills | [Agent integration](docs/agent-integration.md) |
+| Use Kamacu from an MCP client and restrict its access | [MCP tool guide](docs/mcp.md) |
 
 ## Where your work lives
 
