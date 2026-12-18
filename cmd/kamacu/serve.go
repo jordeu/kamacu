@@ -188,13 +188,6 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 		slog.Error("backfilling agents", "error", err)
 		return subcommands.ExitFailure
 	}
-	// M001 gate follow-up: relocate the legacy agent_extra_params global setting
-	// onto the Claude agent row (one-shot, idempotent). Runs after BackfillAgents
-	// (the seed row must exist). A no-op once the seed carries a value.
-	if err := api.BackfillAgentExtraParams(db); err != nil {
-		slog.Error("backfilling agent extra params", "error", err)
-		return subcommands.ExitFailure
-	}
 	// M002 (opencode built-in agent engine): guarantee a second non-deletable
 	// system agent row for opencode exists (engine='opencode', is_system=1,
 	// is_default=0). Mirrors BackfillAgents; migration 00015 normally creates it,
