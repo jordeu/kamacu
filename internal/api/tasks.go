@@ -207,7 +207,9 @@ func provisionWorktree(ctx context.Context, db *sql.DB, wt *worktree.Service, ta
 		if subErr := wt.EnsureSubmodules(wctx, path); subErr != nil {
 			slog.Warn("submodule init failed; worktree still usable", "path", path, "error", subErr)
 		}
-		if _, dbErr := db.ExecContext(ctx,
+		// Once Git has created the checkout, a disconnected HTTP client must
+		// not leave a registered worktree without its task link.
+		if _, dbErr := db.ExecContext(context.WithoutCancel(ctx),
 			`UPDATE tasks SET branch = ?, worktree_path = ?, worktree_error = NULL WHERE id = ? AND adopted_root IS NULL`,
 			branch, path, taskID); dbErr != nil {
 			slog.Error("recording worktree on task", "task", taskID, "error", dbErr)
@@ -463,6 +465,10 @@ func (h *taskHandlers) create(w http.ResponseWriter, r *http.Request) {
 	// GIT-01: provision synchronously (30s cap). ALWAYS 201 with the task —
 	// git problems never block idea capture; failures land in worktree_error
 	// for the task view's Retry affordance (D-25).
+	if h.mgr != nil {
+		unlock := h.mgr.LockTaskLifecycle(t.ID)
+		defer unlock()
+	}
 	branch, path, provErr := provisionWorktree(r.Context(), h.db, h.wt, t.ID, t.Title, repoPath, managedInt != 0)
 	if provErr != nil {
 		msg := provErr.Error()
@@ -672,6 +678,12 @@ func (h *taskHandlers) move(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Serialize reopening a Done task with session expiry and worktree
+	// removal. Acquire before the transaction, like agent launches.
+	if h.mgr != nil {
+		unlock := h.mgr.LockTaskLifecycle(id)
+		defer unlock()
+	}
 	ctx := r.Context()
 	tx, err := h.db.BeginTx(ctx, nil) // DSN _txlock=immediate → write lock up front
 	if err != nil {
@@ -891,14 +903,22 @@ func (h *taskHandlers) delete(w http.ResponseWriter, r *http.Request) {
 	// the correct action (do not add cascade). KillSession is idempotent; a
 	// tmux failure is warn-only and never blocks the delete (Pitfall 5).
 	ctx := r.Context()
-	if names, err := h.taskTmuxNames(ctx, id); err == nil {
+	stopped := true
+	if names, err := store.TaskTmuxNames(ctx, h.db, id); err == nil {
 		for _, name := range names {
 			if err := h.tmuxClient.KillSession(ctx, name); err != nil {
+				stopped = false
 				slog.Warn("killing tmux session before task delete", "task", id, "name", name, "error", err)
 			}
 		}
 	} else {
+		stopped = false
 		slog.Warn("listing tmux_sessions for task delete", "task", id, "error", err)
+	}
+	// While the task still proves ownership, reclaim clean linked checkouts.
+	// Leave protected work for review in Settings without blocking deletion.
+	if stopped {
+		h.cleanupDeletedTask(ctx, id)
 	}
 	if _, err := h.db.ExecContext(ctx, `DELETE FROM tmux_sessions WHERE task_id = ?`, id); err != nil {
 		slog.Warn("deleting tmux_sessions rows on task delete", "task", id, "error", err)
@@ -915,23 +935,26 @@ func (h *taskHandlers) delete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// taskTmuxNames returns the persisted tmux session names of the task (all rows,
-// alive or not — the kill is idempotent so a dead name is a harmless no-op).
-func (h *taskHandlers) taskTmuxNames(ctx context.Context, taskID int64) ([]string, error) {
-	rows, err := h.db.QueryContext(ctx, `SELECT name FROM tmux_sessions WHERE task_id = ?`, taskID)
-	if err != nil {
-		return nil, err
+func (h *taskHandlers) cleanupDeletedTask(ctx context.Context, id int64) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	var repo, path string
+	err := h.db.QueryRowContext(ctx, `SELECT p.repo_path, t.worktree_path FROM tasks t
+		JOIN projects p ON p.id=t.project_id
+		WHERE t.id=? AND t.worktree_path IS NOT NULL AND t.adopted_root IS NULL`, id).Scan(&repo, &path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return
 	}
-	defer rows.Close()
-	var names []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
+	if err == nil {
+		var reason string
+		_, reason, err = CleanupIdleTaskWorktree(ctx, h.db, h.wt, h.mgr, h.tmuxClient, id, repo, path)
+		if reason != "" {
+			slog.Info("keeping worktree after task deletion", "task", id, "reason", reason)
 		}
-		names = append(names, name)
 	}
-	return names, rows.Err()
+	if err != nil {
+		slog.Warn("cleaning worktree before task deletion", "task", id, "error", err)
+	}
 }
 
 // persistTaskMove is shared by board moves and atomic inbox completion actions.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -141,6 +142,44 @@ func TestTmuxStopKillsSession(t *testing.T) {
 	}
 }
 
+// new-session -A may create the session after the stop command already
+// returned "no such session". Model that ordering without depending on
+// process scheduling. The late session survives the attach client.
+func TestTmuxStopRacingAttach(t *testing.T) {
+	dir := t.TempDir()
+	const script = `#!/bin/sh
+dir=${0%/*}
+case "$5" in
+new-session)
+    echo attaching
+    while [ ! -f "$dir/stop" ]; do sleep .01; done
+    touch "$dir/late"
+    ;;
+kill-session)
+    if [ -f "$dir/late" ]; then touch "$dir/gone"; exit 0; fi
+    touch "$dir/stop"
+    exit 1
+    ;;
+has-session)
+    [ -f "$dir/late" ] && [ ! -f "$dir/gone" ]
+    ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	c := tmux.Client{Socket: "stop-during-attach", ConfPath: "/dev/null"}
+	s := spawnTmuxForTest(t, NewManager(), c, "late-shell")
+	s.Stop()
+	if _, err := os.Stat(filepath.Join(dir, "late")); err != nil {
+		t.Fatal("late shell never started", err)
+	}
+	if alive, err := c.HasSession(t.Context(), "late-shell"); alive || err != nil || s.DetachedAlive() {
+		t.Fatalf("explicit stop left a shell behind: alive=%v detached=%v err=%v", alive, s.DetachedAlive(), err)
+	}
+}
+
 // TestTmuxInnerExit is TMUX-06's exit half: the shell exiting INSIDE tmux ends
 // the tmux session, the attach client exits, and the session flows through the
 // existing waitExit→markExited path — with detachedAlive false.
@@ -174,6 +213,9 @@ func TestTmuxInnerExit(t *testing.T) {
 // detachedAlive and shown as the HONEST exited state in Phase 8, never a
 // silent disappearance, never an auto-reattach.
 func TestTmuxDetachAlive(t *testing.T) {
+	// A custom socket directory must apply to the PTY child as well as
+	// the detach, liveness and stop commands run by the server.
+	t.Setenv("TMUX_TMPDIR", t.TempDir())
 	c := newTestTmuxClient(t)
 	m := NewManager()
 	s := spawnTmuxForTest(t, m, c, "kangent-1-3")

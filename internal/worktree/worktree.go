@@ -466,6 +466,27 @@ type Entry struct {
 	PrunableReason string
 }
 
+// CanClean reports whether the worktree has a branch that will keep its
+// commits and no Git lock. A detached checkout needs individual review.
+func (e Entry) CanClean() bool {
+	return !e.Bare && !e.Detached && !e.Locked && !e.Prunable && strings.HasPrefix(e.Branch, "refs/heads/")
+}
+
+// LinkedEntry looks up the current Git registration, excluding the primary
+// checkout even if the project's path is a symlink or a linked worktree.
+func (s *Service) LinkedEntry(ctx context.Context, repo, path string) (Entry, error) {
+	entries, err := s.List(ctx, repo)
+	if err != nil {
+		return Entry{}, err
+	}
+	for i, entry := range entries {
+		if i > 0 && filepath.Clean(entry.Path) == filepath.Clean(path) && filepath.Clean(path) != filepath.Clean(repo) {
+			return entry, nil
+		}
+	}
+	return Entry{}, fmt.Errorf("no linked worktree at %s", path)
+}
+
 // List enumerates every worktree registered in repo, robustly, via
 // `git worktree list --porcelain -z`. The -z variant NUL-separates attributes
 // (\x00) and double-NUL-separates records (\x00\x00), which makes paths
@@ -528,7 +549,7 @@ func parseWorktreeList(out string) []Entry {
 // on untracked-only dirt (Pitfall 2, verified), so the dirty check must see
 // exactly what remove checks. The count feeds the D-33 changed-file warning.
 func (s *Service) DirtyCount(ctx context.Context, wt string) (int, error) {
-	out, err := gitRun(ctx, wt, "status", "--porcelain=v2", "--untracked-files=all", "-z")
+	out, err := gitRun(ctx, wt, "status", "--porcelain=v2", "--untracked-files=all", "--ignore-submodules=none", "-z")
 	if err != nil {
 		return 0, err
 	}
@@ -547,7 +568,21 @@ func (s *Service) DirtyCount(ctx context.Context, wt string) (int, error) {
 // base is typically FETCH_HEAD after a fresh `fetch origin refs/pull/<n>/head`.
 // A non-zero count means the reaper MUST skip auto-removal (D-05 gate b).
 func (s *Service) UnpushedCount(ctx context.Context, wt, base string) (int, error) {
-	out, err := gitRun(ctx, wt, "rev-list", "--count", base+"..HEAD")
+	return countCommits(ctx, wt, base+"..HEAD")
+}
+
+// LocalCommitCount counts work that is neither in the base nor reachable
+// from any locally known remote branch. A pushed topic branch can be ahead
+// of the default branch indefinitely, especially after a squash merge.
+// Keep the base for repositories without a remote. No fetch is necessary
+// because removing a linked worktree preserves its branch. Operations that
+// delete the repository or verify a specific PR head still use UnpushedCount.
+func (s *Service) LocalCommitCount(ctx context.Context, wt, base string) (int, error) {
+	return countCommits(ctx, wt, "HEAD", "--not", "--remotes", "--end-of-options", base, "--")
+}
+
+func countCommits(ctx context.Context, wt string, revisions ...string) (int, error) {
+	out, err := gitRun(ctx, wt, append([]string{"rev-list", "--count"}, revisions...)...)
 	if err != nil {
 		return 0, err
 	}
@@ -558,13 +593,8 @@ func (s *Service) UnpushedCount(ctx context.Context, wt, base string) (int, erro
 	return n, nil
 }
 
-// StashCount returns the number of stash entries visible from the worktree at
-// wt. NOTE (Pitfall 2, verified): stashes are stored as refs/stash in the
-// SHARED common git dir, so this is REPO-GLOBAL — a stash created in the main
-// checkout is visible here. The reaper uses it as a conservative gate (D-05
-// gate c): any stash anywhere in the repo skips auto-removal. This can cause a
-// too-conservative skip (never a destructive removal) — the correct failure
-// direction; the user's escape hatch is the manual D-08 cleanup.
+// StashCount counts entries in the repository's shared refs/stash. Removing
+// an individual linked worktree leaves all of them in the common Git dir.
 func (s *Service) StashCount(ctx context.Context, wt string) (int, error) {
 	out, err := gitRun(ctx, wt, "stash", "list")
 	if err != nil {
@@ -609,12 +639,10 @@ func (s *Service) RefResolves(ctx context.Context, wt, ref string) bool {
 //   - Clean worktrees with INITIALIZED submodules refuse plain remove
 //     ("working trees containing submodules cannot be ... removed",
 //     Pitfall 3). When !force fails with that message, retry once with
-//     --force — safe because the caller verified cleanliness via DirtyCount.
+//     --force only after rechecking the superproject and its submodules.
 //   - A path never registered as a worktree whose directory is also absent
 //     is treated as already-removed success (idempotency).
-//   - "--force --force" is never used: only manual `git worktree lock`
-//     requires it, and a user's manual lock must surface as an error, not
-//     be bulldozed.
+//   - Only an explicit forced removal may override a Git worktree lock.
 //
 // Pitfall 4 (verified): git happily removes a worktree while live processes
 // are cwd'd inside it — no EBUSY; the processes survive with an ENOENT cwd.
@@ -630,7 +658,10 @@ func (s *Service) Remove(ctx context.Context, repo, wt string, force bool) error
 	}
 	args = append(args, wt)
 	if _, err := gitRun(ctx, repo, args...); err != nil {
-		if !force && strings.Contains(err.Error(), "submodules") {
+		if !force && strings.Contains(err.Error(), "working trees containing submodules") {
+			if dirty, checkErr := s.DirtyCount(ctx, wt); checkErr != nil || dirty != 0 {
+				return err
+			}
 			_, err = gitRun(ctx, repo, "worktree", "remove", "--force", wt)
 		}
 		if err != nil && strings.Contains(err.Error(), "is not a working tree") {

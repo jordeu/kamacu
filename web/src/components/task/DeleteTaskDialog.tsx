@@ -37,6 +37,9 @@ export function DeleteTaskDialog({
           <AlertDialogTitle>Delete task?</AlertDialogTitle>
           <AlertDialogDescription>
             {`"${taskTitle}" will be permanently deleted. This can't be undone.`}
+            {" "}Kamacu stops its sessions and removes its worktree if it’s
+            clean and has no local-only commits. Branches, stashes and imported
+            directories are kept.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

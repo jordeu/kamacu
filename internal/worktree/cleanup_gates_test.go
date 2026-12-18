@@ -54,6 +54,56 @@ func TestUnpushedCount(t *testing.T) {
 	}
 }
 
+func TestLocalCommitCount(t *testing.T) {
+	repo := makeRepo(t)
+	svc := NewService(t.TempDir())
+	path, _ := makeWorktree(t, svc, repo, "topic", 1)
+	check := func(want int) {
+		t.Helper()
+		if got, err := svc.LocalCommitCount(t.Context(), path, "main"); err != nil || got != want {
+			t.Fatalf("local commits = %d, want %d, error %v", got, want, err)
+		}
+	}
+	check(0) // Local repository, no tracking refs.
+	gitCmd(t, path, "commit", "--allow-empty", "-m", "topic")
+	check(1)
+	// A second local branch and tag are not evidence of publication.
+	gitCmd(t, path, "branch", "backup")
+	gitCmd(t, path, "tag", "checkpoint")
+	check(1)
+	gitCmd(t, path, "update-ref", "refs/remotes/fork/published", "HEAD")
+	check(0) // Pushed under a different name, with no configured upstream.
+	gitCmd(t, path, "commit", "--allow-empty", "-m", "local fixup")
+	check(1)
+	if _, err := svc.LocalCommitCount(t.Context(), path, "file.txt"); err == nil {
+		t.Fatal("a missing base was treated as a path filter")
+	}
+}
+
+func TestCleanupProtectsIgnoredSubmoduleChanges(t *testing.T) {
+	repo, sub := makeRepo(t), makeRepo(t)
+	addSubmodule(t, repo, sub)
+	svc := NewService(t.TempDir())
+	path, _ := makeWorktree(t, svc, repo, "submodule", 1)
+	if err := svc.EnsureSubmodules(t.Context(), path); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd(t, path, "config", "submodule.sub.ignore", "all")
+	file := filepath.Join(path, "sub", "unsaved.txt")
+	if err := os.WriteFile(file, []byte("work in progress"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := svc.DirtyCount(t.Context(), path); err != nil || n == 0 {
+		t.Fatalf("dirty submodule count = %d, error %v", n, err)
+	}
+	if err := svc.Remove(t.Context(), repo, path, false); err == nil {
+		t.Fatal("retried with --force despite a dirty submodule")
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestStashCount: 0 with no stash, >= 1 after a tracked-file change is stashed.
 func TestStashCount(t *testing.T) {
 	ctx := context.Background()

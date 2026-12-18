@@ -184,7 +184,7 @@ func registerTaskTools(s *mcp.Server, b *bridge) {
 	s.AddTool(
 		&mcp.Tool{
 			Name:        "delete_task",
-			Description: "Hard-delete a task. Returns Kamacu's response (204 on success, 404 if the task id is missing). The existing gated cleanup runs server-side BEFORE the row delete: the task's running sessions (agent AND bash) are stopped, its live tmux sessions are killed, and its tmux_sessions rows are removed. Branch and worktree directory are preserved (worktree cleanup is a separate flow).",
+			Description: "Hard-delete a task (204 on success, 404 if missing). Stops the task's sessions, including detached tmux terminals, and removes its clean linked worktree if there are no local-only commits. Branches, stashes, adopted directories and worktrees with unsaved or unverifiable work are kept.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{

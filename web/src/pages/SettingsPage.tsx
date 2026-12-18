@@ -49,7 +49,7 @@ function withMono(text: string, tokens: string[]): ReactNode {
 const WORKTREE_HELP = `New task worktrees are created under this directory. Existing worktrees stay where they are.`;
 const SHELL_HELP = `Used when opening a new bash tab.`;
 const BRANCH_HELP = `Combine {slug}, {id} and {title} to name new branches. For example, task/fix-login-42.`;
-const DONE_TTL_HELP = `Stop idle sessions for completed tasks after a duration like 24h or 90m. Enter never to keep sessions open. This leaves worktrees in place.`;
+const DONE_TTL_HELP = "Stop agents and terminals, including detached tmux sessions, after a task has been Done for this long. Use 24h, 90m or never. Worktree cleanup runs separately.";
 const GITHUB_INTEGRATION_HELP = `Kamacu uses the GitHub CLI on its host to clone repositories, import issues and review pull requests.`;
 const GITHUB_GH_MISSING_HELP = `Install the GitHub CLI (gh) on the Kamacu host and sign in with gh auth login. Then check again.`;
 const PR_REVIEW_SEED_HELP = `Choose Agent actions → Send review prompt in the terminal to send this text. Use <n> for the PR number and <title> for the PR title. Leave blank to hide the action.`;
@@ -160,7 +160,7 @@ const SETTINGS_GROUPS = [
     id: "cleanup",
     icon: Eraser,
     label: "Cleanup",
-    description: "Control idle sessions and clean up task worktrees.",
+    description: "Choose when to stop sessions and review leftover worktrees.",
   },
 ] as const;
 

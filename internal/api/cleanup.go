@@ -10,7 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"kamacu/internal/session"
+	"kamacu/internal/store"
 	"kamacu/internal/tmux"
 	"kamacu/internal/worktree"
 )
@@ -58,31 +61,39 @@ func (dirs adoptedDirectories) protects(path string) bool {
 	return false
 }
 
-// BlockedError is the D-01 permission-blocked signal: a worktree containing a
-// foreign-uid, mode-700 subtree (the container `./.db` case) cannot be deleted
-// by the unprivileged app. It carries the offending Path so the panel can render
-// a copyable "sudo rm -rf <Path>" hint — the app NEVER runs sudo/pkexec itself
-// (D-01, Security Domain V5). CleanupWorktreeGated returns it with
-// reason=="blocked" instead of a raw error, and the handler maps it to a 200
-// `{outcome:"blocked", path}` (NOT a 500) so the row renders inline (RESEARCH A4).
+// BlockedError names the directory requiring manual attention. Kamacu
+// never escalates privileges to remove files.
 type BlockedError struct{ Path string }
 
 func (e *BlockedError) Error() string { return "blocked: " + e.Path }
 
-// classifyRemoveBlocked reports whether a wt.Remove failure is a permission
-// block (D-01), and if so returns a *BlockedError carrying the offending path.
-//
-// wt.Remove shells out to git, so a real permission failure surfaces as git's
-// stderr STRING (not a wrapped *fs.PathError); the string branch is the one that
-// fires in practice. The *fs.PathError / fs.ErrPermission branch is the precise
-// Go-native path (RESEARCH Option B, verified: os.RemoveAll on a mode-000 subtree
-// yields fs.ErrPermission AND exposes the exact blocked dir via *fs.PathError.Path)
-// — kept defensively for any caller that surfaces a native error.
-//
-// Path resolution: prefer *fs.PathError.Path (exact, no parsing); else parse
-// git's `could not open directory '<dir>'` message; else fall back to the passed
-// worktree path. NEVER retry --force on a blocked case (Pitfall 1) — that
-// produces the misleading "is not a working tree" and leaves an undeletable shell.
+// Git can unregister the worktree and partially delete its contents before
+// reporting a permission error. Check ignored directories too (for example
+// container-owned caches). Unlinking needs write/search access to the parent,
+// even for read-only files. WalkDir does not follow directory symlinks.
+func checkRemovalAccess(ctx context.Context, root string) error {
+	var lastParent string
+	return filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			if path == root && errors.Is(err, fs.ErrNotExist) {
+				return nil // already removed
+			}
+			return err
+		}
+		parent := filepath.Dir(path)
+		if parent == lastParent {
+			return nil
+		}
+		lastParent = parent
+		if err := unix.Access(parent, unix.W_OK|unix.X_OK); err != nil {
+			return &fs.PathError{Op: "access", Path: parent, Err: err}
+		}
+		return ctx.Err()
+	})
+}
+
+// classifyRemoveBlocked handles both native permission errors from
+// checkRemovalAccess and Git stderr if permissions change during removal.
 func classifyRemoveBlocked(err error, fallbackPath string) (*BlockedError, bool) {
 	if err == nil {
 		return nil, false
@@ -122,32 +133,70 @@ func parseCouldNotOpenDir(msg string) string {
 	return ""
 }
 
-// CleanupWorktreeGated runs the gated worktree-removal core shared by the HTTP
-// handler (worktreeHandlers.remove) and the reaper (reconcilePRsOnce, 13-02).
-// It is a BYTE-EQUIVALENT extraction of the inline sequence in remove(): the
-// two gates (sessions, dirty), stop-before-remove, kill-tmux-before-remove,
-// wt.Remove, and the null-columns UPDATE (manual semantics — the ROW survives;
-// the reaper performs its own extra row-delete on top, D-07).
-//
-// It is EXPORTED so the reaper (a different package, internal/reaper) can call
-// the one shared cleanup path — one path, two callers (D-04). reaper -> api is
-// acyclic (api does NOT import reaper).
-//
-// It NEVER writes HTTP. A tripped gate returns removed=false + the SAME reason
-// string the handler maps to a 409, and mutates NOTHING. A remove failure
-// returns err. force/stopSessions come from the user-confirmed HTTP request;
-// the reaper passes both false (D-05 conservative). sessionCount is the
-// caller's already-computed cleanupSessionCount; liveTmux is the caller's
-// already-probed liveTmuxNames (both handler and reaper compute these).
-//
-// GATE SCOPE (RESEARCH Open Q1): the two NEW conservative gates (rev-list
-// unpushed, stash) live entirely in 13-02's reconcilePRsOnce, NOT here, so this
-// helper stays a pure mechanical extraction verifiable against the unchanged
-// worktree DELETE tests (D-04 regression guard).
+// CleanupIdleTaskWorktree is the non-forcing policy shared by Done cleanup
+// and task deletion. Callers hold the task lifecycle lock and have verified
+// the task is still eligible. Only the linked checkout is removed. Branches
+// and repository-wide stashes survive.
+func CleanupIdleTaskWorktree(ctx context.Context, db *sql.DB, wt *worktree.Service,
+	mgr *session.Manager, client tmux.Client, taskID int64, repo, path string,
+) (bool, string, error) {
+	entry, err := wt.LinkedEntry(ctx, repo, path)
+	if err != nil {
+		return false, "", err
+	}
+	if !entry.CanClean() {
+		return false, "locked, detached or unavailable worktree", nil
+	}
+	base, err := wt.ResolveBase(ctx, repo)
+	if err != nil {
+		return false, "", err
+	}
+	n, err := wt.LocalCommitCount(ctx, path, base)
+	if err != nil {
+		return false, "", err
+	}
+	if n > 0 {
+		return false, "local commits", nil
+	}
+	return CleanupWorktreeGated(ctx, db, wt, mgr, client, taskID, repo, path, false, false)
+}
+
+// cleanupSessionCount includes detached tmux survivors once, even if they
+// still have an attached PTY in the manager. An inconclusive probe returns
+// the confirmed count and an error. It cannot authorize removal.
+func cleanupSessionCount(ctx context.Context, db *sql.DB, mgr *session.Manager, client tmux.Client, id int64) (int, error) {
+	var count int
+	for _, info := range mgr.ListByTask(id) {
+		if info.Status == session.StatusRunning {
+			count++
+		}
+	}
+	names, err := store.TaskTmuxNames(ctx, db, id)
+	if err != nil {
+		return count, err
+	}
+	for _, name := range names {
+		if mgr.HasLiveTmux(name) {
+			continue
+		}
+		alive, err := client.HasSession(ctx, name)
+		if err != nil {
+			return count, err
+		}
+		if alive {
+			count++
+		}
+	}
+	return count, nil
+}
+
+// CleanupWorktreeGated applies the final ownership, session and dirty checks
+// for both user-requested and background removal. A blocked gate returns a
+// reason without removing the worktree or clearing its task's pointer.
 func CleanupWorktreeGated(
 	ctx context.Context, db *sql.DB, wt *worktree.Service,
-	mgr *session.Manager, tmuxClient tmux.Client, liveTmux []string,
-	taskID int64, repo, path string, sessionCount int,
+	mgr *session.Manager, tmuxClient tmux.Client,
+	taskID int64, repo, path string,
 	stopSessions, force bool,
 ) (removed bool, reason string, err error) {
 	unlock := wt.LockOwnership()
@@ -159,21 +208,37 @@ func CleanupWorktreeGated(
 	if dirs.protects(path) {
 		return false, adoptedReason, nil
 	}
+	// A checkout provisioned or claimed since enumeration is no longer an
+	// orphan. Never stop or remove another task's checkout through this path.
+	var otherOwner bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM tasks WHERE worktree_path=? AND id<>?)", path, taskID).Scan(&otherOwner); err != nil {
+		return false, "", err
+	}
+	if otherOwner {
+		return false, "worktree belongs to another task", nil
+	}
 	if taskID > 0 {
-		var adopted bool
-		if err := db.QueryRowContext(ctx, "SELECT adopted_root IS NOT NULL FROM tasks WHERE id=?", taskID).Scan(&adopted); err != nil {
+		var adopted, current bool
+		if err := db.QueryRowContext(ctx, "SELECT adopted_root IS NOT NULL, worktree_path IS ? FROM tasks WHERE id=?", path, taskID).Scan(&adopted, &current); err != nil {
 			return false, "", err
 		}
 		if adopted {
 			return false, adoptedReason, nil
 		}
+		if !current {
+			return false, "task worktree changed", nil
+		}
 	}
-	// Gate 1 (D-32 sessions): never silently kill sessions. The count folds in
-	// live detached tmux survivors (D-92), so the gate trips for a detached
-	// tmux session too — the caller then passes stopSessions=true and the kill
-	// loop below reaps it.
-	if sessionCount > 0 && !stopSessions {
-		return false, "sessions running", nil
+	// Probe here so no caller can accidentally remove a live checkout by
+	// supplying a stale session count.
+	if !stopSessions && taskID > 0 {
+		count, err := cleanupSessionCount(ctx, db, mgr, tmuxClient, taskID)
+		if err != nil {
+			return false, "", err
+		}
+		if count > 0 {
+			return false, "sessions running", nil
+		}
 	}
 	// Gate 2 (D-33 dirty): never silently destroy uncommitted work. A missing
 	// dir counts clean (Remove self-heals; never block cleanup on it).
@@ -190,19 +255,29 @@ func CleanupWorktreeGated(
 
 	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	if err := checkRemovalAccess(cctx, path); err != nil {
+		if be, blocked := classifyRemoveBlocked(err, path); blocked {
+			return false, "blocked", be
+		}
+		return false, "", err
+	}
 	// Stop FIRST and block through the SIGTERM grace BEFORE remove — this
 	// ordering IS the refuse-while-running enforcement (git removes trees under
 	// live cwds without error, Pitfall 4).
-	mgr.StopAllForTask(taskID)
-	// Kill every live tmux session of the task DIRECTLY before wt.Remove
-	// (D-92/D-93). StopAllForTask only reaches in-memory sessions; a detached
-	// tmux survivor has no in-memory session, so without this kill git would
-	// remove the tree while the tmux server stays daemonized cwd'd inside it
-	// (the orphan-shell hole). KillSession is idempotent; a failure is best-
-	// effort and NEVER blocks cleanup (Pitfall 5). The caller passes the live
-	// names it already probed.
-	for _, name := range liveTmux {
-		_ = tmuxClient.KillSession(cctx, name)
+	// Task zero denotes an orphan worktree, never the global/dev terminals.
+	if stopSessions && taskID > 0 {
+		// Kill persisted names directly. A failed liveness probe must never
+		// hide a detached session, and KillSession tolerates dead names.
+		names, err := store.TaskTmuxNames(cctx, db, taskID)
+		if err != nil {
+			return false, "", err
+		}
+		mgr.StopAllForTask(taskID)
+		for _, name := range names {
+			if err := tmuxClient.KillSession(cctx, name); err != nil {
+				return false, "", err
+			}
+		}
 	}
 	// Honor explicit force even for a clean worktree: Git locks require an
 	// override independent of dirty files. Automatic cleanup passes false.
@@ -217,14 +292,11 @@ func CleanupWorktreeGated(
 		}
 		return false, "", rerr
 	}
-	// Extension B (orphan mode): an orphan worktree (taskID==0) has NO DB task
-	// row, so skip the null-columns UPDATE entirely. For a referenced task
-	// (taskID>0) the manual semantics are unchanged — the ROW survives, columns
-	// nulled (D-26 absent state; the branch ALWAYS survives, D-34). The reaper's
-	// extra DELETE (13-02) is on top of this for the auto-cleanup case (D-07).
+	// Clear only this checkout's link. A normal Done task survives cleanup,
+	// and an orphan has no task record to update.
 	if taskID > 0 {
 		if _, uerr := db.Exec(
-			`UPDATE tasks SET branch = NULL, worktree_path = NULL, worktree_error = NULL WHERE id = ? AND adopted_root IS NULL`, taskID); uerr != nil {
+			`UPDATE tasks SET branch = NULL, worktree_path = NULL, worktree_error = NULL WHERE id = ? AND worktree_path = ? AND adopted_root IS NULL`, taskID, path); uerr != nil {
 			return false, "", uerr
 		}
 	}

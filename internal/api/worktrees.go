@@ -1,14 +1,13 @@
 package api
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 
 	"kamacu/internal/session"
 	"kamacu/internal/tmux"
@@ -55,73 +54,6 @@ func (h *worktreeHandlers) loadTaskRepo(id int64) (Task, string, bool, error) {
 	return t, repo, managedInt != 0, err
 }
 
-// runningSessions counts the task's sessions that are still running.
-func (h *worktreeHandlers) runningSessions(taskID int64) int {
-	n := 0
-	for _, info := range h.mgr.ListByTask(taskID) {
-		if info.Status == session.StatusRunning {
-			n++
-		}
-	}
-	return n
-}
-
-// liveTmuxNames returns the tmux session names of the task that are ALIVE on
-// the dedicated socket — detached OR attached. It probes every tmux_sessions
-// row of the task with has-session (the row is identity-only; tmux itself is
-// the liveness authority). A name is collected only when has-session is
-// CONCLUSIVELY alive (alive && err == nil): an inconclusive probe (tmux binary
-// broken/hung) is never read as "alive" nor as "dead" (Pitfall 6 honesty), so
-// a broken tmux neither inflates the count nor triggers a kill.
-//
-// This is the load-bearing detached-survivor list: StopAllForTask only reaches
-// IN-MEMORY sessions, but a tmux session that survived a leave/restart has no
-// in-memory session — only its DB row points at it.
-func (h *worktreeHandlers) liveTmuxNames(ctx context.Context, taskID int64) []string {
-	rows, err := h.db.QueryContext(ctx, `SELECT name FROM tmux_sessions WHERE task_id = ?`, taskID)
-	if err != nil {
-		slog.Warn("listing tmux_sessions for task", "task", taskID, "error", err)
-		return nil
-	}
-	defer rows.Close()
-	var names []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			slog.Warn("scanning tmux_sessions row", "task", taskID, "error", err)
-			continue
-		}
-		names = append(names, name)
-	}
-	if err := rows.Err(); err != nil {
-		slog.Warn("iterating tmux_sessions rows", "task", taskID, "error", err)
-	}
-	live := make([]string, 0, len(names))
-	for _, name := range names {
-		alive, err := h.tmuxClient.HasSession(ctx, name)
-		if alive && err == nil {
-			live = append(live, name)
-		}
-	}
-	return live
-}
-
-// cleanupSessionCount folds live detached tmux sessions into the single
-// running-sessions number the cleanup dialog shows (D-92). It is ONE honest
-// count with no tmux-specific field (D-77): in-memory running sessions plus
-// every live tmux row the Manager has NO live session for (HasLiveTmux false),
-// so an in-memory tmux session — counted once by runningSessions — is never
-// double-counted.
-func (h *worktreeHandlers) cleanupSessionCount(ctx context.Context, taskID int64) int {
-	count := h.runningSessions(taskID)
-	for _, name := range h.liveTmuxNames(ctx, taskID) {
-		if !h.mgr.HasLiveTmux(name) {
-			count++
-		}
-	}
-	return count
-}
-
 // create handles POST /api/tasks/{id}/worktree — the Retry (worktree_error
 // set, D-25) and lazy-create (both NULL, D-26) paths. Idempotent: a task that
 // already has a worktree gets 200 with the task as-is. Always 200 with the
@@ -132,6 +64,8 @@ func (h *worktreeHandlers) create(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	unlock := h.mgr.LockTaskLifecycle(id)
+	defer unlock()
 	t, repo, managed, err := h.loadTaskRepo(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "task not found")
@@ -166,7 +100,7 @@ func (h *worktreeHandlers) get(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	t, _, _, err := h.loadTaskRepo(id)
+	t, repo, _, err := h.loadTaskRepo(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return
@@ -191,16 +125,16 @@ func (h *worktreeHandlers) get(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	branch := ""
-	if t.Branch != nil {
-		branch = *t.Branch
+	if entry, err := h.wt.LinkedEntry(r.Context(), repo, path); err == nil {
+		branch = strings.TrimPrefix(entry.Branch, "refs/heads/")
 	}
+	count, sessionErr := cleanupSessionCount(r.Context(), h.db, h.mgr, h.tmuxClient, id)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"branch":      branch,
-		"path":        path,
-		"dirty_files": dirty,
-		// One honest number, no tmux-specific field (D-92/D-77): in-memory
-		// running sessions PLUS live detached tmux survivors of this task.
-		"running_sessions": h.cleanupSessionCount(r.Context(), id),
+		"branch":               branch,
+		"path":                 path,
+		"dirty_files":          dirty,
+		"running_sessions":     count,
+		"sessions_unavailable": sessionErr != nil,
 	})
 }
 
@@ -223,6 +157,8 @@ func (h *worktreeHandlers) remove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
+	unlock := h.mgr.LockTaskLifecycle(id)
+	defer unlock()
 	t, repo, _, err := h.loadTaskRepo(id)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "task not found")
@@ -238,16 +174,9 @@ func (h *worktreeHandlers) remove(w http.ResponseWriter, r *http.Request) {
 	}
 	path := *t.WorktreePath
 
-	// Delegate the gate+stop+kill+remove+null-columns core to the shared helper
-	// (D-04). The handler keeps the HTTP-only logic: body parse, loadTaskRepo,
-	// the 404s above, and mapping the helper's (removed, reason) back to the
-	// SAME 409 strings / 500 / 204 it returned inline before. The session count
-	// and live tmux names are probed HERE (handler-owned methods) and passed in.
-	count := h.cleanupSessionCount(r.Context(), id)
-	live := h.liveTmuxNames(r.Context(), id)
 	removed, reason, err := CleanupWorktreeGated(
-		r.Context(), h.db, h.wt, h.mgr, h.tmuxClient, live,
-		id, repo, path, count, req.StopSessions, req.Force)
+		r.Context(), h.db, h.wt, h.mgr, h.tmuxClient,
+		id, repo, path, req.StopSessions, req.Force)
 	if err != nil {
 		// Dialog shows: "Couldn't remove the worktree: {git error}".
 		writeError(w, http.StatusInternalServerError, err.Error())

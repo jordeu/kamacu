@@ -3,14 +3,19 @@ package reaper
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
 	"kamacu/internal/session"
 	"kamacu/internal/settings"
 	"kamacu/internal/store"
+	"kamacu/internal/tmux"
 )
 
 // spyStopper records StopAllForTask calls and reports a configurable set of
@@ -189,14 +194,105 @@ func TestReapsOnlyExpiredAmongMany(t *testing.T) {
 	old := now.Add(-48 * time.Hour)
 	recent := now.Add(-1 * time.Hour)
 
-	seedTask(t, db, 1, "done", &old)        // expired + running -> reaped
-	seedTask(t, db, 2, "done", &recent)     // within TTL -> not reaped
-	seedTask(t, db, 3, "in_review", &old)   // left Done -> not reaped
-	seedTask(t, db, 4, "done", nil)         // NULL done_at -> not reaped
-	seedTask(t, db, 5, "done", &old)        // expired but no running session -> skipped
+	seedTask(t, db, 1, "done", &old)      // expired + running -> reaped
+	seedTask(t, db, 2, "done", &recent)   // within TTL -> not reaped
+	seedTask(t, db, 3, "in_review", &old) // left Done -> not reaped
+	seedTask(t, db, 4, "done", nil)       // NULL done_at -> not reaped
+	seedTask(t, db, 5, "done", &old)      // expired but no running session -> skipped
 
 	reaped := runReapOnce(t, db, "24h", now, map[int64]bool{1: true, 5: false})
 	if len(reaped) != 1 || reaped[0] != 1 {
 		t.Fatalf("expected only task 1 reaped, got %v", reaped)
+	}
+}
+
+func TestDoneTimeoutRetiresOnlyExpiredDetachedTerminals(t *testing.T) {
+	db := newReaperDB(t)
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	old, recent := now.Add(-48*time.Hour), now.Add(-time.Hour)
+	seedTask(t, db, 1, "done", &old)
+	seedTask(t, db, 2, "done", &recent)
+	seedTask(t, db, 3, "in_progress", &old)
+	if _, err := db.Exec(`INSERT INTO tmux_sessions (task_id, scope, n, name) VALUES
+		(1, 'task', 1, 'kamacu-1-1'), (1, 'task', 2, 'kamacu-1-2'),
+		(2, 'task', 1, 'kamacu-2-1'), (3, 'task', 1, 'kamacu-3-1'),
+		(NULL, 'global', 1, 'kamacu-global-1')`); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls")
+	t.Setenv("TMUX_CALLS", calls)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(`#!/bin/sh
+echo "$@" >> "$TMUX_CALLS"
+if [ "$7" = "=kamacu-1-2" ]; then exit 2; fi
+`), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	r := newReconciler(db, nil)
+	r.now = func() time.Time { return now }
+	r.tmuxClient = tmux.Client{Socket: "test-done", ConfPath: "/dev/null"}
+	if err := settings.Set(db, settings.KeyDoneSessionTTL, "never"); err != nil {
+		t.Fatal(err)
+	}
+	r.reapOnce(t.Context())
+	if _, err := os.Stat(calls); !os.IsNotExist(err) {
+		t.Fatal("disabled timeout touched tmux")
+	}
+	if err := settings.Set(db, settings.KeyDoneSessionTTL, "24h"); err != nil {
+		t.Fatal(err)
+	}
+	r.reapOnce(t.Context())
+	data, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	sort.Strings(lines)
+	const command = "-L test-done -f /dev/null kill-session -t =kamacu-1-"
+	if len(lines) != 2 || lines[0] != command+"1" || lines[1] != command+"2" {
+		t.Fatalf("unexpected tmux commands: %s", data)
+	}
+	var preserved bool
+	if err := db.QueryRow("SELECT count(*)=4 AND count(*) FILTER(WHERE name='kamacu-1-1')=0 FROM tmux_sessions").Scan(&preserved); err != nil || !preserved {
+		t.Fatal("failed stops and unrelated terminals must keep their records", err)
+	}
+}
+
+func TestDoneTimeoutReclaimsDetachedTmuxWorktree(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed")
+	}
+	db := newReaperDB(t)
+	fx := makePRFixture(t, 42)
+	linkProjectRepo(t, db, fx.repoDir)
+	old := time.Now().Add(-48 * time.Hour)
+	seedTask(t, db, 1, "done", &old)
+	if _, err := db.Exec("UPDATE tasks SET worktree_path=? WHERE id=1", fx.wtPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO tmux_sessions(task_id,n,name) VALUES (1,1,'kamacu-1-1')"); err != nil {
+		t.Fatal(err)
+	}
+	r := newReconciler(db, nil)
+	client := tmux.Client{Socket: fmt.Sprintf("ktest-reaper-%d", os.Getpid()), ConfPath: "/dev/null"}
+	r.tmuxClient = client
+	defer client.KillServer(context.Background())
+	args := append(client.BaseArgs(), "new-session", "-d", "-s", "kamacu-1-1", "-c", fx.wtPath, "sleep 60")
+	if out, err := exec.CommandContext(t.Context(), "tmux", args...).CombinedOutput(); err != nil {
+		t.Fatalf("creating detached session: %v: %s", err, out)
+	}
+	r.cleanupDoneOnce(t.Context())
+	if _, err := os.Stat(fx.wtPath); err != nil {
+		t.Fatal("cleanup removed a checkout under a detached shell", err)
+	}
+	r.reapOnce(t.Context())
+	if alive, err := client.HasSession(t.Context(), "kamacu-1-1"); err != nil || alive {
+		t.Fatal("detached terminal still running", err)
+	}
+	r.cleanupDoneOnce(t.Context())
+	if _, err := os.Stat(fx.wtPath); !os.IsNotExist(err) {
+		t.Fatal("worktree remained after terminal expiry", err)
 	}
 }

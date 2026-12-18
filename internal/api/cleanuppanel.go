@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,7 +43,10 @@ type PRStateGetter interface {
 // for PR merged/closed eligibility + display, degrading cleanly when gh is
 // absent.
 func WorktreeCleanupRoutes(mux *http.ServeMux, db *sql.DB, wt *worktree.Service, mgr *session.Manager, tmuxClient tmux.Client, pr PRStateGetter) {
-	h := &cleanupPanelHandlers{db: db, wt: wt, mgr: mgr, tmuxClient: tmuxClient, pr: pr}
+	h := &cleanupPanelHandlers{
+		worktreeHandlers: worktreeHandlers{db: db, wt: wt, mgr: mgr, tmuxClient: tmuxClient},
+		pr:               pr,
+	}
 	mux.HandleFunc("GET /api/worktrees", h.list)
 	mux.HandleFunc("POST /api/worktrees/remove", h.remove)
 	mux.HandleFunc("POST /api/worktrees/clean-eligible", h.cleanEligible)
@@ -50,69 +54,8 @@ func WorktreeCleanupRoutes(mux *http.ServeMux, db *sql.DB, wt *worktree.Service,
 }
 
 type cleanupPanelHandlers struct {
-	db         *sql.DB
-	wt         *worktree.Service
-	mgr        *session.Manager
-	tmuxClient tmux.Client
-	pr         PRStateGetter
-}
-
-// --- session-count helpers (replicated VERBATIM from worktreeHandlers; ~30
-// lines, the deliberate package-boundary replication per projects.go:741). ---
-
-// runningSessions counts the task's in-memory running sessions.
-func (h *cleanupPanelHandlers) runningSessions(taskID int64) int {
-	n := 0
-	for _, info := range h.mgr.ListByTask(taskID) {
-		if info.Status == session.StatusRunning {
-			n++
-		}
-	}
-	return n
-}
-
-// liveTmuxNames returns the task's tmux session names alive on the dedicated
-// socket (probed via has-session; an inconclusive probe is never read as
-// alive). Mirrors worktreeHandlers.liveTmuxNames.
-func (h *cleanupPanelHandlers) liveTmuxNames(ctx context.Context, taskID int64) []string {
-	rows, err := h.db.QueryContext(ctx, `SELECT name FROM tmux_sessions WHERE task_id = ?`, taskID)
-	if err != nil {
-		slog.Warn("listing tmux_sessions for task", "task", taskID, "error", err)
-		return nil
-	}
-	defer rows.Close()
-	var names []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			slog.Warn("scanning tmux_sessions row", "task", taskID, "error", err)
-			continue
-		}
-		names = append(names, name)
-	}
-	if err := rows.Err(); err != nil {
-		slog.Warn("iterating tmux_sessions rows", "task", taskID, "error", err)
-	}
-	live := make([]string, 0, len(names))
-	for _, name := range names {
-		if alive, herr := h.tmuxClient.HasSession(ctx, name); alive && herr == nil {
-			live = append(live, name)
-		}
-	}
-	return live
-}
-
-// cleanupSessionCount folds live detached tmux survivors into the in-memory
-// running-session count (one honest number, no double-count). Mirrors
-// worktreeHandlers.cleanupSessionCount.
-func (h *cleanupPanelHandlers) cleanupSessionCount(ctx context.Context, taskID int64) int {
-	count := h.runningSessions(taskID)
-	for _, name := range h.liveTmuxNames(ctx, taskID) {
-		if !h.mgr.HasLiveTmux(name) {
-			count++
-		}
-	}
-	return count
+	worktreeHandlers
+	pr PRStateGetter
 }
 
 // --- enumeration + classification (the union scan, D-06/D-07) ---
@@ -219,7 +162,7 @@ func (h *cleanupPanelHandlers) enumerate(ctx context.Context) ([]enumProject, er
 				continue
 			}
 			clean := filepath.Clean(e.Path)
-			if clean == mainClean || adopted.protects(clean) {
+			if i == 0 || clean == mainClean || adopted.protects(clean) {
 				continue // main worktree — never a removable row (Pitfall 2)
 			}
 			gitByPath[clean] = &entries[i]
@@ -261,6 +204,10 @@ func (h *cleanupPanelHandlers) enumerate(ctx context.Context) ([]enumProject, er
 			}
 		}
 
+		// Keep the panel and preview in the same order as options change.
+		slices.SortFunc(grp.worktrees, func(a, b enumWorktree) int {
+			return strings.Compare(a.path, b.path)
+		})
 		out = append(out, grp)
 	}
 	// Bound network concurrency and each lookup independently. One slow PR must
@@ -371,19 +318,22 @@ func (h *cleanupPanelHandlers) loadDBTasks(ctx context.Context) (map[int64][]dbT
 // worktreeRow is the JSON contract the frontend (23-04) consumes verbatim.
 // pointers are the nullable fields: association/pr_state/unpushed/blocked_path.
 type worktreeRow struct {
-	Repo           string  `json:"repo"`
-	Path           string  `json:"path"`
-	TaskID         int64   `json:"task_id"` // 0 for an orphan
-	Classification string  `json:"classification"`
-	Association    *string `json:"association"`
-	PRState        *string `json:"pr_state"`
-	Branch         string  `json:"branch"`
-	Dirty          int     `json:"dirty"`
-	Unpushed       *int    `json:"unpushed"` // null when the base can't resolve
-	Stash          int     `json:"stash"`
-	Blocked        bool    `json:"blocked"`
-	BlockedPath    *string `json:"blocked_path"`
-	Sessions       int     `json:"sessions"`
+	Repo                string  `json:"repo"`
+	Path                string  `json:"path"`
+	TaskID              int64   `json:"task_id"` // 0 for an orphan
+	Classification      string  `json:"classification"`
+	Association         *string `json:"association"`
+	PRState             *string `json:"pr_state"`
+	Branch              string  `json:"branch"`
+	Dirty               int     `json:"dirty"`
+	Unpushed            *int    `json:"unpushed"` // null when the base can't resolve
+	Stash               int     `json:"stash"`
+	Locked              bool    `json:"locked"`
+	Detached            bool    `json:"detached"`
+	Blocked             bool    `json:"blocked"`
+	BlockedPath         *string `json:"blocked_path"`
+	Sessions            int     `json:"sessions"`
+	SessionsUnavailable bool    `json:"sessions_unavailable,omitempty"`
 }
 
 type projectGroup struct {
@@ -395,8 +345,9 @@ type projectGroup struct {
 }
 
 type listResponse struct {
-	Projects []projectGroup `json:"projects"`
-	Counts   struct {
+	Unregistered []unregisteredFolder `json:"unregistered,omitempty"`
+	Projects     []projectGroup       `json:"projects"`
+	Counts       struct {
 		Total    int `json:"total"`
 		Orphaned int `json:"orphaned"`
 	} `json:"counts"`
@@ -413,6 +364,7 @@ func (h *cleanupPanelHandlers) list(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var resp listResponse
+	resp.Unregistered = h.unregisteredFolders(ctx, groups)
 	resp.Projects = make([]projectGroup, 0, len(groups))
 	for _, g := range groups {
 		pg := projectGroup{
@@ -464,9 +416,8 @@ func (h *cleanupPanelHandlers) isCleanupCandidate(ew enumWorktree) bool {
 // buildRow annotates one classified worktree with the display + flag fields the
 // row carries. STALE rows compute NO git flags (the dir is gone). REFERENCED /
 // ORPHAN rows that exist on disk get dirty/unpushed/stash + session counts.
-// blocked is always false for a list GET (it is only known after a remove
-// attempt returns the blocked outcome — plan 23-03 renders the banner from the
-// remove response), but the field is emitted so the type stays stable.
+// Check permissions before suggesting removal so a blocked directory can be
+// fixed without risking a partial deletion.
 func (h *cleanupPanelHandlers) buildRow(ctx context.Context, p projectMeta, ew enumWorktree) worktreeRow {
 	row := worktreeRow{
 		Repo:           p.repoPath,
@@ -479,10 +430,12 @@ func (h *cleanupPanelHandlers) buildRow(ctx context.Context, p projectMeta, ew e
 		row.Branch = ew.task.branch
 		row.Association = h.associationFor(ew.task)
 	}
-	// Orphan/stale/referenced branch fallback: for an orphan the git entry
-	// carries the branch ref (refs/heads/<name>); surface its short name.
-	if row.Branch == "" && ew.entry != nil && ew.entry.Branch != "" {
+	// Agents can switch branches after provisioning. Show the branch that
+	// Git will actually keep, including a detached HEAD with no branch.
+	if ew.entry != nil {
 		row.Branch = strings.TrimPrefix(ew.entry.Branch, "refs/heads/")
+		row.Locked = ew.entry.Locked
+		row.Detached = ew.entry.Detached
 	}
 
 	// STALE: no on-disk dir — no flag computation (dirty=0, unpushed=null, etc.).
@@ -496,6 +449,10 @@ func (h *cleanupPanelHandlers) buildRow(ctx context.Context, p projectMeta, ew e
 	if _, statErr := os.Stat(ew.path); statErr != nil {
 		return row
 	}
+	if be, blocked := classifyRemoveBlocked(checkRemovalAccess(ctx, ew.path), ew.path); blocked {
+		row.Blocked = true
+		row.BlockedPath = &be.Path
+	}
 
 	if n, derr := h.wt.DirtyCount(ctx, ew.path); derr == nil {
 		row.Dirty = n
@@ -508,13 +465,15 @@ func (h *cleanupPanelHandlers) buildRow(ctx context.Context, p projectMeta, ew e
 		slog.Warn("stash count failed", "path", ew.path, "error", serr)
 	}
 	if ew.task != nil {
-		row.Sessions = h.cleanupSessionCount(ctx, ew.task.id)
+		var err error
+		row.Sessions, err = cleanupSessionCount(ctx, h.db, h.mgr, h.tmuxClient, ew.task.id)
+		row.SessionsUnavailable = err != nil
 	}
 
 	// Unpushed: resolve the base NETWORK-FREE per row (Pattern 3); a resolution
 	// or count failure ⇒ leave Unpushed nil (the client renders "Unpushed?").
 	if base, ok := h.unpushedBase(ctx, p.repoPath, ew); ok {
-		if n, uerr := h.wt.UnpushedCount(ctx, ew.path, base); uerr == nil {
+		if n, uerr := h.wt.LocalCommitCount(ctx, ew.path, base); uerr == nil {
 			row.Unpushed = &n
 		} else {
 			slog.Warn("unpushed count failed", "path", ew.path, "base", base, "error", uerr)
@@ -670,14 +629,14 @@ func (h *cleanupPanelHandlers) remove(w http.ResponseWriter, r *http.Request) {
 		taskID = ew.task.id
 	}
 
-	// taskID==0 (orphan) → cleanupSessionCount/liveTmuxNames are no-ops (tmux
-	// rows are keyed by task_id; an orphan has none).
-	count := h.cleanupSessionCount(ctx, taskID)
-	live := h.liveTmuxNames(ctx, taskID)
+	if taskID > 0 {
+		unlock := h.mgr.LockTaskLifecycle(taskID)
+		defer unlock()
+	}
 
 	removed, reason, err := CleanupWorktreeGated(
-		ctx, h.db, h.wt, h.mgr, h.tmuxClient, live,
-		taskID, repo, path, count, req.StopSessions, req.Force)
+		ctx, h.db, h.wt, h.mgr, h.tmuxClient,
+		taskID, repo, path, req.StopSessions, req.Force)
 
 	// D-01: a permission block is a distinct 200 outcome, not a 500. The git
 	// registration + DB row stay intact (CleanupWorktreeGated did not proceed).
@@ -754,13 +713,13 @@ func (h *cleanupPanelHandlers) cleanEligible(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if opts.Targets != nil {
-		selected := make(map[string]bool)
+		selected := make(map[string]int64)
 		for _, it := range opts.Targets {
-			selected[it.Repo+"\x00"+it.Path] = true
+			selected[it.Repo+"\x00"+it.Path] = it.TaskID
 		}
 		filtered := make([]eligibleItem, 0)
 		for _, it := range items {
-			if selected[it.Repo+"\x00"+it.Path] {
+			if id, ok := selected[it.Repo+"\x00"+it.Path]; ok && id == it.TaskID {
 				filtered = append(filtered, it)
 			}
 		}
@@ -795,19 +754,10 @@ func (h *cleanupPanelHandlers) cleanEligible(w http.ResponseWriter, r *http.Requ
 		if ctx.Err() != nil {
 			return
 		}
-		// Recheck the opt-in gates immediately before removal, too.
-		if !h.passesAllGates(ctx, it.Repo, it.worktree, opts) {
-			progress.Skipped++
+		if h.removeEligible(ctx, it, opts) {
+			progress.Removed++
 		} else {
-			count := h.cleanupSessionCount(ctx, it.TaskID)
-			live := h.liveTmuxNames(ctx, it.TaskID)
-			ok, _, err := CleanupWorktreeGated(ctx, h.db, h.wt, h.mgr, h.tmuxClient, live,
-				it.TaskID, it.Repo, it.Path, count, false, opts.IncludeDirty)
-			if err != nil || !ok {
-				progress.Skipped++
-			} else {
-				progress.Removed++
-			}
+			progress.Skipped++
 		}
 		progress.Completed++
 		if !emit() {
@@ -822,8 +772,36 @@ func (h *cleanupPanelHandlers) cleanEligible(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]any{"removed": progress.Removed, "skipped": progress.Skipped})
 }
 
+// A long bulk pass can overlap a task being reopened or a new session
+// starting. Revalidate each previewed target just before removing it.
+func (h *cleanupPanelHandlers) removeEligible(ctx context.Context, it eligibleItem, opts cleanupOptions) bool {
+	ew := it.worktree
+	if t := ew.task; t != nil {
+		unlock := h.mgr.LockTaskLifecycle(t.id)
+		defer unlock()
+		var current bool
+		err := h.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE id=?
+			AND project_id=? AND status=? AND source=? AND worktree_path=? AND adopted_root IS NULL)`,
+			t.id, t.projectID, t.status, t.source, it.Path).Scan(&current)
+		if err != nil || !current {
+			return false
+		}
+	}
+	entry, err := h.wt.LinkedEntry(ctx, it.Repo, it.Path)
+	if err != nil || ew.entry == nil || entry.Branch != ew.entry.Branch {
+		return false
+	}
+	ew.entry = &entry
+	if !h.passesAllGates(ctx, it.Repo, ew, opts) {
+		return false
+	}
+	removed, _, err := CleanupWorktreeGated(ctx, h.db, h.wt, h.mgr, h.tmuxClient,
+		it.TaskID, it.Repo, it.Path, false, opts.IncludeDirty)
+	return err == nil && removed
+}
+
 // computeEligible uses the same enumeration as the list. Only completed or
-// orphaned worktrees qualify; options relax the dirty and unpushed/stash gates.
+// orphaned worktrees qualify; options relax the dirty and local-commit checks.
 // Unresolvable bases remain protected unless unpushed commits are opted in.
 func (h *cleanupPanelHandlers) computeEligible(ctx context.Context, opts cleanupOptions) ([]eligibleItem, error) {
 	groups, err := h.enumerate(ctx)
@@ -850,7 +828,7 @@ func (h *cleanupPanelHandlers) computeEligible(ctx context.Context, opts cleanup
 			}
 
 			// Every gate not explicitly opted out of must pass.
-			if !h.passesAllGates(ctx, g.meta.repoPath, ew, opts) {
+			if !h.passesAllGates(ctx, g.meta.repoPath, ew, opts) || checkRemovalAccess(ctx, ew.path) != nil {
 				continue
 			}
 
@@ -903,46 +881,36 @@ func (h *cleanupPanelHandlers) eligibilityReason(ew enumWorktree) (string, bool)
 	return "", false
 }
 
-// passesAllGates requires no sessions and checks every non-overridden gate.
-// Git errors remain ineligible. Detached HEADs cannot promise a surviving
-// branch, so they remain protected when unpushed commits are opted in.
+// Bulk cleanup never overrides a Git lock or removes a detached checkout.
+// Stashes are shared by the repository and survive worktree removal.
 func (h *cleanupPanelHandlers) passesAllGates(ctx context.Context, repo string, ew enumWorktree, opts cleanupOptions) bool {
-	// Sessions.
-	if ew.task != nil && h.cleanupSessionCount(ctx, ew.task.id) > 0 {
+	if ew.entry == nil || !ew.entry.CanClean() {
 		return false
 	}
-	// Dirty.
-	dirty, derr := h.wt.DirtyCount(ctx, ew.path)
-	if derr != nil || (dirty > 0 && !opts.IncludeDirty) {
+	if ew.task != nil {
+		if count, err := cleanupSessionCount(ctx, h.db, h.mgr, h.tmuxClient, ew.task.id); err != nil || count > 0 {
+			return false
+		}
+	}
+	dirty, err := h.wt.DirtyCount(ctx, ew.path)
+	if err != nil || (dirty > 0 && !opts.IncludeDirty) {
 		return false
 	}
-	// Stash.
-	stash, serr := h.wt.StashCount(ctx, ew.path)
-	if serr != nil || (stash > 0 && !opts.IncludeUnpushed) {
-		return false
-	}
-	// Explicit consent permits unpushed commits (the branch survives).
 	if opts.IncludeUnpushed {
-		return ew.entry != nil && !ew.entry.Detached && ew.entry.Branch != ""
+		return true
 	}
-	// Without consent, an unresolved base is ineligible.
 	base, ok := h.unpushedBase(ctx, repo, ew)
 	if !ok {
 		return false
 	}
-	unpushed, uerr := h.wt.UnpushedCount(ctx, ew.path, base)
-	if uerr != nil || unpushed > 0 {
-		return false
-	}
-	return true
+	local, err := h.wt.LocalCommitCount(ctx, ew.path, base)
+	return err == nil && local == 0
 }
 
 // --- HTTP: POST /api/worktrees/clear-pointer (stale-pointer reconcile, D-07) ---
 
-// clearPointer nulls a stale task's worktree columns (keeping the row + branch
-// history) and prunes the stale git registration at the task's project repo
-// (D-07). Deletes NO files — the dir is already gone (that is what "stale"
-// means). Returns 204.
+// clearPointer clears a link only when Git still has no matching registration.
+// An unregistered directory may still contain files. Leave it for review.
 func (h *cleanupPanelHandlers) clearPointer(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		TaskID int64 `json:"task_id"`
@@ -959,12 +927,9 @@ func (h *cleanupPanelHandlers) clearPointer(w http.ResponseWriter, r *http.Reque
 	ctx, cancel := context.WithTimeout(r.Context(), enumTimeout)
 	defer cancel()
 
-	// Look up the task's project repo BEFORE nulling the columns so we can prune
-	// the stale git registration there.
-	var repo string
-	err := h.db.QueryRowContext(ctx,
-		`SELECT (SELECT repo_path FROM projects WHERE projects.id = tasks.project_id)
-		 FROM tasks WHERE tasks.id = ?`, req.TaskID).Scan(&repo)
+	unlock := h.mgr.LockTaskLifecycle(req.TaskID)
+	defer unlock()
+	task, repo, _, err := h.loadTaskRepo(req.TaskID)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "task not found")
 		return
@@ -974,16 +939,31 @@ func (h *cleanupPanelHandlers) clearPointer(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Null the pointer, KEEP the row + branch history (D-07 / D-34).
+	if task.WorktreePath == nil || task.Adopted {
+		writeError(w, http.StatusConflict, "task no longer has a stale worktree")
+		return
+	}
+	entries, err := h.wt.List(ctx, repo)
+	if err != nil {
+		writeError(w, http.StatusConflict, "could not verify the stale worktree")
+		return
+	}
+	for _, entry := range entries {
+		if filepath.Clean(entry.Path) == filepath.Clean(*task.WorktreePath) {
+			writeError(w, http.StatusConflict, "worktree is registered in Git")
+			return
+		}
+	}
 	result, uerr := h.db.ExecContext(ctx,
-		`UPDATE tasks SET branch = NULL, worktree_path = NULL, worktree_error = NULL WHERE id = ? AND adopted_root IS NULL`,
-		req.TaskID)
+		`UPDATE tasks SET branch = NULL, worktree_path = NULL, worktree_error = NULL
+		 WHERE id = ? AND adopted_root IS NULL AND worktree_path = ?`,
+		req.TaskID, *task.WorktreePath)
 	if uerr != nil {
 		writeError(w, http.StatusInternalServerError, uerr.Error())
 		return
 	}
 	if n, _ := result.RowsAffected(); n == 0 {
-		writeError(w, http.StatusConflict, adoptedReason)
+		writeError(w, http.StatusConflict, "task worktree changed")
 		return
 	}
 

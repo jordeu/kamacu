@@ -875,7 +875,7 @@ func (h *projectHandlers) deleteManaged(w http.ResponseWriter, r *http.Request, 
 		target := fmt.Sprintf("task #%d", wt.taskID)
 		// Session checks include tasks whose worktree was cleaned up or never
 		// provisioned. Their agents may still be running in the clone root.
-		if h.cleanupSessionCount(ctx, wt.taskID) > 0 {
+		if count, err := cleanupSessionCount(ctx, h.db, h.mgr, h.tmuxClient, wt.taskID); err != nil || count > 0 {
 			path := wt.path
 			if path == "" {
 				path = clone
@@ -1073,11 +1073,9 @@ func (h *projectHandlers) removeLinkedWorktrees(ctx context.Context, clone strin
 		// stopSessions=true: the gate phase already verified idleness; any
 		// session that appeared since is intentionally reaped during teardown
 		// (the gate is the user-facing refuse; teardown stops what remains).
-		count := h.cleanupSessionCount(ctx, wt.taskID)
-		live := h.liveTmuxNames(ctx, wt.taskID)
 		removed, reason, cerr := CleanupWorktreeGated(
-			ctx, h.db, h.wt, h.mgr, h.tmuxClient, live,
-			wt.taskID, clone, wt.path, count, true /*stopSessions*/, force)
+			ctx, h.db, h.wt, h.mgr, h.tmuxClient,
+			wt.taskID, clone, wt.path, true /*stopSessions*/, force)
 		if cerr != nil {
 			return cerr
 		}
@@ -1192,59 +1190,6 @@ func gateReasonKind(reason string) string {
 	default:
 		return "uncommitted"
 	}
-}
-
-// --- session-count helpers (replicated from worktreeHandlers; ~30 lines, keeps
-// the package boundary clean per the plan's interface note). ---
-
-// runningSessions counts the task's in-memory running sessions.
-func (h *projectHandlers) runningSessions(taskID int64) int {
-	n := 0
-	for _, info := range h.mgr.ListByTask(taskID) {
-		if info.Status == session.StatusRunning {
-			n++
-		}
-	}
-	return n
-}
-
-// liveTmuxNames returns the task's tmux session names alive on the dedicated
-// socket (probed via has-session; an inconclusive probe is never read as
-// alive). Mirrors worktreeHandlers.liveTmuxNames.
-func (h *projectHandlers) liveTmuxNames(ctx context.Context, taskID int64) []string {
-	rows, err := h.db.QueryContext(ctx, `SELECT name FROM tmux_sessions WHERE task_id = ?`, taskID)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	var names []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			continue
-		}
-		names = append(names, name)
-	}
-	live := make([]string, 0, len(names))
-	for _, name := range names {
-		if alive, herr := h.tmuxClient.HasSession(ctx, name); alive && herr == nil {
-			live = append(live, name)
-		}
-	}
-	return live
-}
-
-// cleanupSessionCount folds live detached tmux survivors into the in-memory
-// running-session count (one honest number, no double-count). Mirrors
-// worktreeHandlers.cleanupSessionCount.
-func (h *projectHandlers) cleanupSessionCount(ctx context.Context, taskID int64) int {
-	count := h.runningSessions(taskID)
-	for _, name := range h.liveTmuxNames(ctx, taskID) {
-		if !h.mgr.HasLiveTmux(name) {
-			count++
-		}
-	}
-	return count
 }
 
 // pathID parses the {id} path value; writes a 400 and returns ok=false on failure.

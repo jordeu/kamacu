@@ -91,7 +91,7 @@ Run the tests and use Git or your agent to commit, push or open a pull request. 
 
 ![The task status menu with In Progress selected and In Review available](images/task-status.png)
 
-Once you’re satisfied, choose **Done**. If the task still has a worktree, Kamacu asks about cleanup. Select **Keep worktree** if you need the files. Review the [cleanup options](settings.md#cleanup) before removing anything.
+Once you’re satisfied, choose **Done**. If the task still has a worktree, Kamacu asks about cleanup. **Keep worktree** defers removal. [Automatic cleanup](settings.md#cleanup) can still reclaim a clean, idle worktree while the task stays in Done.
 
 ### Check a linked pull request
 

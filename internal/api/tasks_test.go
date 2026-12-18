@@ -1315,3 +1315,34 @@ func TestTaskListPRLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskDeleteReclaimsOnlySafeWorktrees(t *testing.T) {
+	for _, state := range []string{"clean", "dirty", "local", "adopted", "locked"} {
+		t.Run(state, func(t *testing.T) {
+			srv, env := newWorktreeServer(t)
+			id, repo, path, branch := provisionedTask(t, srv, "Delete task")
+			switch state {
+			case "dirty":
+				if err := os.WriteFile(filepath.Join(path, "keep.txt"), []byte("unsaved"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "local":
+				gitIn(t, path, "commit", "--allow-empty", "-m", "unpublished")
+			case "adopted":
+				if _, err := env.db.Exec("INSERT INTO adopted_directories(path) VALUES (?)", path); err != nil {
+					t.Fatal(err)
+				}
+			case "locked":
+				gitIn(t, repo, "worktree", "lock", path)
+			}
+			status, body := doJSON(t, "DELETE", fmt.Sprintf("%s/api/tasks/%d", srv.URL, id), nil)
+			if status != http.StatusNoContent {
+				t.Fatal(status, body)
+			}
+			if _, err := os.Stat(path); (state == "clean" && !os.IsNotExist(err)) || (state != "clean" && err != nil) {
+				t.Fatalf("unexpected worktree after deletion: %v", err)
+			}
+			gitIn(t, repo, "rev-parse", "--verify", "refs/heads/"+branch)
+		})
+	}
+}

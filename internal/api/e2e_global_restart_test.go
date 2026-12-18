@@ -25,17 +25,9 @@ package api
 // OUT of the inherited env: a Kamacu terminal exports all three, and the
 // hook token is a secret (17-RESEARCH Pitfall 2).
 //
-// One production seam defeats plain TMUX_TMPDIR isolation and is handled
-// here: the session manager's tmux spawn arm carries an explicit env
-// allow-list (the TMUX/TMUX_PANE leak scrub, manager.go) that DROPS
-// TMUX_TMPDIR — the spawned attach client would resolve the socket at the
-// DEFAULT directory (the user's REAL tmux server) while every server-side
-// probe honors the sandbox dir. The harness therefore prepends a sandbox
-// bin dir to the child PATH holding a tiny `tmux` wrapper that re-exports
-// the sandbox socket dir and execs the real binary — every tmux invocation
-// from inside the server (spawn arm AND probes) then agrees on the socket.
-// (The production-side inconsistency — probes honor TMUX_TMPDIR, spawns
-// scrub it — is logged for the D-63 env-hygiene plan.)
+// The tmux wrapper rejects invocations outside the sandbox. A regression
+// in the PTY environment must fail the test before it can touch a user's
+// tmux server, even when the child uses the production socket name.
 
 import (
 	"context"
@@ -111,19 +103,13 @@ func newE2EServer(t *testing.T) *e2eServer {
 	if err := os.MkdirAll(tmuxDir, 0o755); err != nil {
 		t.Fatalf("mkdir tmux socket dir: %v", err)
 	}
-	// The socket-dir tmux wrapper (see the file doc comment): production's
-	// tmux spawn arm scrubs TMUX_TMPDIR, so a PATH shim is the only
-	// harness-side way to keep the spawned tabs on the sandbox socket.
+	// Verify that attaches and probes inherit the same socket directory.
 	binDir := filepath.Join(sandbox, "bin")
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		t.Fatalf("mkdir sandbox bin dir: %v", err)
 	}
 	wrapper := "#!/bin/sh\n" +
-		"# e2e socket-dir shim: re-arm the sandbox tmux socket dir for every\n" +
-		"# tmux invocation from inside the spawned server (the spawn arm's env\n" +
-		"# allow-list drops it; without this the tabs land on the real socket).\n" +
-		"TMUX_TMPDIR='" + tmuxDir + "'\n" +
-		"export TMUX_TMPDIR\n" +
+		"[ \"$TMUX_TMPDIR\" = '" + tmuxDir + "' ] || exit 2\n" +
 		"exec '" + realTmux + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(binDir, "tmux"), []byte(wrapper), 0o755); err != nil {
 		t.Fatalf("write tmux socket-dir wrapper: %v", err)

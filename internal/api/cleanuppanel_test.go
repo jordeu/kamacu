@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"kamacu/internal/session"
+	"kamacu/internal/settings"
 	"kamacu/internal/store"
 	"kamacu/internal/tmux"
 	"kamacu/internal/worktree"
@@ -129,25 +130,27 @@ func addLinkedWorktree(t *testing.T, repo, branch string) string {
 // projectGroupsFromList parses the GET /api/worktrees response into typed
 // helpers a test can assert on without re-deriving the JSON shape each time.
 type listResp struct {
-	Projects []struct {
+	Unregistered []unregisteredFolder `json:"unregistered"`
+	Projects     []struct {
 		ProjectID   int64  `json:"project_id"`
 		ProjectName string `json:"project_name"`
 		IconLetters string `json:"icon_letters"`
 		IconColor   string `json:"icon_color"`
 		Worktrees   []struct {
-			Repo           string  `json:"repo"`
-			Path           string  `json:"path"`
-			TaskID         int64   `json:"task_id"`
-			Classification string  `json:"classification"`
-			Association    *string `json:"association"`
-			PRState        *string `json:"pr_state"`
-			Branch         string  `json:"branch"`
-			Dirty          int     `json:"dirty"`
-			Unpushed       *int    `json:"unpushed"`
-			Stash          int     `json:"stash"`
-			Blocked        bool    `json:"blocked"`
-			BlockedPath    *string `json:"blocked_path"`
-			Sessions       int     `json:"sessions"`
+			Repo                string  `json:"repo"`
+			Path                string  `json:"path"`
+			TaskID              int64   `json:"task_id"`
+			Classification      string  `json:"classification"`
+			Association         *string `json:"association"`
+			PRState             *string `json:"pr_state"`
+			Branch              string  `json:"branch"`
+			Dirty               int     `json:"dirty"`
+			Unpushed            *int    `json:"unpushed"`
+			Stash               int     `json:"stash"`
+			Blocked             bool    `json:"blocked"`
+			BlockedPath         *string `json:"blocked_path"`
+			Sessions            int     `json:"sessions"`
+			SessionsUnavailable bool    `json:"sessions_unavailable"`
 		} `json:"worktrees"`
 	} `json:"projects"`
 	Counts struct {
@@ -673,10 +676,12 @@ func TestWorktreeCleanupBlocked(t *testing.T) {
 	if body["path"] == nil || body["path"] == "" {
 		t.Errorf("blocked response missing offending path: %v", body)
 	}
-	// Pitfall 1: no --force retry — the tree survives as a blocked shell.
-	if _, err := os.Stat(wtPath); os.IsNotExist(err) {
-		t.Errorf("worktree dir vanished — a --force retry was attempted on the blocked case")
+	// Refuse before invoking Git. A failed Git removal can leave a shell
+	// directory even after it has already deleted the registration.
+	if _, err := env.wt.LinkedEntry(t.Context(), repo, wtPath); err != nil {
+		t.Fatal("blocked removal lost Git registration", err)
 	}
+	gitIn(t, wtPath, "rev-parse", "--verify", "HEAD")
 }
 
 // TestWorktreeCleanupCleanEligibleDryRun: preview with 1 orphan (clean) + 1
@@ -785,6 +790,22 @@ func TestWorktreeCleanupClearPointer(t *testing.T) {
 	}
 	if br != "" {
 		t.Errorf("branch = %q, want NULL after clear-pointer (columns nulled, row kept)", br)
+	}
+}
+
+func TestWorktreeCleanupClearPointerAfterCheckoutRecreated(t *testing.T) {
+	srv, env := newCleanupPanelServer(t, &stubPRState{})
+	repo := gitRepoWithCommit(t)
+	pid := seedProjectFull(t, env.db, "Restored", repo)
+	path := filepath.Join(t.TempDir(), "restored")
+	id := seedTaskFull(t, env.db, pid, "Back", "done", "restored", path, "manual", 0, "")
+	gitIn(t, repo, "worktree", "add", "-b", "restored", path)
+	status, body := postJSON(t, srv.URL+"/api/worktrees/clear-pointer", map[string]any{"task_id": id})
+	if status != http.StatusConflict {
+		t.Fatalf("clear pointer = %d, want conflict, body %v", status, body)
+	}
+	if branch, got := taskColsFor(t, env.db, id); branch != "restored" || got != path {
+		t.Fatalf("lost registered checkout %q %q", branch, got)
 	}
 }
 
@@ -911,8 +932,8 @@ func TestWorktreeCleanupInclusionOptions(t *testing.T) {
 		want            int
 	}{
 		{"defaults", false, false, 0},
-		{"unpushed and stash", true, false, 1},
-		{"dirty alone still blocked by stash", false, true, 0},
+		{"unpushed only", true, false, 1},
+		{"dirty only despite unrelated stash", false, true, 1},
 		{"both", true, true, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -956,9 +977,14 @@ func TestWorktreeCleanupInclusionOptions(t *testing.T) {
 			}
 			gitIn(t, repo, "show-ref", "--verify", "refs/heads/local")
 			gitIn(t, repo, "rev-parse", "--verify", "refs/stash")
-			if tc.want < 2 {
+			if !tc.dirty {
 				if _, err := os.Stat(dirty); err != nil {
 					t.Fatal("dirty worktree removed without consent", err)
+				}
+			}
+			if !tc.unpushed {
+				if _, err := os.Stat(local); err != nil {
+					t.Fatal("local commit removed without consent", err)
 				}
 			}
 		})
@@ -1157,4 +1183,214 @@ func TestWorktreeCleanupRemoveLockedCleanWorktree(t *testing.T) {
 		t.Fatalf("worktree pointer remains: %q", wp)
 	}
 	gitIn(t, repo, "rev-parse", "--verify", "refs/heads/locked-clean")
+}
+
+func TestWorktreeCleanupPublishedTopicWithSharedStash(t *testing.T) {
+	srv, env := newCleanupPanelServer(t, &stubPRState{})
+	repo := gitRepoWithCommit(t)
+	pid := seedProjectFull(t, env.db, "Shared stash", repo)
+	path := addLinkedWorktree(t, repo, "topic")
+	seedTaskFull(t, env.db, pid, "Done", "done", "original", path, "manual", 0, "")
+	gitIn(t, path, "commit", "--allow-empty", "-m", "published topic")
+	gitIn(t, path, "update-ref", "refs/remotes/origin/topic", "HEAD")
+	if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("main WIP"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, repo, "stash", "push")
+	stash := gitOut(t, repo, "rev-parse", "refs/stash")
+	row := getList(t, srv).Projects[0].Worktrees[0]
+	if row.Branch != "topic" || row.Stash != 1 || row.Unpushed == nil || *row.Unpushed != 0 {
+		t.Fatalf("misleading cleanup row: %+v", row)
+	}
+	_, preview := postJSON(t, srv.URL+"/api/worktrees/clean-eligible?dry_run=1", nil)
+	if items := preview["items"].([]any); len(items) != 1 {
+		t.Fatal("published branch excluded by shared stash", preview)
+	}
+	status, result := postJSON(t, srv.URL+"/api/worktrees/clean-eligible", map[string]any{"targets": preview["items"]})
+	if status != 200 || result["removed"] != float64(1) {
+		t.Fatal(status, result)
+	}
+	if got := gitOut(t, repo, "rev-parse", "refs/stash"); got != stash {
+		t.Fatal("stash changed")
+	}
+	gitIn(t, repo, "rev-parse", "--verify", "refs/heads/topic")
+}
+
+func TestWorktreeCleanupBulkRespectsLocksAndDetachedTasks(t *testing.T) {
+	srv, env := newCleanupPanelServer(t, &stubPRState{})
+	repo := gitRepoWithCommit(t)
+	pid := seedProjectFull(t, env.db, "Protected", repo)
+	for _, branch := range []string{"locked", "detached"} {
+		path := addLinkedWorktree(t, repo, branch)
+		seedTaskFull(t, env.db, pid, branch, "done", branch, path, "manual", 0, "")
+		if branch == "locked" {
+			gitIn(t, repo, "worktree", "lock", path)
+		} else {
+			gitIn(t, path, "switch", "--detach")
+		}
+	}
+	for _, opts := range []map[string]any{nil, {"include_dirty": true, "include_unpushed": true}} {
+		status, result := postJSON(t, srv.URL+"/api/worktrees/clean-eligible", opts)
+		if status != 200 || result["removed"] != float64(0) {
+			t.Fatal("bulk cleanup bypassed lock or detached checkout", status, result)
+		}
+	}
+}
+
+func TestWorktreeCleanupCannotVerifyDetachedSession(t *testing.T) {
+	srv, env := newCleanupPanelServer(t, &stubPRState{})
+	repo := gitRepoWithCommit(t)
+	pid := seedProjectFull(t, env.db, "Unavailable tmux", repo)
+	path := addLinkedWorktree(t, repo, "shell")
+	id := seedTaskFull(t, env.db, pid, "Done", "done", "shell", path, "manual", 0, "")
+	if _, err := env.db.Exec("INSERT INTO tmux_sessions(task_id,n,name) VALUES (?,1,'saved')", id); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\nexit 2\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	row := getList(t, srv).Projects[0].Worktrees[0]
+	if row.Sessions != 0 || !row.SessionsUnavailable {
+		t.Fatalf("inconclusive session probe reported as certain: %+v", row)
+	}
+	if removed, _, err := CleanupIdleTaskWorktree(t.Context(), env.db, env.wt, env.mgr, tmux.Client{}, id, repo, path); removed || err == nil {
+		t.Fatal("automatic cleanup ignored failed session check")
+	}
+	_, preview := postJSON(t, srv.URL+"/api/worktrees/clean-eligible?dry_run=1", map[string]any{"include_dirty": true, "include_unpushed": true})
+	if len(preview["items"].([]any)) != 0 {
+		t.Fatal("bulk cleanup ignored failed session check")
+	}
+	status, _ := postJSON(t, srv.URL+"/api/worktrees/remove", map[string]any{
+		"repo": repo, "path": path, "stop_sessions": true, "force": true,
+	})
+	if _, err := os.Stat(path); status != 500 || err != nil {
+		t.Fatal("forced cleanup ignored a failed stop", status, err)
+	}
+}
+
+func TestWorktreeCleanupOrphanLeavesGlobalSessionRunning(t *testing.T) {
+	srv, env := newCleanupPanelServer(t, &stubPRState{})
+	repo := gitRepoWithCommit(t)
+	seedProjectFull(t, env.db, "Orphans", repo)
+	path := addLinkedWorktree(t, repo, "orphan")
+	sess, err := env.mgr.Spawn(session.SpawnOpts{Cwd: t.TempDir(), Shell: "/bin/sh", Global: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Stop()
+	status, result := postJSON(t, srv.URL+"/api/worktrees/remove", map[string]any{
+		"repo": repo, "path": path, "stop_sessions": true, "force": true,
+	})
+	if status != 204 || sess.Info().Status != session.StatusRunning {
+		t.Fatal("orphan removal affected global session", status, result, sess.Info().Status)
+	}
+}
+
+func TestCleanupUnregisteredFoldersAreReadOnly(t *testing.T) {
+	srv, env := newCleanupPanelServer(t, &stubPRState{})
+	repo := gitRepoWithCommit(t)
+	pid := seedProjectFull(t, env.db, "Leftovers", repo)
+	base := t.TempDir()
+	if err := settings.Set(env.db, settings.KeyWorktreeBase, base); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, filepath.Base(repo))
+	makeDir := func(name string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	broken := makeDir("broken-1")
+	missing := makeDir("missing-2")
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: ../gone\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	makeDir("other")
+	makeDir("repo-3/.git")
+	makeDir("../unrelated/task-7")
+	if err := os.Symlink(missing, filepath.Join(dir, "link-4")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.db.Exec("INSERT INTO adopted_directories(path) VALUES (?)", makeDir("adopted-5")); err != nil {
+		t.Fatal(err)
+	}
+	active := filepath.Join(dir, "active-6")
+	gitIn(t, repo, "worktree", "add", "-b", "active", active)
+	seedTaskFull(t, env.db, pid, "Active", "in_progress", "active", active, "manual", 0, "")
+
+	resp := getList(t, srv)
+	found := resp.Unregistered
+	if resp.Counts.Total != 0 || len(found) != 2 || found[0] != (unregisteredFolder{broken, "broken_link"}) ||
+		found[1] != (unregisteredFolder{missing, "missing_metadata"}) {
+		t.Fatalf("unexpected cleanup inventory: %+v", resp)
+	}
+	_, result := postJSON(t, srv.URL+"/api/worktrees/clean-eligible", map[string]any{"include_dirty": true, "include_unpushed": true})
+	if result["removed"] != float64(0) {
+		t.Fatal(result)
+	}
+	for _, folder := range found {
+		status, _ := postJSON(t, srv.URL+"/api/worktrees/remove", map[string]any{"repo": repo, "path": folder.Path, "force": true})
+		if status != http.StatusNotFound {
+			t.Fatal("unregistered path accepted for forced removal", status)
+		}
+		if _, err := os.Stat(folder.Path); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCleanupProtectsIgnoredReadOnlyCacheBeforeGitRemoval(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory write permissions")
+	}
+	srv, env := newCleanupPanelServer(t, &stubPRState{})
+	repo := gitRepoWithCommit(t)
+	pid := seedProjectFull(t, env.db, "Cache", repo)
+	path := addLinkedWorktree(t, repo, "finished")
+	id := seedTaskFull(t, env.db, pid, "Done", "done", "finished", path, "manual", 0, "")
+	cache := filepath.Join(path, ".ruff_cache")
+	if err := os.Mkdir(cache, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, ".gitignore"), []byte("*\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cache, 0555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(cache, 0755)
+	row := getList(t, srv).Projects[0].Worktrees[0]
+	if row.Dirty != 0 || !row.Blocked || row.BlockedPath == nil || *row.BlockedPath != cache {
+		t.Fatalf("missing blocked warning for a clean checkout: %+v", row)
+	}
+	_, preview := postJSON(t, srv.URL+"/api/worktrees/clean-eligible?dry_run=1", map[string]any{"include_dirty": true, "include_unpushed": true})
+	if len(preview["items"].([]any)) != 0 {
+		t.Fatal("blocked checkout included in preview")
+	}
+	clean := func() (bool, string, error) {
+		return CleanupIdleTaskWorktree(t.Context(), env.db, env.wt, env.mgr, tmux.Client{}, id, repo, path)
+	}
+	if removed, reason, err := clean(); removed || reason != "blocked" || err == nil {
+		t.Fatal(removed, reason, err)
+	}
+	if _, err := env.wt.LinkedEntry(t.Context(), repo, path); err != nil {
+		t.Fatal("partial removal lost the Git registration", err)
+	}
+	if _, err := os.Stat(filepath.Join(path, "file.txt")); err != nil {
+		t.Fatal("partial removal lost tracked files", err)
+	}
+	if err := os.Chmod(cache, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if row := getList(t, srv).Projects[0].Worktrees[0]; row.Blocked {
+		t.Fatal("blocked warning did not clear")
+	}
+	if removed, reason, err := clean(); !removed || err != nil {
+		t.Fatal(removed, reason, err)
+	}
 }

@@ -383,6 +383,12 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 			"USER=" + os.Getenv("USER"),
 			"SHELL=" + os.Getenv("SHELL"),
 		}
+		// The tmux probes, reattach and kill commands inherit the server's
+		// socket directory. Use it for creation too, or the same -L name
+		// can refer to two different servers and leave a detached shell.
+		if dir := os.Getenv("TMUX_TMPDIR"); dir != "" {
+			cmd.Env = append(cmd.Env, "TMUX_TMPDIR="+dir)
+		}
 	} else {
 		// SHELL-02: a non-empty opts.Shell (the settings value, e.g. "bash")
 		// is resolved via LookPath and fails BEFORE any PTY allocation —

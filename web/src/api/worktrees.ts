@@ -9,6 +9,7 @@ export interface WorktreeState {
   path: string;
   dirty_files: number;
   running_sessions: number;
+  sessions_unavailable?: boolean;
 }
 
 /**

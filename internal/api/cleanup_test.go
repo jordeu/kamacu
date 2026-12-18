@@ -77,8 +77,8 @@ func TestCleanupWorktreeGatedOrphanSkipsUpdate(t *testing.T) {
 	otherTask := seedTask(t, env.db, pid, "branch-x", "/some/path")
 
 	removed, reason, err := CleanupWorktreeGated(
-		ctx, env.db, env.wt, env.mgr, tmux.Client{}, nil,
-		0 /*orphan taskID*/, repo, wtPath, 0 /*sessionCount*/, false, false)
+		ctx, env.db, env.wt, env.mgr, tmux.Client{},
+		0 /*orphan taskID*/, repo, wtPath, false, false)
 	if err != nil || reason != "" || !removed {
 		t.Fatalf("orphan cleanup = (removed=%v, reason=%q, err=%v), want (true, \"\", nil)", removed, reason, err)
 	}
@@ -103,8 +103,8 @@ func TestCleanupWorktreeGatedReferencedRunsUpdate(t *testing.T) {
 	id := seedTask(t, env.db, pid, "feature", wtPath)
 
 	removed, reason, err := CleanupWorktreeGated(
-		ctx, env.db, env.wt, env.mgr, tmux.Client{}, nil,
-		id, repo, wtPath, 0, false, false)
+		ctx, env.db, env.wt, env.mgr, tmux.Client{},
+		id, repo, wtPath, false, false)
 	if err != nil || reason != "" || !removed {
 		t.Fatalf("referenced cleanup = (removed=%v, reason=%q, err=%v), want (true, \"\", nil)", removed, reason, err)
 	}
@@ -140,8 +140,8 @@ func TestCleanupWorktreeGatedBlockedOnStderr(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(blocked, 0o755) }) // let t.TempDir cleanup succeed
 
 	removed, reason, err := CleanupWorktreeGated(
-		ctx, env.db, env.wt, env.mgr, tmux.Client{}, nil,
-		0, repo, wtPath, 0, false, false)
+		ctx, env.db, env.wt, env.mgr, tmux.Client{},
+		0, repo, wtPath, false, false)
 	if removed {
 		t.Errorf("blocked cleanup reported removed=true, want false")
 	}
@@ -176,8 +176,8 @@ func TestCleanupWorktreeGatedUnrelatedErrorUnchanged(t *testing.T) {
 	}
 
 	removed, reason, err := CleanupWorktreeGated(
-		ctx, env.db, env.wt, env.mgr, tmux.Client{}, nil,
-		0, notARepo, wtPath, 0, false, false)
+		ctx, env.db, env.wt, env.mgr, tmux.Client{},
+		0, notARepo, wtPath, false, false)
 	if removed {
 		t.Errorf("unrelated-error cleanup reported removed=true, want false")
 	}
