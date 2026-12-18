@@ -5,11 +5,10 @@ const { chromium } = require(process.env.KAMACU_PLAYWRIGHT_PACKAGE || "playwrigh
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const websiteDir = process.env.KAMACU_WEBSITE_DIR;
-const websiteShots = new Set([
-  "board", "board-phone", "sessions", "context", "sidebar", "artifact", "diff", "overview", "activity",
-]);
 const base = process.argv[2] || "http://localhost:4173";
-const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
+// Keep the website captures in sync with the dated sample cards on the page.
+const now = websiteDir ? Date.parse("2026-12-18T14:00:00Z") : Date.now();
+const ago = (minutes) => new Date(now - minutes * 60000).toISOString();
 const projects = ["Atlas Maps", "Route API", "Field Notes", "Trail Guide"].map((name, i) => ({
   id: i + 1,
   name,
@@ -135,8 +134,8 @@ const question = {
   kind: "question",
   status: "pending",
   revision: 1,
-  created_at: Date.now(),
-  updated_at: Date.now(),
+  created_at: now,
+  updated_at: now,
 };
 const settings = Object.fromEntries(
   Object.entries({
@@ -211,6 +210,7 @@ async function run() {
     const page = await browser.newPage({
       viewport: { width: 1440, height: 840 },
       deviceScaleFactor: websiteDir ? 2 : 1,
+      timezoneId: websiteDir ? "UTC" : undefined,
       reducedMotion: "reduce",
     });
     page.setDefaultTimeout(10000);
@@ -221,7 +221,7 @@ async function run() {
       errors.push(e.message);
       console.error(e.message);
     });
-    let empty = true;
+    let empty = !websiteDir;
     let finishFirstSave;
     const firstSave = new Promise((resolve) => {
       finishFirstSave = resolve;
@@ -563,12 +563,22 @@ async function run() {
         assert.deepEqual(violations, [], `${name} accessibility issues: ${JSON.stringify(violations)}`);
       }
       const dir = websiteDir || process.env.KAMACU_TOUR_DIR;
-      if (dir && (!websiteDir || websiteShots.has(name)))
+      if (dir)
         await locator.screenshot({
           path: path.join(dir, name + ".png"),
           animations: "disabled",
           caret: "hide",
         });
+    }
+    if (websiteDir) {
+      await page.clock.setFixedTime(now);
+      settings.notification_auto_process = { value: "20m", default: "off" };
+      monitor.profiles.push({ id: 1, revision: 1, name: "Local CLI", provider: "codex_cli" });
+      monitor.default_profile_id = 1;
+      await require("./website-tour.cjs")({ page, base, shot, projects, tasks, question, ago });
+      assert.deepEqual(errors, []);
+      console.log("Website tour checks passed");
+      return;
     }
     await page.goto(base);
     await page.locator("main").getByRole("button", { name: "Add project" }).waitFor();
@@ -604,9 +614,7 @@ async function run() {
     await page.goto(base + "/projects/1");
     await page.getByText(tasks[0].title, { exact: true }).waitFor();
     await page.getByRole("article", { name: "Task #104", exact: true }).getByText("Codex").waitFor();
-    if (websiteDir) await page.setViewportSize({ width: 1360, height: 560 });
     await shot("board");
-    if (websiteDir) await page.setViewportSize({ width: 1440, height: 840 });
     await page.getByRole("button", { name: "Expand active sessions" }).click();
     await page.getByRole("button", { name: "Route API Cache nearby trailheads" }).waitFor();
     await shot("sessions");
@@ -782,12 +790,6 @@ async function run() {
     await page.goto(base + "/projects/1");
     await page.getByText(tasks[0].title, { exact: true }).waitFor();
     await shot("mobile");
-    if (websiteDir) {
-      await page.setViewportSize({ width: 390, height: 525 });
-      await page.getByText(tasks[3].title, { exact: true }).evaluate((el) => el.scrollIntoView({ inline: "center" }));
-      await shot("board-phone");
-      await page.setViewportSize({ width: 390, height: 884 });
-    }
     await page.goto(base + "/inbox?message=offline");
     await page
       .getByRole("button", { name: "Ask before each download", exact: true })

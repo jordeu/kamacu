@@ -30,14 +30,14 @@ p { color: var(--muted); text-wrap: pretty }
 svg { width: 1.25em; height: 1.25em; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round }
 .icons { display: none }
 
-header, footer, nav, nav a, .brand, .actions, .button, summary {
+footer, nav, nav a, .docs, .brand, .actions, .button, summary {
   display: flex;
   align-items: center;
 }
 header, footer, nav { gap: 34px; font-size: 15px; font-weight: 500; color: #d3d4de }
-header { height: 84px; justify-content: space-between }
-nav a { gap: 5px }
-nav svg { width: 14px; height: 14px }
+header { height: 84px; display: grid; align-items: center; grid-template-columns: 1fr auto auto 1fr }
+.docs { gap: 5px }
+.docs svg { width: 14px; height: 14px }
 .brand { gap: 5px; font-size: 25px; letter-spacing: -.042em; font-weight: 680; color: white; margin-left: -6px }
 .brand img { filter: drop-shadow(0 0 11px #ff70174d) }
 .actions { justify-content: center; gap: 14px; margin-top: 30px }
@@ -57,7 +57,7 @@ nav svg { width: 14px; height: 14px }
   letter-spacing: -.025em;
 }
 .button:hover { color: #fff; background-color: #282837; border-color: #ffffff77 }
-.github { min-height: 40px; padding: 0 16px; font-size: 15px; background: #ffffff08; border-color: #ffffff33 }
+.github { justify-self: end; min-height: 40px; padding: 0 16px; font-size: 15px; background: #ffffff08; border-color: #ffffff33 }
 .primary { background-color: var(--peach); color: #221109; border-color: #ffc499; font-weight: 630 }
 .primary:hover { background-color: #ffc08f; color: #221109 }
 .primary svg { stroke-width: 2 }
@@ -82,7 +82,7 @@ h1 span { color: var(--peach) }
   line-height: 1.55;
   text-wrap: balance;
 }
-.hero p { color: #d5d4de; text-shadow: 0 1px 6px var(--bg) }
+.hero p { max-width: 680px; color: #d5d4de; text-shadow: 0 1px 6px var(--bg) }
 .shot {
   display: block;
   position: relative;
@@ -116,7 +116,10 @@ h1 span { color: var(--peach) }
   box-shadow: 0 25px 80px #0005;
 }
 
-main section.wrap { margin-block: 120px }
+.note, figcaption { font-size: 13px; text-align: center; margin: 20px auto 0; color: var(--muted) }
+figure { margin: 0 }
+.chapter { padding-block: 96px; scroll-margin-top: 8px }
+.chapter + .chapter { border-top: 1px solid var(--line) }
 .intro, #install { text-align: center }
 .eyebrow {
   color: var(--peach);
@@ -126,34 +129,95 @@ main section.wrap { margin-block: 120px }
   text-transform: uppercase;
   margin-bottom: 12px;
 }
-h2 { font-size: clamp(36px, 4vw, 56px); line-height: 1.1; letter-spacing: -.045em }
-h3 { font-size: 22px; font-weight: 570; line-height: 1.25; letter-spacing: -.035em; margin: 26px 0 12px }
-.flow, .insights { display: grid; grid-template-columns: repeat(3, 1fr); gap: 44px; margin-top: 56px }
-.flow article { position: relative; border-top: 1px solid #ffab7366 }
-.flow article::before {
-  content: "";
-  position: absolute;
-  top: -6px;
-  width: 11px;
-  height: 11px;
-  background: var(--peach);
-  border-radius: 50%;
-  box-shadow: 0 0 0 6px var(--bg), 0 0 20px #ffab7380;
-}
-.insights { grid-template-columns: repeat(2, 1fr) }
-#features, #insights { border-top: 1px solid var(--line); padding-top: 90px }
-.tour { position: relative; margin: 54px 0 24px; display: grid; grid-template-columns: 32% 64%; gap: 4%; align-items: center }
-.tour::after { content: ""; aspect-ratio: 12/7; width: 100% }
-.steps .shot { position: absolute; right: 0; width: 64%; top: 50%; transform: translateY(-50%) }
-details { border-bottom: 1px solid var(--line) }
-summary { gap: 14px; padding: 18px 0; list-style: none; letter-spacing: -.025em; font-weight: 550; font-size: 19px }
+h2 { font-size: clamp(36px, 3.8vw, 54px); line-height: 1.1; letter-spacing: -.05em }
+h3 { font-size: 22px; font-weight: 570; line-height: 1.25; letter-spacing: -.035em; margin: 0 0 12px }
+.intro p { max-width: 760px }
+.copy h3 { margin-top: 32px }
+.lead { margin-top: 18px; font-size: 18px }
+.tour { position: relative; margin-top: 50px; display: grid; grid-template-columns: 35% 62%; gap: 3%; align-items: center }
+.tour::after { content: ""; aspect-ratio: 976 / 738; width: 100% }
+.steps .shot { position: absolute; right: 0; width: 62%; top: 50%; transform: translateY(-50%) }
+details { border-left: 2px solid var(--line) }
+summary { gap: 14px; align-items: flex-start; padding: 18px 22px; list-style: none; letter-spacing: -.025em; font-weight: 550; font-size: 19px }
 summary::-webkit-details-marker { display: none }
-summary::after { content: "+"; margin-left: auto; font-size: 20px; font-weight: 400 }
+summary svg { flex: none; margin-top: 3px }
+summary small { display: block; font-size: 15px; font-weight: 400; color: var(--muted); line-height: 1.5; letter-spacing: -.008em; margin-top: 3px }
+details[open] { border-color: var(--peach); background: linear-gradient(90deg, #ffab7310, transparent) }
 details[open] summary { color: var(--peach) }
-details[open] summary::after { content: "→" }
 summary[aria-disabled=true] { cursor: default }
-details p { padding-bottom: 22px }
-.note { text-align: right; font-size: 13px }
+.split { display: grid; align-items: center; gap: 7%; grid-template-columns: 52% 41% }
+.inbox-shot {
+  justify-self: center;
+  width: min(100%, 360px);
+  aspect-ratio: 384 / 806;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px #ffffff25, 0 0 110px #ff91501a;
+}
+/* Show just the two messages here. The viewer opens the full terminal alongside them. */
+.inbox-shot img { width: calc(100% * 1480 / 384); margin-left: calc(100% * -1096 / 384) }
+.example {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--peach);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 550;
+  margin-top: 12px;
+}
+.example svg { width: 16px; height: 16px }
+.example:hover { color: #ffd2ad; text-decoration: underline; text-underline-offset: 4px }
+#reviews { grid-template-columns: 56% 39%; gap: 5% }
+#reviews .copy { grid-column: 2; grid-row: 1 }
+.split h3 span { color: var(--muted); font-size: 16px; font-weight: 450; margin-left: 6px; letter-spacing: -.01em }
+.own { --status: #b393ff }
+.incoming, .done { --status: #40d7a1 }
+.in-progress { --status: #54c9ff }
+.paused { --status: #ffbf48 }
+.idle { --status: #a7adbd }
+:is(.states h3, .own, .incoming, .sample-task span)::before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  width: 9px;
+  height: 9px;
+  margin-right: 10px;
+  background: var(--status, var(--peach));
+  border-radius: 50%;
+  box-shadow: 0 0 14px color-mix(in srgb, var(--status, var(--peach)) 36%, transparent);
+}
+.examples, .states { display: grid; gap: 44px; margin-top: 48px; grid-template-columns: repeat(2, 1fr) }
+.examples article { display: flex; flex-direction: column }
+.examples article > p { margin-bottom: 24px }
+.demo { margin-top: auto; padding: 20px; background: #10131d; border-radius: 16px; border: 1px solid var(--line) }
+.demo-content { min-height: 136px; display: grid; align-content: center }
+.sample-task {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  background: #1c202b;
+  box-shadow: 0 2px 6px #0001;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 15px;
+  font-weight: 520;
+  letter-spacing: -.012em;
+}
+.sample-task span { flex: none; width: 130px; font-size: 13px; color: #ced1db }
+.sample-task small { display: block; color: var(--muted); font-size: 13px; font-weight: 400 }
+.sample-task + .sample-task { margin-top: 8px }
+.demo button { min-height: 40px; margin-top: 7px; padding-inline: 14px; background: #ffab7312; border: 1px solid #ffab7340; border-radius: 8px }
+.demo button::after { content: "→" }
+.demo button:hover { background-color: #ffab7326; text-decoration: none }
+[hidden] { display: none !important }
+.sessions-shot { margin: 46px auto 0; max-width: 940px }
+.states { grid-template-columns: repeat(3, 1fr) }
+.activity { text-align: center; margin-top: 42px }
+.activity .example { vertical-align: baseline; margin: 0; font-size: inherit }
 #install {
   border-top: 1px solid var(--line);
   padding: 90px 0 140px;
@@ -163,69 +227,97 @@ details p { padding-bottom: 22px }
 footer { height: 100px; font-size: 14px }
 footer .brand { margin-right: auto; font-size: 21px }
 
-dialog { border: none; min-width: min(300px, 94vw); padding: 0; background: transparent; max-width: 96vw; max-height: 98dvh }
+dialog {
+  border: none;
+  padding: 8px;
+  background: transparent;
+  width: min(98vw, 1666px);
+  max-width: 100vw;
+  height: 98dvh;
+  max-height: 100dvh;
+}
+dialog[open] { display: flex; flex-direction: column }
 dialog::backdrop { background: #05070bef }
 .back { transform: rotate(180deg) }
-.viewer-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 12px }
-dialog button { position: static; display: grid; place-content: center; font-size: 18px }
+.viewer-actions { flex: none; display: flex; align-items: center; gap: 8px; margin-bottom: 12px }
+dialog button { flex: none; position: static; display: grid; place-content: center; font-size: 18px }
 dialog button[aria-pressed=true] .plus { display: none }
-dialog span { margin-right: auto; padding-left: 6px; font-size: 15px; color: #ddd }
+dialog span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin-right: auto; padding-left: 6px; font-size: 15px; color: #ddd }
 dialog button:hover { color: var(--peach) }
-.viewport { overflow: auto; overscroll-behavior: contain; max-height: calc(98dvh - 60px); border: 1px solid var(--line); border-radius: 10px }
-dialog img { display: block; width: min(94vw, calc((98dvh - 60px) * 12 / 7), 1800px); cursor: zoom-in }
-dialog:has([aria-pressed=true]) img { width: max(1440px, 150vw); cursor: zoom-out }
+.viewport { flex: 1; display: flex; overflow: auto; overscroll-behavior: contain; border-radius: 10px }
+dialog img { flex: none; max-width: 100%; max-height: 100%; margin: auto; border-radius: 10px; cursor: zoom-in }
+dialog:has([aria-pressed=true]) img { width: max(1440px, 150vw); max-width: none; max-height: none; cursor: zoom-out }
 .viewport:focus-visible { outline-offset: -3px }
 html:has(dialog[open]) { overflow: hidden }
 
 @media (max-width: 1000px) {
+  header, nav { gap: 19px }
   .hero { padding: 55px 16px 84px }
   .hero::before { height: 590px }
   .hero p { max-width: 570px; font-size: 17px }
-  .flow { gap: 24px }
-  .tour { grid-template-columns: 38% 58% }
+  .tour { grid-template-columns: 39% 58% }
   .steps .shot { width: 58% }
-  summary { font-size: 17px }
+  summary { font-size: 17px; padding: 13px }
+  summary small { font-size: 14px }
+  .split { gap: 5%; grid-template-columns: 54% 41% }
+  #reviews { grid-template-columns: 50% 45% }
+  .examples, .states { gap: 24px }
+  .sample-task { flex-direction: column; align-items: start; gap: 4px }
+  .demo-content { min-height: 190px }
+}
+@media (max-width: 880px) {
+  header, nav { font-size: 14px; gap: 14px }
+  .brand { font-size: 22px }
+  .github { min-height: 36px; padding: 0 11px; font-size: 14px }
+  .chapter { padding-block: 68px }
 }
 @media (max-width: 760px) {
-  header { gap: 14px; height: 70px }
-  .brand { font-size: 22px }
-  nav { gap: 18px; font-size: 14px }
-  .github { min-height: 36px; padding: 0 11px; font-size: 14px }
-  .hero { padding: 54px 12px 95px }
+  header { height: auto; grid-template-columns: 1fr auto auto; padding-top: 16px; row-gap: 8px }
+  nav { grid-row: 2; grid-column: 1 / -1; justify-content: space-between; gap: 0; font-size: clamp(12px, 3.5vw, 15px) }
+  nav a { min-height: 40px }
+  .hero { padding: 30px 12px 95px }
   h1 { font-size: clamp(30px, 8.5vw, 58px); line-height: 1.1 }
-  .hero p, .intro p, #install p { font-size: 16px; margin-top: 18px; max-width: 460px }
+  .hero p, .intro p, #install p, .lead { font-size: 16px; margin-top: 18px; max-width: 480px }
   .hero::before { background-size: 100% 100%, 130% 100% }
   .actions { gap: 10px; margin-top: 24px }
   .button:not(.github) { min-height: 46px; padding: 0 16px; font-size: 15px; gap: 7px }
-  main section.wrap { margin-block: 74px }
-  #features, #insights { padding-top: 60px }
-  .flow, .insights { grid-template-columns: 1fr; gap: 36px; margin-top: 38px }
-  .flow { margin-left: 6px }
-  .flow h3 { margin-top: 20px }
+  .chapter { padding-block: 56px; max-width: 540px }
+  .tour { display: block; margin-top: 28px }
+  details { border-left: none; border-bottom: 1px solid var(--line) }
+  details[open] { background: none; border-color: var(--line) }
+  summary { padding: 18px 0; gap: 10px }
+  summary::after { content: "+"; margin-left: auto; font-size: 20px; font-weight: 400 }
   details[open] summary::after { content: "−" }
-  .tour { display: block; margin-top: 26px }
   .steps .shot { position: relative; top: auto; transform: none; width: 100%; margin-bottom: 22px }
-  .note { text-align: left }
+  .split, #reviews, .examples, .states { grid-template-columns: 1fr; gap: 34px }
+  #reviews .copy { grid-column: 1 }
+  #reviews .shot { max-width: 380px; margin-inline: auto; padding: 14px 10px 0; background: #0d0f12 }
+  .copy h3 { margin-top: 25px }
+  .note { max-width: 380px }
+  .examples, .states { margin-top: 32px }
+  .demo-content { min-height: auto }
+  .demo { padding: 14px }
+  .demo button { margin-top: 14px }
+  .sessions-shot { max-width: 410px; margin-top: 30px }
   #install { padding: 64px 0 100px }
   #install .actions { flex-wrap: wrap }
   #install .button { font-size: 14px; padding: 0 12px }
   footer { gap: 16px }
 }
 @media (max-width: 560px) {
-  nav { margin-left: auto }
-  nav a:not(:last-child) { display: none }
-  .hero { padding: 50px 10px 120px }
+  .hero { padding: 28px 10px 110px }
   .hero p { max-width: 360px; padding: 0 6px }
   .hero::before { height: 535px; background-size: 100% 100%, 155% 74%; background-position: center, 74% bottom }
-  .board { padding: 4px; border-radius: 16px }
-  .board { max-width: 410px }
-  header { gap: 10px }
+  .board { padding: 4px; border-radius: 16px; max-width: 410px }
+  header { column-gap: 10px }
+  .viewer-actions { flex-wrap: wrap; justify-content: space-between }
+  dialog span { order: -1; width: 100%; padding-left: 0; text-align: center }
   .shot svg { opacity: 1; width: 32px; height: 32px; padding: 6px; bottom: 8px; right: 8px }
   footer .brand { font-size: 18px; gap: 0 }
 }
 @media (max-width: 370px) {
   .button:not(.github) { padding: 0 10px; font-size: 14px }
-  .hero { padding-top: 36px }
+  .hero { padding-top: 20px }
   .brand { font-size: 19px }
   .hero p { font-size: 15px }
   footer { gap: 12px; font-size: 13px }
