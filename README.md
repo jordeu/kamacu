@@ -8,7 +8,7 @@
 
 ## Install
 
-On **macOS or Linux** (Intel/AMD x86-64 or ARM64), install Git and sign in to a coding CLI. You can use Claude Code, Codex, OpenCode or a custom terminal agent. The current source also includes Pi. Install `tmux` for durable shell tabs.
+On **macOS or Linux** (Intel/AMD x86-64 or ARM64), install Git and sign in to a coding CLI. You can use Claude Code, Codex, OpenCode or a custom terminal agent. The current source also supports Pi and keeps agents and plain shells running across [server restarts](docs/operations.md#restart-with-live-sessions). Install `tmux` only if you choose it as your shell.
 
 Run the [installer](scripts/install.sh) to download the latest stable binary, check its SHA-256 against the release manifest and install it under `~/.local/bin`.
 

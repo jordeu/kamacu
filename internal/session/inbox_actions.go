@@ -121,10 +121,15 @@ func piInboxReady(obs observation.Snapshot, monitor MonitorStatus, allowWorking 
 func (s *Session) StopForInbox(ctx context.Context, input uint64) error {
 	s.inputMu.Lock()
 	defer s.inputMu.Unlock()
-	if s.Observation().Input != input {
+	if s.remote != nil {
+		if _, err := s.command(WorkerCommand{Op: "stop-observed", Input: input}); err != nil {
+			return err
+		}
+	} else if s.Observation().Input != input {
 		return ErrObservedChanged
+	} else {
+		s.Stop()
 	}
-	s.Stop()
 	select {
 	case <-s.Done():
 		return nil

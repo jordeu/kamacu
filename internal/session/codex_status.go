@@ -265,3 +265,20 @@ func (s *Session) codexStatusLocked() string {
 	}
 	return "idle"
 }
+
+// Codex's normal exit footer exposes the resume ID. Only accept the complete
+// footer at the end of the exited output;
+// arbitrary resume commands in conversation output are not capture signals.
+var codexFooterANSI = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+var codexFooterOSC = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+var codexResumeFooter = regexp.MustCompile(`(?:To continue this session, run\s+codex resume |Session ID: )([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$`)
+
+func CodexSessionIDFromFooter(output []byte) string {
+	plain := codexFooterANSI.ReplaceAll(output, nil)
+	plain = codexFooterOSC.ReplaceAll(plain, nil)
+	match := codexResumeFooter.FindSubmatch(plain)
+	if len(match) == 0 {
+		return ""
+	}
+	return string(match[1])
+}

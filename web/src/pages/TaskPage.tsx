@@ -72,7 +72,7 @@ export default function TaskPage() {
   const projectId = Number(projectIdParam);
   const taskId = Number(taskIdParam);
   const location = useLocation();
-  const { data: task, isPending, isError } = useTask(taskId);
+  const { data: task, isPending, error } = useTask(taskId);
   if (isPending) {
     return (
       <div className="mx-auto w-full max-w-[860px] space-y-4 p-4">
@@ -85,7 +85,9 @@ export default function TaskPage() {
     );
   }
 
-  if (isError || !task || task.id !== taskId) {
+  // Keep the terminal mounted during a server restart. A failed background
+  // refresh can still have a valid cached task. Respect explicit client errors.
+  if (!task || task.id !== taskId || (error instanceof ApiError && error.status < 500)) {
     return (
       <div className="mx-auto w-full max-w-[860px] space-y-3 p-4">
         <p className="text-muted-foreground">Task not found.</p>

@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +27,84 @@ import (
 	"kamacu/internal/store"
 	"kamacu/internal/tmux"
 )
+
+// RecoverSessions restores the original session IDs before any inbox or
+// worktree reconciliation. A recycled task ID must not inherit a terminal.
+func RecoverSessions(db *sql.DB, mgr *session.Manager) error {
+	valid := func(meta session.WorkerMeta) (bool, error) {
+		var ok bool
+		var err error
+		switch {
+		case meta.Info.Global:
+			err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM global_task WHERE id=1 AND root_path=?)", meta.Cwd).Scan(&ok)
+		case meta.Info.TaskID > 0:
+			err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND project_id=? AND created_at=? AND worktree_path=?)", meta.Info.TaskID, meta.ProjectID, meta.TaskCreatedAt, meta.Cwd).Scan(&ok)
+		default:
+			ok = meta.Info.Kind == session.KindBash
+		}
+		return ok, err
+	}
+	return mgr.RecoverWorkers(valid, func(meta session.WorkerMeta, s *session.Session) {
+		// serve could have died after exec and before saving the launch ID.
+		// Restore that ID without rerunning the launch or its first prompt.
+		if meta.Info.Status == session.StatusRunning {
+			if err := persistLaunchID(db, s, meta.PiSessionID); err != nil {
+				slog.Warn("recovering conversation ID", "session", meta.Info.ID, "error", err)
+			}
+		}
+		if meta.CaptureID {
+			captureConversation(db, s, meta.Cwd)
+		}
+	})
+}
+
+// Claude and fresh Pi launches already know the conversation identity.
+func persistLaunchID(db *sql.DB, sess *session.Session, piID string) error {
+	claudeID := sess.ClaudeSessionID()
+	if claudeID == "" && piID == "" {
+		return nil
+	}
+	info := sess.Info()
+	var err error
+	switch {
+	case piID != "" && info.Global:
+		_, err = db.Exec("UPDATE global_task SET pi_session_id=? WHERE id=1 AND pi_session_id IS NOT ?", piID, piID)
+	case piID != "":
+		_, err = db.Exec("UPDATE tasks SET pi_session_id=?, pi_import_file=NULL WHERE id=? AND pi_session_id IS NOT ?", piID, info.TaskID, piID)
+	case info.Global:
+		_, err = db.Exec("UPDATE global_task SET claude_session_id=? WHERE id=1 AND claude_session_id IS NOT ?", claudeID, claudeID)
+	default:
+		_, err = db.Exec("UPDATE tasks SET claude_session_id=? WHERE id=? AND claude_session_id IS NOT ?", claudeID, info.TaskID, claudeID)
+	}
+	return err
+}
+
+// OpenCode creates its session on the first turn. Codex may only print the
+// resume ID on exit. Resume discovery for these launches after reattachment.
+func captureConversation(db *sql.DB, sess *session.Session, cwd string) {
+	info := sess.Info()
+	switch info.Engine {
+	case "opencode":
+		target := taskPersistTarget(info.TaskID)
+		if info.Global {
+			target = globalPersistTarget()
+		}
+		go captureOpencodeSessionAsync(db, sess, target, cwd)
+	case "codex":
+		target := codexTaskPersistTarget(info.TaskID)
+		if info.Global {
+			target = codexGlobalPersistTarget()
+		}
+		if id := sess.CodexSessionID(); id != "" {
+			// A terminal that exited offline has no stream to watch.
+			if err := target.persist(db, id); err != nil {
+				slog.Warn("recovering Codex conversation ID", "error", err)
+			}
+			return
+		}
+		go captureCodexSessionAsync(db, sess.Done(), target, sess)
+	}
+}
 
 // SessionRoutes registers terminal session endpoints on mux. db is consulted to
 // resolve a task's worktree path on a task-scoped spawn (TERM-04) and to
@@ -485,13 +562,13 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 	if req.TaskID > 0 {
 		var path sql.NullString
 		err := h.db.QueryRow(
-			`SELECT p.id, t.worktree_path, t.claude_session_id, t.opencode_session_id, t.codex_session_id, t.pi_session_id, COALESCE(t.pi_import_file,''), t.adopted_root, a.engine, a.command, a.extra_params, t.model, a.model_argument, a.model_discovery_command
+			`SELECT p.id, t.created_at, t.worktree_path, t.claude_session_id, t.opencode_session_id, t.codex_session_id, t.pi_session_id, COALESCE(t.pi_import_file,''), t.adopted_root, a.engine, a.command, a.extra_params, t.model, a.model_argument, a.model_discovery_command
 			 FROM tasks t
 			 JOIN projects p ON p.id = t.project_id
 			 JOIN task_agents ta ON ta.task_id = t.id
 			 JOIN agents a ON a.id = ta.agent_id
 			 WHERE t.id = ?`, req.TaskID,
-		).Scan(&opts.ProjectID, &path, &csid, &ocsid, &cxid, &piID, &piFile, &adoptedRoot, &agentEngine, &agentCommand, &agentExtraParams, &taskModel, &modelArgument, &discoveryCommand)
+		).Scan(&opts.ProjectID, &opts.TaskCreatedAt, &path, &csid, &ocsid, &cxid, &piID, &piFile, &adoptedRoot, &agentEngine, &agentCommand, &agentExtraParams, &taskModel, &modelArgument, &discoveryCommand)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, &sessionCreateError{http.StatusNotFound, "task not found"}
 		}
@@ -861,6 +938,15 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 		}
 		opts.AgentArgs = append(append([]string{opts.AgentArgs[0]}, managedArgs...), opts.AgentArgs[1:]...)
 	}
+	opts.PiSessionID = piFreshID
+	if kind == session.KindAgent {
+		switch agentEngine {
+		case "opencode":
+			opts.CaptureID = !req.Resume
+		case "codex":
+			opts.CaptureID = !req.Resume || cxid.String == ""
+		}
+	}
 	sess, err := h.mgr.Spawn(opts)
 	if err != nil {
 		if piFreshDir != "" {
@@ -880,18 +966,13 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 			// the frontend renders the message verbatim.
 			return nil, &sessionCreateError{http.StatusConflict, "tmux not found — change the shell setting or reinstall"}
 		}
+		slog.Warn("starting terminal", "task", opts.TaskID, "error", err)
 		return nil, &sessionCreateError{http.StatusInternalServerError, "couldn't start a session"}
 	}
-	if piFreshID != "" {
-		var err error
-		if req.Scope == "global" {
-			_, err = h.db.Exec(`UPDATE global_task SET pi_session_id = ? WHERE id = 1`, piFreshID)
-		} else {
-			_, err = h.db.Exec(`UPDATE tasks SET pi_session_id = ?, pi_import_file = NULL WHERE id = ?`, piFreshID, req.TaskID)
-		}
-		if err != nil {
+	if err := persistLaunchID(h.db, sess, piFreshID); err != nil {
+		slog.Warn("persisting conversation ID", "session", sess.Info().ID, "error", err)
+		if piFreshID != "" {
 			sess.Stop()
-			slog.Warn("persisting Pi session ID", "task", req.TaskID, "error", err)
 			return nil, &sessionCreateError{http.StatusInternalServerError, "could not save Pi session identity"}
 		}
 	}
@@ -907,50 +988,8 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 			slog.Error("moving started task to in progress", "task", req.TaskID, "error", err)
 		}
 	}
-	// Persist the Phase 5 --resume key BEFORE replying (latest spawn wins).
-	// A write failure degrades Phase 5 resume only — the session is usable.
-	// Phase 15: the persist target is scope-branched — the singleton UPDATE
-	// for global, the tasks UPDATE otherwise. Same warn-only degradation
-	// (Pattern 5).
-	if kind == session.KindAgent {
-		if agentEngine == "claude" || agentEngine == "" {
-			if req.Scope == "global" {
-				if _, err := h.db.Exec(`UPDATE global_task SET claude_session_id = ? WHERE id = 1`, sess.ClaudeSessionID()); err != nil {
-					slog.Warn("persisting claude_session_id", "scope", "global", "error", err)
-				}
-			} else if _, err := h.db.Exec(`UPDATE tasks SET claude_session_id = ? WHERE id = ?`, sess.ClaudeSessionID(), req.TaskID); err != nil {
-				slog.Warn("persisting claude_session_id", "task", req.TaskID, "error", err)
-			}
-		}
-		// M002/S03/T03 (Strategy B — subprocess discovery): opencode mints its
-		// own opaque ses_… id (unlike claude, where kamacu mints --session-id),
-		// so kamacu must DISCOVER it. The opencode session row is NOT created
-		// until the user's first turn (a TUI boot with no input writes nothing
-		// to opencode.db — verified by a host-gated spike, MEM034), so the
-		// capture is an ASYNC bounded poll launched here, never a spawn-time
-		// read. It persists the discovered id to the session owner's resume
-		// column (tasks.opencode_session_id, or the global_task singleton for
-		// a global spawn — T-15-06 re-target), which is the restart-resume
-		// key (T02's resume argv reads it). Resume reuses the stored id (no
-		// discovery) — only a FRESH opencode spawn captures. Best-effort +
-		// warn-only: a capture failure costs only restart-resume, never the
-		// live session. Never block the reply.
-		if agentEngine == "opencode" && !req.Resume {
-			if req.Scope == "global" {
-				go captureOpencodeSessionAsync(h.db, sess.Done(), globalPersistTarget(), opts.Cwd)
-			} else {
-				go captureOpencodeSessionAsync(h.db, sess.Done(), taskPersistTarget(req.TaskID), opts.Cwd)
-			}
-		}
-		// Capture the exit footer for fresh sessions and --last resumes; a
-		// resume by saved ID already has the identity it needs.
-		if agentEngine == "codex" && (!req.Resume || cxid.String == "") {
-			if req.Scope == "global" {
-				go captureCodexSessionAsync(h.db, sess.Done(), codexGlobalPersistTarget(), sess)
-			} else {
-				go captureCodexSessionAsync(h.db, sess.Done(), codexTaskPersistTarget(req.TaskID), sess)
-			}
-		}
+	if opts.CaptureID {
+		captureConversation(h.db, sess, opts.Cwd)
 	}
 	// GAP-01: restore the survivor's persisted custom label onto the reattached
 	// session. Spawn re-derived a fresh "Bash N" (it has no label param); without
@@ -1150,8 +1189,7 @@ func (h *sessionHandlers) rename(w http.ResponseWriter, r *http.Request) {
 	// the default is re-derivable from the kamacu-<task>-<n> name. A non-tmux
 	// (plain-bash) tab has no derivable ordinal here (the per-task counter lives
 	// in the manager and is not exposed on Session), so an empty reset leaves the
-	// current in-memory label unchanged — a plain-bash tab does not survive a
-	// restart anyway, so there is nothing to re-derive for it (Claude's discretion).
+	// current label unchanged. The worker keeps that label across restarts.
 	if newLabel == "" {
 		if sess.TmuxName() != "" {
 			newLabel = defaultTmuxLabel(sess.TmuxName())
@@ -1325,7 +1363,8 @@ func globalPersistTarget() opencodePersistTarget {
 // (blocked on the session's done channel) until the on-exit final attempt.
 // All failures are warn-only: capture is best-effort and must never affect the
 // live session.
-func captureOpencodeSessionAsync(db *sql.DB, done <-chan struct{}, target opencodePersistTarget, worktreeDir string) {
+func captureOpencodeSessionAsync(db *sql.DB, sess *session.Session, target opencodePersistTarget, worktreeDir string) {
+	done := sess.Done()
 	const (
 		pollInterval = 2 * time.Second
 		activeWindow = 10 * time.Minute // bounds polling churn; covers realistic first-turn latency
@@ -1347,6 +1386,7 @@ func captureOpencodeSessionAsync(db *sql.DB, done <-chan struct{}, target openco
 			slog.Warn("persisting opencode session id", "owner", target.owner, "error", err)
 			return false
 		}
+		sess.MarkConversationCaptured()
 		slog.Info("captured opencode session id", "owner", target.owner, "opencode_session_id", id)
 		return true
 	}
@@ -1438,23 +1478,6 @@ func codexGlobalPersistTarget() codexPersistTarget {
 	}
 }
 
-// Codex's normal exit footer exposes the resume ID. Only accept the complete
-// footer at the end of the exited output;
-// arbitrary resume commands in conversation output are not capture signals.
-var codexFooterANSI = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
-var codexFooterOSC = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
-var codexResumeFooter = regexp.MustCompile(`(?:To continue this session, run\s+codex resume |Session ID: )([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$`)
-
-func codexSessionIDFromFooter(output []byte) string {
-	plain := codexFooterANSI.ReplaceAll(output, nil)
-	plain = codexFooterOSC.ReplaceAll(plain, nil)
-	match := codexResumeFooter.FindSubmatch(plain)
-	if len(match) == 0 {
-		return ""
-	}
-	return string(match[1])
-}
-
 // captureCodexSessionAsync persists a captured ID, checking the exit footer
 // after the terminal is drained. Capture is best-effort and never blocks the
 // live session.
@@ -1463,7 +1486,7 @@ func captureCodexSessionAsync(db *sql.DB, done <-chan struct{}, target codexPers
 	attempt := func() bool {
 		id := sess.CodexSessionID()
 		if id == "" && sess.Info().Status == session.StatusExited {
-			id = codexSessionIDFromFooter(sess.Snapshot())
+			id = session.CodexSessionIDFromFooter(sess.Snapshot())
 			if id != "" {
 				sess.SetCodexSessionID(id)
 			}

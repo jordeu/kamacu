@@ -149,6 +149,12 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 		return subcommands.ExitFailure
 	}
 	defer db.Close()
+	mgr := session.NewManager()
+	if err := mgr.EnablePersistence(dbPath); err != nil {
+		slog.Error("initializing session workers", "error", err)
+		return subcommands.ExitFailure
+	}
+	defer mgr.DetachWorkers()
 	poolCtx, cancelPool := context.WithCancel(ctx)
 	defer cancelPool()
 	go store.ObservePool(poolCtx, db)
@@ -269,7 +275,6 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 		return subcommands.ExitFailure
 	}
 	integrationManager, integrationErr := integration.Default()
-	mgr := session.NewManager()
 	mgr.SetAgentConfig(session.AgentConfig{
 		CodexMCPEnvArgs: codex.FeedbackEnvironmentArgs,
 		PiMCPEnabled: func() (bool, error) {
@@ -299,6 +304,10 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	})
 	tmuxClient := tmux.Client{Socket: tmux.DefaultSocket, ConfPath: tmuxConf}
 	mgr.SetTmuxClient(tmuxClient)
+	if err := api.RecoverSessions(db, mgr); err != nil {
+		slog.Error("recovering terminals", "error", err)
+		return subcommands.ExitFailure
+	}
 
 	mux := http.NewServeMux()
 	// User-presence tracker (get_user_activity / MCP): UI beacons feed it,
@@ -336,15 +345,7 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	api.WorktreeRoutes(mux, db, wtSvc, mgr, tmuxClient)
 	api.DiffRoutes(mux, db, wtSvc)
 	api.AgentRoutes(mux, mgr, db)
-	inboxService := inbox.New(db, func(id string) inbox.Session {
-		sess, ok := mgr.Get(id)
-		if !ok {
-			return inbox.Session{}
-		}
-		info := sess.Info()
-		obs := sess.Observation()
-		return inbox.Session{Revision: obs.Revision, Input: obs.Input, TaskID: info.TaskID, Global: info.Global, Live: info.Kind == session.KindAgent && info.Status == session.StatusRunning && !info.StopRequested, Done: sess.Done()}
-	})
+	inboxService := inbox.New(db, inboxSessionLookup(mgr))
 	api.ConfigureInboxTaskMoves(inboxService, db, wtSvc, folders)
 	inboxService.UseTerminalMonitoring()
 	if err := inboxService.RecoverDeliveries(ctx); err != nil {
@@ -517,7 +518,15 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	// hostCheck (DNS-rebinding defense) wraps the mux by default; the opt-in
 	// --insecure-allow-remote path serves the mux directly so non-loopback
 	// Host headers are accepted.
-	guarded := api.BrowserOriginGuard(mux, originPatterns, c.allowedHosts)
+	// A surviving agent's MCP bridge still holds its launch credential.
+	// Keep the regular per-server token checks for all other requests.
+	agentTools := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if mgr.AcceptWorkerToken(r.Header.Get("X-Kamacu-Token")) {
+			r.Header.Set("X-Kamacu-Token", hookToken)
+		}
+		mux.ServeHTTP(w, r)
+	})
+	guarded := api.BrowserOriginGuard(agentTools, originPatterns, c.allowedHosts)
 	var handler http.Handler = hostCheck(guarded, c.allowedHosts)
 	if c.insecureAllowRemote {
 		handler = guarded
@@ -542,6 +551,18 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 		return subcommands.ExitFailure
 	}
 	return subcommands.ExitSuccess
+}
+
+func inboxSessionLookup(mgr *session.Manager) inbox.Lookup {
+	return func(id string) inbox.Session {
+		sess, ok := mgr.Get(id)
+		if !ok {
+			return inbox.Session{}
+		}
+		info := sess.Info()
+		obs := sess.Observation()
+		return inbox.Session{Revision: obs.Revision, Input: obs.Input, TaskID: info.TaskID, Global: info.Global, Live: info.Kind == session.KindAgent && info.Status == session.StatusRunning && !info.StopRequested, Done: sess.Done()}
+	}
 }
 
 // sweepOrphanTmux kills any live kamacu-* tmux session on the dedicated socket

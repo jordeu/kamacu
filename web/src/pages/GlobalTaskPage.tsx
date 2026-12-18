@@ -60,7 +60,7 @@ export default function GlobalTaskPage() {
 
   // The ONE config query (D-17) — shared with the Settings Scratchpad
   // section; root_exists and the live counts are server-derived per request.
-  const { data: config, isPending, isError, refetch } = useGlobal();
+  const { data: config, isPending, error, refetch } = useGlobal();
   const seenCompletions = useDismissTaskCompletions(config ? 0 : undefined);
 
   // Bash session lifecycle (task parity, scope-aware spellings) — the server
@@ -231,8 +231,8 @@ export default function GlobalTaskPage() {
     );
   }
 
-  // State 2 — query error: the SettingsPage error/retry idiom.
-  if (isError || !config) {
+  // Keep Scratchpad and its reconnecting terminal mounted across downtime.
+  if (!config || (error instanceof ApiError && error.status < 500)) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3">
         <p className="text-muted-foreground">{`Couldn't load the scratchpad.`}</p>

@@ -21,9 +21,8 @@ embedded) downloaded from the latest GitHub release at
 https://github.com/jordeu/kamacu/releases. Run as `kamacu serve`, it serves the
 app at http://127.0.0.1:7333 (localhost-only by design).
 
-Installation uses `curl`, `tar`, and a SHA-256 tool. Check for Git to create
-worktrees and `tmux` for durable shell tabs. Warn if either is missing and
-continue with installation.
+Installation uses `curl`, `tar`, and a SHA-256 tool. Warn if Git is missing
+and continue with installation. The optional tmux shell mode requires `tmux`.
 
 ## 2. Preflight — run these first
 
@@ -167,6 +166,10 @@ It must print `$VER` exactly. If this was an update, report old → new version
 to the user.
 
 ## 4. Restart after an update (updates only)
+
+Restart only the server. [Session workers](operations.md#restart-with-live-sessions)
+keep new terminals running across updates. Sessions started by an older
+version without workers are interrupted on the first upgrade.
 
 - **Boot service exists** (step 2.2) — restart it with the step 5 commands so
   the service picks up the new binary, then re-verify with step 6.
