@@ -1,0 +1,316 @@
+// Run through TestDiffReviewBrowser. Its worktree and terminal are disposable.
+const { chromium } = require(process.env.KAMACU_PLAYWRIGHT_PACKAGE || "playwright");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+(async () => {
+  const browser = await chromium.launch({
+    executablePath: process.env.KAMACU_BROWSER_EXECUTABLE,
+    args: ["--no-sandbox"],
+  });
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 1600, height: 960 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  const axe = process.env.KAMACU_AXE_SCRIPT;
+  const issues = [];
+  const file = (name) => path.join(process.argv[3], name);
+  const shot = async (name) => {
+    // Inspect the settled dialog, after any opacity/scale transitions.
+    if (axe && name !== "failure" && name !== "search") {
+      await page.evaluate(() =>
+        Promise.all(
+          document
+            .getAnimations()
+            .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+            .map((a) => a.finished.catch(() => {})),
+        ),
+      );
+      const failures = await page.evaluate(async () => {
+        const { violations } = await window.axe.run(document, {
+          runOnly: {
+            type: "tag",
+            values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"],
+          },
+          resultTypes: ["violations"],
+        });
+        return violations.map((v) => [v.id, v.nodes[0].target, v.nodes[0].failureSummary]);
+      });
+      if (failures.length) issues.push([name, failures]);
+    }
+    if (process.env.KAMACU_DIFF_SHOTS) {
+      await page.screenshot({
+        path: path.join(process.env.KAMACU_DIFF_SHOTS, name + ".png"),
+        animations: "disabled",
+      });
+    }
+  };
+  const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" });
+  const tab = (name) => page.getByRole("tab", { name, exact: true }).click();
+  const group = (name) => button(new RegExp("^" + name + ","));
+  const section = (name) => page.locator(`[data-diff-anchor="${name}"]`);
+  const paths = () =>
+    page.locator(".diff-section").evaluateAll((nodes) => nodes.map((n) => n.dataset.diffAnchor));
+  const counts = () => page.locator(".diff-types button span").allTextContents();
+  const searchPaths = page.getByRole("searchbox", { name: "Filter paths" });
+  const source = section("src/cache.ts");
+  const src = file("src/cache.ts");
+  const original = fs.readFileSync(src, "utf8");
+  let attempts = 0;
+  let busy = false;
+  try {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    page.on("pageerror", (e) => errors.push(e.message));
+    if (axe) await page.addInitScript({ path: axe });
+    await page.routeWebSocket("**/api/sessions/*/ws", (socket) => socket.onMessage(() => {}));
+    await page.route("**/api/**", async (route) => {
+      const url = new URL(route.request().url());
+      const name = url.pathname;
+      if (busy && name === "/api/sessions" && url.searchParams.has("task_id")) {
+        const response = await route.fetch();
+        return route.fulfill({
+          json: (await response.json()).map((s) => ({ ...s, agentStatus: "working" })),
+        });
+      }
+      if (name.endsWith("/diff/feedback") && ++attempts === 1) return route.abort();
+      if (
+        /^\/api\/(projects|workspaces|tasks\/\d+)$/.test(name) ||
+        /\/tasks\/\d+\/diff/.test(name) ||
+        (name === "/api/sessions" && url.searchParams.has("task_id"))
+      ) {
+        return route.continue();
+      }
+      return route.fulfill({
+        json:
+          name === "/api/settings"
+            ? {}
+            : name === "/api/inbox"
+              ? { items: [], pending_count: 0, has_more: false }
+              : [],
+      });
+    });
+    await page.goto(process.argv[2]);
+    await tab("Diff");
+    await page.locator(".diff-code-cell").first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await shot("desktop");
+    assert.deepEqual(await counts(), ["11", "3", "2", "1", "4"]);
+    await group("Markdown").click();
+    await button("Read offline.md as a document").click();
+    await page.getByRole("dialog").getByText("Read your saved maps offline.").waitFor();
+    await page.keyboard.press("Escape");
+    await group("Config").click();
+    assert.equal((await paths()).length, 4);
+    await searchPaths.fill("android");
+    assert.deepEqual(await paths(), ["config/android.xml"]);
+    await searchPaths.fill("not-in-this-patch");
+    await button("Show all 11 files").click();
+    await button("Add file note on map.png").click();
+    await page.getByRole("textbox", { name: "Review note" }).fill("Check this image.");
+    await button("Save draft").click();
+    await button("Edit draft").click();
+    await page.getByRole("textbox", { name: "Review note" }).fill("Verify the image.");
+    await button("Save changes").click();
+    await page.getByText("Verify the image.").waitFor();
+    await button("Remove draft").click();
+    await group("Code").click();
+    await button("Customize filters").click();
+    await button("Only").click();
+    await button(".go").click();
+    assert.deepEqual(await paths(), ["internal/cache.go"]);
+    await page.getByLabel("Extension to classify").selectOption(".xml");
+    await page.getByLabel("File type for this extension").selectOption("code");
+    await button(".go").click();
+    assert.deepEqual(await counts(), ["11", "4", "2", "1", "3"]);
+    await shot("customize");
+    await page.getByLabel("Add extensions separated by commas").fill(".test.ts, GO");
+    await button("Add").click();
+    assert.deepEqual(await counts(), ["3", "1", "2", "0", "0"]);
+    await button("Done").click();
+    await button("Reset").click();
+    assert.equal(await section("src/generated.ts").locator(".diff-code-cell").count(), 0);
+    await button("Find in patch").click();
+    const search = page.getByRole("textbox", { name: "Find in patch" });
+    await search.fill("lastTile");
+    const generated = section("src/generated.ts");
+    await generated.locator("[data-current-match]").waitFor();
+    assert.equal(await generated.locator(".diff-code-row").count(), 400);
+    await generated.locator('[data-new-line="10001"]').waitFor();
+    assert.equal(await generated.getByRole("checkbox").isChecked(), false);
+    await shot("search");
+    await group("Tests").click();
+    await page.getByText("No matches", { exact: true }).waitFor();
+    await button("Close search").click();
+    await group("Code").click();
+    await page.getByRole("checkbox", { name: "Mark cache.go as viewed" }).click();
+    await page
+      .getByRole("checkbox", { name: "Mark cache.go as not viewed", checked: true })
+      .waitFor();
+    await page.getByRole("checkbox", { name: "Unviewed" }).check();
+    assert.deepEqual(await paths(), ["src/cache.ts", "src/generated.ts"]);
+    await page.getByRole("checkbox", { name: "Unviewed" }).uncheck();
+    const refreshed = page.waitForResponse(
+      (response) => response.url().endsWith("/diff") && response.ok(),
+    );
+    await page.getByRole("checkbox", { name: "Mark cache.go as not viewed" }).click();
+    await refreshed;
+    await page.getByRole("checkbox", { name: "Mark cache.go as viewed", checked: false }).waitFor();
+    fs.writeFileSync(src, original.replace("true", "temporarilyChanged"));
+    await source.getByRole("button", { name: /earlier line/ }).click();
+    await source
+      .getByRole("alert")
+      .filter({ hasText: /changed since/ })
+      .waitFor();
+    await source.locator('[data-new-line="13"]').waitFor();
+    fs.writeFileSync(src, original);
+    await button("Retry").click();
+    await source.locator('[data-new-line="1"]').waitFor();
+    await source.getByRole("button", { name: /lines below/ }).click();
+    await source.locator('[data-new-line="21"]').waitFor();
+    assert.deepEqual(await source.locator(".word-edit").allTextContents(), ["false", "true"]);
+    await shot("context");
+    await button("Open full file cache.ts").click();
+    await page.locator(".full-source-row.target").waitFor();
+    await button("Old").click();
+    await page.getByRole("spinbutton", { name: "Go to line" }).fill("13");
+    await button("Go").click();
+    await page.locator(".full-source-row.target").filter({ hasText: "false" }).waitFor();
+    await shot("full-file");
+    await button("Back to diff").click();
+    await page.waitForFunction(
+      () => document.activeElement?.closest(".diff-review") != null,
+      null,
+      { timeout: 1500 },
+    );
+    await button("Split view").click();
+    await shot("split");
+    await button("Note on old line 13 of src/cache.ts").click();
+    await button("Ask a question").click();
+    await page.getByLabel("From line").fill("11");
+    await page.getByRole("textbox", { name: "Review note" }).fill("Why did this flag change?");
+    await shot("note");
+    await button("Save draft").click();
+    await tab("Agent");
+    await tab("Diff");
+    await button(/Review 1 draft/).waitFor();
+    assert.equal((await paths()).length, 3);
+    await group("Tests").click();
+    await button("Note on new line 2 of src/cache.test.ts").click();
+    await button("Request a change").click();
+    await page.getByRole("textbox", { name: "Review note" }).fill("Cover the uncached case.");
+    await button("Save draft").click();
+    fs.writeFileSync(src, fs.readFileSync(src, "utf8").replace("true", "useCache"));
+    await button(/Review 2 draft/).click();
+    await button("Reattach").waitFor();
+    assert.ok(await button("Send to agent").isDisabled());
+    await shot("outdated");
+    await button("Reattach").click();
+    await button("Note on new line 13 of src/cache.ts").click();
+    await button("Reattach note").click();
+    await group("Code").click();
+    await button(/Review 2 draft/).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Edit" }).last().click();
+    await page.getByRole("textbox", { name: "Review note" }).fill("Cover the uncached case, too.");
+    await button("Save changes").click();
+    const preview = page.locator("pre.select-text");
+    assert.match(await preview.textContent(), /Question · src\/cache.ts · new line 13/);
+    assert.match(await preview.textContent(), /useCache/);
+    assert.match(await preview.textContent(), /uncached case, too/);
+    await shot("preview");
+    await button("Send to agent").click();
+    await page.getByText(/Delivery could not be confirmed/).waitFor();
+    assert.equal(attempts, 1);
+    await button("Send to agent").click();
+    await page.getByText(/Submitted 2 notes/).waitFor();
+    assert.equal(attempts, 2);
+    await button("Dismiss").click();
+    fs.writeFileSync(src, fs.readFileSync(src, "utf8").replace("useCache", "options.offline"));
+    fs.writeFileSync(file("config/tiles.yaml"), "cache: false\n");
+    fs.unlinkSync(file(".github/workflows/checks.yml"));
+    fs.writeFileSync(file("src/map.ts"), "export const version = 2;\n");
+    await button("Refresh diff").click();
+    await button(/Last feedback · 3 updated · 1 left/).waitFor();
+    await page.getByText("1 updated file hidden").waitFor();
+    await page.getByRole("checkbox", { name: "Updated since feedback" }).check();
+    assert.deepEqual(await paths(), ["src/cache.ts", "src/map.ts"]);
+    await source.getByText("Why did this flag change?").waitFor();
+    await shot("updated");
+    await button(/Last feedback · 3 updated/).click();
+    await page.getByRole("dialog").getByText(".github/workflows/checks.yml").waitFor();
+    await page.keyboard.press("Escape");
+    await button("Show all files").click();
+    assert.equal((await paths()).length, 11);
+    for (const width of [1440, 1220, 1140, 1010, 900, 810, 768, 650, 545, 430]) {
+      await page.setViewportSize({ width, height: 840 });
+      await page.evaluate(
+        () =>
+          new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      for (const selector of [".diff-tools", ".diff-types", ".diff-scroll"]) {
+        assert.ok(
+          await page.locator(selector).evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+          selector + " overflows at " + width,
+        );
+      }
+    }
+    busy = true;
+    await page.reload();
+    await tab("Diff");
+    await button(/Last feedback · 3 updated/).waitFor();
+    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await button("Browse files").waitFor();
+    await button("Browse files").tap();
+    await searchPaths.fill("src/cache.ts");
+    await page.getByRole("navigation", { name: "Changed files" }).getByTitle("src/cache.ts").tap();
+    await button("Show all files").tap();
+    await group("Code").click();
+    await page.locator(".diff-tree-panel").waitFor({ state: "detached" });
+    await page.locator(".diff-scroll").evaluate((el) => (el.scrollTop = 0));
+    await shot("mobile");
+    assert.equal(
+      await source
+        .locator(".line-note")
+        .first()
+        .evaluate((el) => getComputedStyle(el).opacity),
+      "1",
+    );
+    await button("Add note on new line 13 of src/cache.ts").tap();
+    await page.getByRole("textbox", { name: "Review note" }).fill("Copy while busy.");
+    await button("Save draft").tap();
+    await button(/Review 1 draft/).tap();
+    await page.getByText(/agent is busy/).waitFor();
+    assert.ok(await button("Send to agent").isDisabled());
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await button("Copy").tap();
+    await page.getByText("Copied", { exact: true }).waitFor();
+    assert.equal(
+      await page.evaluate(() => navigator.clipboard.readText()),
+      await preview.textContent(),
+    );
+    await shot("mobile-copy");
+    await page.keyboard.press("Escape");
+    await button("Customize filters").click();
+    await shot("mobile-menu");
+    await button("Done").click();
+    await page.setViewportSize({ width: 320, height: 720 });
+    await shot("narrow");
+    for (const selector of [".diff-tools", ".diff-types", ".diff-scroll"]) {
+      assert.ok(
+        await page.locator(selector).evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+        selector + " overflows",
+      );
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(issues, [], JSON.stringify(issues));
+  } catch (e) {
+    await shot("failure");
+    console.error(errors, (await page.locator("body").innerText()).slice(0, 600));
+    throw e;
+  } finally {
+    await browser.close();
+  }
+})();

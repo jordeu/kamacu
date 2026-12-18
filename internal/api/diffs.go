@@ -13,54 +13,65 @@ import (
 	"strings"
 
 	"kamacu/internal/diff"
+	"kamacu/internal/session"
 	"kamacu/internal/worktree"
 )
 
-// DiffRoutes registers the read-only review endpoints (REVW-01). Computation is
+// DiffRoutes registers the review endpoints. Computation is
 // on-demand only — no caching, no polling (D-61). The diff is everything the
 // task changed vs the merge-base of its base branch (D-59); the content
 // endpoint backs the Diff tab's Markdown viewer (hunks carry only ±3 context
 // lines, so the full texts are fetched on open).
-func DiffRoutes(mux *http.ServeMux, db *sql.DB, wt *worktree.Service) {
-	h := &diffHandlers{db: db, wt: wt}
+func DiffRoutes(mux *http.ServeMux, db *sql.DB, wt *worktree.Service, mgr *session.Manager) {
+	h := &diffHandlers{db: db, wt: wt, mgr: mgr}
 	mux.HandleFunc("GET /api/tasks/{id}/diff", h.get)
 	mux.HandleFunc("GET /api/tasks/{id}/diff/content", h.getContent)
 	mux.HandleFunc("PUT /api/tasks/{id}/diff/viewed", h.setViewed)
+	mux.HandleFunc("POST /api/tasks/{id}/diff/feedback", h.sendFeedback)
 }
 
 type diffHandlers struct {
-	db *sql.DB
-	wt *worktree.Service
+	db  *sql.DB
+	wt  *worktree.Service
+	mgr *session.Manager
 }
 
-// get handles GET /api/tasks/{id}/diff. The base is re-resolved at request time
+// The base is re-resolved at request time
 // (D-59 is defined against the CURRENT base, not a stored creation-time value);
 // errors relay git's trimmed stderr verbatim into the UI-SPEC error card rather
 // than leaking a raw 500 or a blank tab (Pitfall 7).
-func (h *diffHandlers) get(w http.ResponseWriter, r *http.Request) {
+func (h *diffHandlers) currentDiff(w http.ResponseWriter, r *http.Request) (int64, *diff.Diff) {
 	id, wtPath, repo, source, prBaseRef, managed, ok := h.diffTaskScope(w, r)
 	if !ok {
-		return
+		return 0, nil
 	}
 
 	// The dir may have been deleted out from under us (Pitfall 7) — stat first
 	// and relay a clear message into the error card rather than a raw git 128.
 	if !worktreeDirExists(w, wtPath) {
-		return
+		return 0, nil
 	}
 
 	base, err := h.resolveDiffBase(r.Context(), wtPath, repo, source, prBaseRef, managed)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+		return 0, nil
 	}
 
 	d, err := diff.Compute(r.Context(), wtPath, base)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
-		return
+		return 0, nil
 	}
 	d.Base = base // totals bar + empty state share the resolved base
+	return id, d
+}
+
+func (h *diffHandlers) get(w http.ResponseWriter, r *http.Request) {
+	id, d := h.currentDiff(w, r)
+	if d == nil {
+		return
+	}
 
 	// Merge per-file "Viewed" state (DIFF-03/04). A file reads viewed iff a
 	// diff_viewed row exists at its CURRENT rendered hash (keep-history, D-02):
@@ -96,7 +107,15 @@ func (h *diffHandlers) get(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeJSON(w, http.StatusOK, d)
+	feedback, err := h.lastFeedback(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		*diff.Diff
+		Feedback *diffFeedback `json:"feedback,omitempty"`
+	}{d, feedback})
 }
 
 // diffTaskScope is the task grounding BOTH diff endpoints share: the path id,
@@ -221,6 +240,10 @@ func (h *diffHandlers) getContent(w http.ResponseWriter, r *http.Request) {
 	}
 
 	fc, err := diff.Content(r.Context(), wtPath, base, rel)
+	if errors.Is(err, diff.ErrContentChanged) {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if errors.Is(err, diff.ErrNotInDiff) {
 		writeError(w, http.StatusNotFound, err.Error())
 		return
@@ -231,6 +254,13 @@ func (h *diffHandlers) getContent(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	query := r.URL.Query()
+	if (query.Has("version") && query.Get("version") != fc.ReviewHash) ||
+		(query.Has("mergeBase") && query.Get("mergeBase") != fc.MergeBase) ||
+		(query.Has("base") && query.Get("base") != base) {
+		writeError(w, http.StatusConflict, diff.ErrContentChanged.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, fc)

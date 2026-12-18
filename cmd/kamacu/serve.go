@@ -377,7 +377,7 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	api.RoutesWithProjectContext(mux, db, wtSvc, mgr, tmuxClient, folders, collectArtifacts)
 	api.SessionRoutes(mux, mgr, db, tmuxClient, ctx)
 	api.WorktreeRoutes(mux, db, wtSvc, mgr, tmuxClient)
-	api.DiffRoutes(mux, db, wtSvc)
+	api.DiffRoutes(mux, db, wtSvc, mgr)
 	api.AgentRoutes(mux, mgr, db)
 	inboxService := inbox.New(db, inboxSessionLookup(mgr))
 	api.ConfigureInboxTaskMoves(inboxService, db, wtSvc, folders)

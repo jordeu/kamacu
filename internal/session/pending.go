@@ -1,11 +1,22 @@
 package session
 
 import (
+	"context"
 	"strings"
 	"time"
 
 	"kamacu/internal/observation"
 )
+
+// WriteReviewPrompt only targets the idle agent whose prompt was observed
+// before the diff was rechecked. Never queue a review behind a running turn
+// or overwrite terminal input that arrived during the Git calls.
+func (s *Session) WriteReviewPrompt(ctx context.Context, revision, input uint64, body, submit []byte) error {
+	return s.writeObserved(revision, input, body, submit, func(obs observation.Snapshot) bool {
+		return ctx.Err() == nil && s.kind == KindAgent &&
+			terminalAgentStatus(obs, s.monitor, time.Now()) == "idle" && s.emptyPromptLocked(obs)
+	})
+}
 
 // WritePendingPrompt guards the input surface as well as its revision. A quiet
 // terminal can still contain a user's draft, a permission menu or a busy turn.
@@ -13,12 +24,16 @@ import (
 func (s *Session) WritePendingPrompt(revision, input uint64, body, submit []byte, resumed bool) error {
 	return s.writeObserved(revision, input, body, submit, func(obs observation.Snapshot) bool {
 		state := terminalAgentStatus(obs, s.monitor, time.Now())
-		if s.monitor.State == "working" && !obs.InputAt.After(s.monitor.ObservedAt) && !obs.OutputAt.After(s.monitor.ObservedAt) {
-			return false
-		}
 		firstPrompt := resumed && obs.Input == 0
-		return (state == "idle" || state == "waiting" || firstPrompt) && pendingInputPrompt(s.engine, obs)
+		return (state == "idle" || state == "waiting" || firstPrompt) && s.emptyPromptLocked(obs)
 	})
+}
+
+func (s *Session) emptyPromptLocked(obs observation.Snapshot) bool {
+	if s.monitor.State == "working" && !obs.InputAt.After(s.monitor.ObservedAt) && !obs.OutputAt.After(s.monitor.ObservedAt) {
+		return false
+	}
+	return pendingInputPrompt(s.engine, obs)
 }
 
 func pendingInputPrompt(engine string, obs observation.Snapshot) bool {

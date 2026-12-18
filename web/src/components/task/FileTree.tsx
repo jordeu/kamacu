@@ -1,5 +1,7 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { Check, ChevronRight } from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronRight, MessageSquare } from "lucide-react";
+import type { FileKind } from "@/lib/diff-review";
+import { KindIcon } from "./diff/FilterBar";
 import { cn } from "@/lib/utils";
 import type { DiffFile } from "@/api/diffs";
 import { CommitStateMarkers } from "@/components/task/CommitStateMarkers";
@@ -16,8 +18,7 @@ import { CommitStateMarkers } from "@/components/task/CommitStateMarkers";
  * and — for the currently-scrolled file — `bg-accent` + a 2px blue-500 left
  * border. Viewed leaves dim to `muted-foreground` and gain a quiet Check glyph.
  *
- * The tree is nested-only, fixed-width, not resizable (D-07); the pane chrome
- * (w-72, border, overflow) lives in DiffTab. This component only renders rows.
+ * The same tree lives in the desktop sidebar and the compact file picker.
  */
 
 /** A node in the client-built file tree. Dirs may be path-compressed. */
@@ -108,15 +109,26 @@ export function FileTree({
   files,
   activePath,
   onSelect,
+  kinds,
+  annotated,
+  updated,
 }: {
   files: DiffFile[];
   activePath: string | null;
   onSelect: (path: string) => void;
+  kinds: Map<string, FileKind>;
+  annotated: Set<string>;
+  updated: Set<string>;
 }) {
   // `files` is a stable reference between renders (TanStack structural sharing);
   // an optimistic Viewed toggle produces a NEW files array, so the tree rebuilds
   // and leaf rows reflect the new viewed/counts without stale nodes.
   const tree = useMemo(() => buildTree(files), [files]);
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    // Keep a search or navigation target in view without moving the patch.
+    selectedRow.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activePath]);
 
   // Tree-only open state (unrelated to per-file diff collapse). Folders default
   // expanded (D-06): a dir is open unless its path is in this collapsed set.
@@ -145,10 +157,7 @@ export function FileTree({
               className="flex w-full items-center gap-1 rounded-sm py-1 pr-2 text-left text-sm text-muted-foreground outline-none hover:bg-[#27272a] focus-visible:ring-2 focus-visible:ring-blue-500"
             >
               <ChevronRight
-                className={cn(
-                  "size-4 shrink-0 transition-transform",
-                  open && "rotate-90",
-                )}
+                className={cn("size-4 shrink-0 transition-transform", open && "rotate-90")}
               />
               <span className="min-w-0 flex-1 truncate">{node.name}</span>
             </button>
@@ -162,30 +171,34 @@ export function FileTree({
       return (
         <button
           key={`file:${node.path}`}
+          ref={selected ? selectedRow : undefined}
           type="button"
           onClick={() => onSelect(file.path)}
+          title={file.path}
           aria-current={selected ? "true" : undefined}
           style={indent}
           className={cn(
             "flex min-h-7 w-full items-center gap-2 rounded-sm border-l-2 border-transparent py-1 pr-2 text-left outline-none hover:bg-[#27272a] focus-visible:ring-2 focus-visible:ring-blue-500",
             selected && "border-blue-500 bg-accent",
           )}
+        >
+          <KindIcon kind={kinds.get(file.path) ?? "other"} />
+          <CommitStateMarkers uncommitted={file.uncommitted} unpushed={file.unpushed} />
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate font-mono text-sm",
+              file.viewed && "text-muted-foreground",
+            )}
           >
-            <CommitStateMarkers
-              uncommitted={file.uncommitted}
-              unpushed={file.unpushed}
-            />
-            <span
-              className={cn(
-                "min-w-0 flex-1 truncate font-mono text-sm",
-                file.viewed && "text-muted-foreground",
-              )}
-            >
-              {node.name}
-            </span>
-          {file.viewed && (
-            <Check className="size-3 shrink-0 text-muted-foreground" />
+            {node.name}
+          </span>
+          {updated.has(file.path) && (
+            <span className="update-dot" role="img" aria-label="Updated since feedback" />
           )}
+          {annotated.has(file.path) && (
+            <MessageSquare className="size-3 shrink-0 text-blue-300" aria-label="Draft note" />
+          )}
+          {file.viewed && <Check className="size-3 shrink-0 text-muted-foreground" />}
           {!file.binary && (
             <span
               className={cn(

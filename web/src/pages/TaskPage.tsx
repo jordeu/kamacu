@@ -154,8 +154,11 @@ function TaskPageContent({ task }: { task: Task }) {
   }, [location, task, taskId, navigate, startAgent]);
 
   // Bash session lifecycle (D-27..D-30) — the server is tab truth (D-28).
-  const { data: sessions, isFetchedAfterMount: sessionsFetched } =
-    useSessions(taskId);
+  const {
+    data: sessions,
+    isFetchedAfterMount: sessionsFetched,
+    isError: sessionsError,
+  } = useSessions(taskId);
   const spawn = useSpawnSession(taskId);
   const stopSession = useStopSession();
   const deleteSession = useDeleteSession();
@@ -514,18 +517,22 @@ function TaskPageContent({ task }: { task: Task }) {
       ),
     },
     // D-64: Agent, Description, Diff, Context, Bash 1..N. Disabled (zinc-600 label +
-    // tooltip) when the task has no worktree. NOT keepMounted — mounting on
-    // activation IS the D-61 fetch-on-open; re-activating remounts and
-    // refetches. Never gets onClose (no ×) or leading (no dot): the label and
-    // active indicator stay stock accent blue, explicitly NOT diff-colored.
+    // tooltip) when the task has no worktree. Keep drafts and filters alive,
+    // but only enable the query on activation. Task changes reset the editor.
     {
       id: "diff",
       label: "Diff",
+      keepMounted: true,
       disabled: !task.worktree_path,
       disabledTooltip: `The diff needs a worktree`,
       content: (
         <div className="flex h-full min-h-0 w-full flex-col">
-          <DiffTab taskId={task.id} />
+          <DiffTab
+            key={task.id}
+            taskId={task.id}
+            active={activeTab === "diff" && !!task.worktree_path}
+            session={sessionsError || !sessionsFetched ? undefined : agentSession}
+          />
         </div>
       ),
     },

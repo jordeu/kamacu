@@ -10,6 +10,7 @@ package diff
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -150,5 +151,99 @@ func TestContentRenamedNoTextualChange(t *testing.T) {
 	}
 	if fc.NewText == nil || *fc.NewText != "# Same content\n" {
 		t.Errorf("newText = %v, want the new-path text", fc.NewText)
+	}
+}
+
+func TestDiffReviewVersion(t *testing.T) {
+	requireGit(t)
+	wt, base := contentFixture(t)
+	write(t, wt, "image.bin", "x\x00A")
+	first, err := Compute(t.Context(), wt, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, wt, "image.bin", "x\x00B")
+	second, err := Compute(t.Context(), wt, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := findFile(first, "image.bin"), findFile(second, "image.bin")
+	if a.Hash != b.Hash || a.ReviewHash == b.ReviewHash {
+		t.Fatal("only the review version should detect binary changes")
+	}
+	if first.MergeBase == "" || first.MergeBase != second.MergeBase {
+		t.Fatal("missing merge base")
+	}
+}
+
+func TestDiffContextReadsLinkTextAndSpacePaths(t *testing.T) {
+	requireGit(t)
+	wt, base := contentFixture(t)
+	write(t, wt, "one file.txt", "before\n")
+	git(t, wt, "add", "one file.txt")
+	git(t, wt, "commit", "-m", "space test")
+	git(t, wt, "tag", "space-base")
+	write(t, wt, "one file.txt", "after\n")
+	fc, err := Content(t.Context(), wt, "space-base", "one file.txt")
+	if err != nil || fc.ReviewHash == "" || *fc.OldText != "before\n" || *fc.NewText != "after\n" {
+		t.Fatal(fc, err)
+	}
+	target := filepath.Join(t.TempDir(), "private")
+	if err := os.WriteFile(target, []byte("private data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(wt, "link")); err != nil {
+		t.Fatal(err)
+	}
+	fc, err = Content(t.Context(), wt, base, "link")
+	if err != nil || *fc.NewText != target {
+		t.Fatal(fc, err)
+	}
+}
+
+func TestMatchesReviewBlob(t *testing.T) {
+	metadata := "index 0000000000000000000000000000000000000000..ce013625030ba8dba906f756967f9e9ca394464a\n"
+	if !matchesBlob(metadata, "hello\n", nil) || !matchesBlob(metadata, "hello\r\n", nil) || matchesBlob(metadata, "moved\n", nil) {
+		t.Fatal("wrong content associated with patch")
+	}
+}
+
+func TestDiffReviewUnusualPathsAndModes(t *testing.T) {
+	requireGit(t)
+	wt, _ := contentFixture(t)
+	const text = "quoted \"name\"\t.go"
+	const binary = "cache b/image.bin"
+	if err := os.Mkdir(filepath.Join(wt, "cache b"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, wt, text, "before\n")
+	write(t, wt, binary, "a\x00b")
+	git(t, wt, "add", "--", text, binary)
+	git(t, wt, "commit", "-m", "paths")
+	git(t, wt, "tag", "paths-base")
+	write(t, wt, text, "after\n")
+	write(t, wt, binary, "a\x00c")
+	write(t, wt, "run.sh", "echo hello\n")
+	fc, err := Content(t.Context(), wt, "paths-base", text)
+	if err != nil || fc.NewText == nil || *fc.NewText != "after\n" {
+		t.Fatal(fc, err)
+	}
+	first, err := Compute(t.Context(), wt, "paths-base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, wt, binary, "a\x00d")
+	if err := os.Chmod(filepath.Join(wt, "run.sh"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	second, err := Compute(t.Context(), wt, "paths-base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{binary, "run.sh"} {
+		a, b := findFile(first, path), findFile(second, path)
+		if a == nil || b == nil || a.Hash != b.Hash || a.ReviewHash == b.ReviewHash {
+			t.Errorf("missing review version change for %q", path)
+		}
 	}
 }

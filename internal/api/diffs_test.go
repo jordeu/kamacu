@@ -45,7 +45,7 @@ func newDiffServer(t *testing.T) (*httptest.Server, *worktree.Service, *session.
 	mux := http.NewServeMux()
 	Routes(mux, db, wt, mgr, tmux.Client{})
 	WorktreeRoutes(mux, db, wt, mgr, tmux.Client{})
-	DiffRoutes(mux, db, wt)
+	DiffRoutes(mux, db, wt, mgr)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(func() {
 		srv.Close()
@@ -255,7 +255,7 @@ func newDiffServerDB(t *testing.T) (*httptest.Server, *sql.DB, *worktree.Service
 	mux := http.NewServeMux()
 	Routes(mux, db, wt, mgr, tmux.Client{})
 	WorktreeRoutes(mux, db, wt, mgr, tmux.Client{})
-	DiffRoutes(mux, db, wt)
+	DiffRoutes(mux, db, wt, mgr)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(func() {
 		srv.Close()

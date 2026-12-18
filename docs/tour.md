@@ -69,9 +69,23 @@ In the **Agent** tab, tap **Full screen terminal**. Scroll through terminal hist
 
 ## Review the patch
 
-Open **Diff**. The totals show additions, deletions and local changes against the base. Choose a file in the tree to jump to it. Mark it **Viewed** when you finish. If its content changes, it needs review again. Use the refresh button after the agent edits more files.
+Open **Diff** to compare the worktree with the task base. Choose **Code** to read the implementation first, then check **Tests**, **Markdown** and **Config**. **All** includes binary files and unrecognized file types. Counts show how many files match each choice.
+
+Open **Customize** to show only certain extensions or hide them. For example, choose **Code**, **Only** and `.go` to skip Go tests. You can enter several extensions separated by commas, including a suffix like `.test.ts`. If XML describes screens in your project, move `.xml` from Config to Code for this task. **Reset** clears the filters and restores the default file types.
+
+Filter paths in the file tree or open **Find in patch** to search the visible files, including collapsed ones. Reveal lines above or below a change, open the full file at your reading position, or switch to **Split** when there’s room. Mark a file **Viewed** when you finish and use the down arrow to jump to the next unviewed file. On a phone, use the file picker and look for the review filters under the funnel.
 
 ![Diff showing a local cache lookup and its offline regression test](images/diff.png)
+
+### Send feedback to the task agent
+
+Select an old or new line number, adjust the range if needed and save a question or change request. Use the note button in a file header for feedback on the whole file, including a binary. Drafts and filters survive tab switches in this task. Send or copy your notes before leaving the task or reloading the page.
+
+Open the draft count to review the combined prompt and its destination. If a file changed or moved, check the original quote and reattach or remove the outdated note. **Send to agent** submits one prompt to the idle task agent. **Copy** also works while the agent is busy or disconnected. If delivery is uncertain, check the terminal before sending again.
+
+After the agent responds, refresh **Diff** and choose **Updated**. This compares the whole patch with the last successful submission, including files hidden by filters when you sent it. Open **Last feedback** to see your original notes and paths that left the patch. **Show all files** returns to the full comparison. A change to the base or merge base resets the comparison. Copying a prompt leaves the comparison unchanged.
+
+### Finish the review
 
 Run the tests and use Git or your agent to commit, push or open a pull request. When you’re ready for review, choose the current status under the task title and select **In Review**. This changes the card on the board without closing the terminal.
 

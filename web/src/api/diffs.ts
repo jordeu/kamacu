@@ -1,14 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { get, put } from "./client";
+import { get, post, put } from "./client";
 import type { ApiError } from "./client";
 
 /**
- * Structured diff JSON from GET /api/tasks/{id}/diff (plan 05-02 Pattern 4
- * contract). The server pre-structures everything into per-file hunks — the
- * frontend is a dumb map, no client-side diff parsing.
+ * The server computes per-file hunks against a resolved Git merge base.
+ * Line.text includes the unified patch marker.
  */
 export interface DiffResponse {
   base: string;
+  mergeBase: string;
+  feedback?: DiffFeedback;
   totals: {
     files: number;
     additions: number;
@@ -31,6 +32,8 @@ export interface DiffFile {
   // Viewed toggle is keyed by task + path + hash; a new hash means the file
   // changed since it was last viewed (DIFF-04 auto-reset).
   hash: string;
+  // Includes blob identity for files with no renderable line changes.
+  reviewHash: string;
   // Server-persisted per-file review state (DIFF-03). Reflected on every open,
   // including after a server restart.
   viewed: boolean;
@@ -52,9 +55,53 @@ export interface DiffLine {
   text: string;
 }
 
+export type Comparison = Pick<DiffResponse, "base" | "mergeBase">;
+
+export interface DiffNote {
+  path: string;
+  version: string;
+  side: "old" | "new" | "file";
+  start: number;
+  end: number;
+  quote: string;
+  intent: "question" | "change";
+  text: string;
+}
+
+export interface DiffFeedback extends Comparison {
+  files: Record<string, string>;
+  notes: DiffNote[];
+  sentAt: string;
+  sessionId: string;
+}
+
+export function useSendDiffFeedback(taskId: number) {
+  const client = useQueryClient();
+  return useMutation({
+    // A terminal submission is never safe to queue for reconnect or retry.
+    retry: false,
+    networkMode: "always",
+    mutationFn: (review: Comparison & { sessionId: string; message: string; notes: DiffNote[] }) =>
+      post<{ feedback: DiffFeedback; warning?: string }>(
+        `/api/tasks/${taskId}/diff/feedback`,
+        review,
+      ),
+    onSuccess: ({ feedback }) => {
+      client.setQueryData<DiffResponse>(["diff", taskId], (old) => old && { ...old, feedback });
+      client.invalidateQueries({ queryKey: ["sessions", taskId] });
+    },
+    onError: () => {
+      client.invalidateQueries({ queryKey: ["diff", taskId], exact: true });
+      client.invalidateQueries({ queryKey: ["sessions", taskId] });
+    },
+  });
+}
+
 /** Full two-sided text of one file's diff (GET /api/tasks/{id}/diff/content). */
 export interface DiffContentResponse {
   status: DiffFile["status"];
+  reviewHash: string;
+  mergeBase: string;
   // The merge-base version (`git show <mb>:path`) — null for added files.
   oldText: string | null;
   // The worktree file on disk — the diff's new side; null for deleted files.
@@ -62,39 +109,39 @@ export interface DiffContentResponse {
 }
 
 /**
- * The Markdown viewer's data source (MDV-01). The hunks in the main diff
- * response carry only ±3 context lines, so the full texts are fetched on
- * dialog open (`enabled` gates the query — nothing is fetched while closed).
- * Computed on demand server-side, never cached (D-61 posture).
+ * Shared by context expansion, the full file, range quotes and Markdown.
+ * Fetch both sides only when the patch doesn't have enough context.
  */
 export function useTaskDiffContent(
   taskId: number,
-  path: string,
+  file: DiffFile,
+  { base, mergeBase }: Comparison,
   enabled: boolean,
 ) {
+  const { path, reviewHash: version } = file;
   return useQuery<DiffContentResponse, ApiError>({
-    queryKey: ["diff", taskId, "content", path],
-    queryFn: () =>
+    queryKey: ["diff", taskId, "content", path, version, base, mergeBase],
+    queryFn: ({ signal }) =>
       get<DiffContentResponse>(
-        `/api/tasks/${taskId}/diff/content?path=${encodeURIComponent(path)}`,
+        `/api/tasks/${taskId}/diff/content?${new URLSearchParams({ path, version, base, mergeBase })}`,
+        { signal },
       ),
     enabled,
+    retry: false,
+    // Validated texts belong to one immutable pair of file versions.
+    staleTime: Infinity,
   });
 }
 
 /**
- * The Diff tab's data source (D-61). The DiffTab mounts only while the tab is
- * active, so the default staleTime 0 refetches on every mount — that IS the
- * fetch-on-activation behavior. The manual refresh button calls refetch().
- * Never polls: no refetchInterval. While refetching with data present,
- * TanStack keeps the previous data rendered (UI-SPEC: no blanking), so no
- * placeholderData is needed. On error, callers read `error.message` for the
- * muted git-stderr line (client.ts surfaces the server {error} string there).
+ * Keep drafts mounted and refetch when Diff becomes active. During a
+ * refresh, the previous patch stays readable, including on request errors.
  */
-export function useTaskDiff(taskId: number) {
+export function useTaskDiff(taskId: number, active = true) {
   return useQuery<DiffResponse, ApiError>({
     queryKey: ["diff", taskId],
-    queryFn: () => get<DiffResponse>(`/api/tasks/${taskId}/diff`),
+    queryFn: ({ signal }) => get<DiffResponse>(`/api/tasks/${taskId}/diff`, { signal }),
+    enabled: active,
   });
 }
 
@@ -108,36 +155,39 @@ export function useTaskDiff(taskId: number) {
 export function useToggleViewed(taskId: number) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({
-      path,
-      hash,
-      viewed,
-    }: {
-      path: string;
-      hash: string;
-      viewed: boolean;
-    }) =>
+    mutationFn: ({ path, hash, viewed }: { path: string; hash: string; viewed: boolean }) =>
       put<void>(`/api/tasks/${taskId}/diff/viewed`, { path, hash, viewed }),
-    onMutate: async ({ path, viewed }) => {
-      await queryClient.cancelQueries({ queryKey: ["diff", taskId] });
+    onMutate: async ({ path, hash, viewed }) => {
+      await queryClient.cancelQueries({ queryKey: ["diff", taskId], exact: true });
       const prev = queryClient.getQueryData<DiffResponse>(["diff", taskId]);
       queryClient.setQueryData<DiffResponse>(["diff", taskId], (old) =>
         old
           ? {
               ...old,
               files: old.files.map((f) =>
-                f.path === path ? { ...f, viewed } : f,
+                f.path === path && f.hash === hash ? { ...f, viewed } : f,
               ),
             }
           : old,
       );
       return { prev };
     },
-    onError: (_error, _args, context) => {
-      queryClient.setQueryData(["diff", taskId], context?.prev);
+    onError: (_error, { path, hash }, context) => {
+      const prev = context?.prev?.files.find((f) => f.path === path && f.hash === hash);
+      if (prev)
+        queryClient.setQueryData<DiffResponse>(
+          ["diff", taskId],
+          (old) =>
+            old && {
+              ...old,
+              files: old.files.map((f) =>
+                f.path === path && f.hash === hash ? { ...f, viewed: prev.viewed } : f,
+              ),
+            },
+        );
     },
     onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ["diff", taskId] });
+      queryClient.invalidateQueries({ queryKey: ["diff", taskId], exact: true });
     },
   });
 }

@@ -1,203 +1,181 @@
-import { useState } from "react";
-import { ChevronRight } from "lucide-react";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
+import { useRef, useState } from "react";
+import { BookOpen, ChevronRight, MessageSquare, MessageSquarePlus } from "lucide-react";
+import { type Comparison, type DiffNote, useToggleViewed } from "@/api/diffs";
+import { lineAnchor, numberHunk } from "@/lib/diff-lines";
+import { type FileKind, typeLabels } from "@/lib/diff-review";
 import { Checkbox } from "@/components/ui/checkbox";
-import { cn } from "@/lib/utils";
-import { useToggleViewed, type DiffFile } from "@/api/diffs";
-import { CommitStateMarkers } from "@/components/task/CommitStateMarkers";
-import { MarkdownDiffDialog } from "@/components/task/MarkdownDiffDialog";
-import { UnifiedDiffBody } from "@/components/task/UnifiedDiffBody";
+import { CommitStateMarkers } from "./CommitStateMarkers";
+import { MarkdownDiffDialog } from "./MarkdownDiffDialog";
+import { KindIcon } from "./diff/FilterBar";
+import { FullFileDialog, type SourcePosition } from "./diff/FullFileDialog";
+import { InlineDraft, ReviewBody, type ReaderProps } from "./diff/ReviewBody";
+import { OriginalNote } from "./diff/ReviewDialogs";
 
-// GitHub-style STACKING headers: each file header is a `sticky top-0` sibling in
-// the shared flat list. The Collapsible root is `display:contents` (no box), so
-// it doesn't box-in the header — the header's containing block is the whole list,
-// letting the current file's header stay pinned just under the fixed totals bar
-// until the next file's header pushes it up. Result: always exactly one header
-// pinned, and never raw content directly under the bar.
-const STICKY_TOP = "top-0";
-
-// blue-500 checked override (UI-SPEC Decision 2): the default checkbox fill is
-// the near-white `primary` in dark; this surface's interactive accent is blue.
-const CHECKBOX_BLUE =
-  "data-[state=checked]:border-blue-500 data-[state=checked]:bg-blue-500 data-[state=checked]:text-white focus-visible:ring-blue-500";
-
-/**
- * One file's unified diff (REVW-01, D-62). Loud colored change lines inside
- * quiet neutral chrome (05-UI-SPEC diff content palette — scoped to the Diff
- * tab only; never bleeds into app chrome). Read-only: selectable text, per-file
- * horizontal scroll, no per-line actions of any kind.
- *
- * The sticky file-header row carries a blue-500 "Viewed" checkbox (DIFF-03) as
- * a SIBLING of the collapse trigger (never a child — button-in-button is
- * invalid HTML; same rule as the TaskTabs × close). Marking Viewed collapses +
- * dims the file; unchecking re-expands + restores contrast. Collapse and Viewed
- * are independent: the Collapsible is controlled, so manual collapse never
- * touches viewed state. A changed file (new hash) remounts un-viewed + expanded
- * because DiffTab keys sections on `path:hash` (DIFF-04).
- *
- * Binary files render header-only ("Binary file changed"), not expandable; they
- * still get the Viewed checkbox (collapse-on-view is a harmless no-op — D-04).
- *
- * Non-binary .md files additionally carry a "Read as document" control (MDV,
- * the Markdown viewer dialog) as a header sibling — prose reads as prose with
- * the diff marked in place; the header's Source switch falls back to this same
- * unified body (UnifiedDiffBody).
- */
-export function DiffFileSection({
-  file,
-  taskId,
-}: {
-  file: DiffFile;
+interface Props {
   taskId: number;
-}) {
-  const changedLines = (file.additions ?? 0) + (file.deletions ?? 0);
+  comparison: Comparison;
+  reader: ReaderProps;
+  open: boolean;
+  setOpen: (value: boolean) => void;
+  kind: FileKind;
+  updated: boolean;
+  originalNotes: DiffNote[];
+  showNotes: () => void;
+}
+
+export function DiffFileSection({
+  taskId,
+  comparison,
+  reader,
+  open,
+  setOpen,
+  kind,
+  updated,
+  originalNotes,
+  showNotes,
+}: Props) {
+  const { file, drafts, annotate } = reader;
   const toggle = useToggleViewed(taskId);
-  const [open, setOpen] = useState(!file.viewed && changedLines <= 400);
+  const [full, setFull] = useState<SourcePosition>();
+  const section = useRef<HTMLElement>(null);
+  const filename = file.path.split("/").at(-1)!;
+  const path = file.oldPath ? `${file.oldPath} → ${file.path}` : file.path;
+  const doc = !file.binary && /\.(md|markdown|mdx)$/i.test(file.path);
 
-  // Path slot: renamed files show "{oldPath} → {path}".
-  const pathLabel =
-    file.status === "renamed" && file.oldPath
-      ? `${file.oldPath} → ${file.path}`
-      : file.path;
-
-  // Status suffix: only new/deleted get a muted label; modified gets none.
-  const statusSuffix =
-    file.status === "new" ? "new" : file.status === "deleted" ? "deleted" : null;
-
-  // aria copy uses the path leaf (sentence case).
-  const filename = file.path.split("/").pop() ?? file.path;
-  const viewedLabel = (
-    <label className="flex shrink-0 cursor-pointer items-center gap-1.5">
-      <Checkbox
-        checked={file.viewed}
-        onClick={(e) => e.stopPropagation()}
-        onCheckedChange={(checked) => {
-          const viewed = checked === true;
-          toggle.mutate({ path: file.path, hash: file.hash, viewed });
-          // Collapse on view / re-expand on un-view. Harmless for the binary
-          // branch which has no collapsible content.
-          setOpen(!viewed);
-        }}
-        aria-label={
-          file.viewed
-            ? `Mark ${filename} as not viewed`
-            : `Mark ${filename} as viewed`
-        }
-        className={CHECKBOX_BLUE}
-      />
-      <span className="text-xs text-muted-foreground">Viewed</span>
-    </label>
-  );
-
-  // Non-sticky zero-height jump anchor at the file's flow top. Tree-click jumps
-  // target THIS (via offsetTop), never the sticky header — a sticky element's
-  // offsetTop/rect reflects its pinned position, which breaks upward jumps.
-  const anchor = (
-    <div data-diff-anchor={file.path} aria-hidden className="h-0" />
-  );
-
-  if (file.binary) {
-    // Non-collapsible sticky header row — chevron slot empty, stats replaced by
-    // the muted "Binary file changed" copy. Still carries the Viewed checkbox.
-    return (
-      <>
-        {anchor}
-        <div
-          data-diff-path={file.path}
-          className={cn(
-            "sticky z-[5] flex items-center gap-2 border-b border-border bg-card px-3 py-2",
-            STICKY_TOP,
-          )}
-        >
-          <span className="inline-block size-4 shrink-0" />
-          <CommitStateMarkers
-            uncommitted={file.uncommitted}
-            unpushed={file.unpushed}
-          />
-          <span
-            className={cn(
-              "min-w-0 flex-1 truncate text-left font-mono text-sm",
-              file.viewed && "text-muted-foreground",
-            )}
-          >
-            {pathLabel}
-          </span>
-          {statusSuffix && (
-            <span className="text-xs text-muted-foreground">
-              {statusSuffix}
-            </span>
-          )}
-          <span className="text-xs text-muted-foreground">
-            Binary file changed
-          </span>
-          {viewedLabel}
-        </div>
-      </>
-    );
+  function readFile() {
+    // Use the first line currently below the sticky header. A collapsed
+    // file opens at its first change, even if it is far down the file.
+    const top = section.current?.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+    const elements = section.current?.querySelectorAll<HTMLElement>(".diff-code-cell");
+    if (elements)
+      for (const el of Array.from(elements)) {
+        if (el.getBoundingClientRect().bottom <= top) continue;
+        const side = el.dataset.newLine ? "new" : "old";
+        setFull({ side, line: Number(el.dataset.newLine ?? el.dataset.oldLine) });
+        return;
+      }
+    const first =
+      file.hunks[0] && numberHunk(file.hunks[0]).lines.find((line) => line.kind !== "context");
+    setFull({
+      side: file.status === "deleted" || first?.kind === "del" ? "old" : "new",
+      line: first?.new ?? first?.old ?? 1,
+    });
   }
 
   return (
-    <Collapsible
-      open={open}
-      onOpenChange={setOpen}
-      className="group/diff-file contents"
-    >
-      {anchor}
-      <div
-        data-diff-path={file.path}
-        className={cn(
-          "sticky z-[5] flex items-center gap-2 border-b border-border bg-card px-3 py-2",
-          STICKY_TOP,
-        )}
-      >
-        <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1 rounded-sm text-left outline-none hover:bg-[#27272a] focus-visible:ring-2 focus-visible:ring-blue-500">
-          <ChevronRight className="size-4 shrink-0 transition-transform group-data-[state=open]/diff-file:rotate-90" />
-          <CommitStateMarkers
-            uncommitted={file.uncommitted}
-            unpushed={file.unpushed}
-          />
-          <span
-            className={cn(
-              "min-w-0 flex-1 truncate text-left font-mono text-sm",
-              file.viewed && "text-muted-foreground",
-            )}
-          >
-            {pathLabel}
-          </span>
-          {statusSuffix && (
-            <span className="text-xs text-muted-foreground">{statusSuffix}</span>
+    <section ref={section} data-diff-anchor={file.path} className="diff-section">
+      <header data-diff-path={file.path} className="diff-file-head" data-viewed={file.viewed}>
+        <button
+          type="button"
+          className="file-collapse"
+          aria-expanded={file.binary ? undefined : open}
+          title={path}
+          disabled={file.binary}
+          onClick={() => setOpen(!open)}
+        >
+          {!file.binary && <ChevronRight className={open ? "rotate-90" : ""} />}
+          <CommitStateMarkers uncommitted={file.uncommitted} unpushed={file.unpushed} />
+          <KindIcon kind={kind} />
+          <span className="min-w-0 truncate font-mono">{path}</span>
+          {(file.status === "new" || file.status === "deleted") && (
+            <span className="text-xs text-muted-foreground">{file.status}</span>
           )}
-          <span
-            className={cn(
-              "flex items-center gap-1 text-xs font-medium tabular-nums",
-              file.viewed && "text-muted-foreground",
-            )}
-          >
-            <span className={file.viewed ? undefined : "text-green-400"}>
-              {`+${file.additions ?? 0}`}
-            </span>
-            <span className={file.viewed ? undefined : "text-red-400"}>
-              {`−${file.deletions ?? 0}`}
-            </span>
+        </button>
+        {updated && (
+          <span className="diff-updated" title="Updated since feedback">
+            Updated
           </span>
-        </CollapsibleTrigger>
-        {/* Markdown viewer entry (MDV-01): an explicit control for .md files —
-            a SIBLING of the collapse trigger, never a child (the same
-            button-in-button rule as the Viewed checkbox). */}
-        {!file.binary && /\.md$/i.test(file.path) && (
-          <MarkdownDiffDialog taskId={taskId} file={file} />
         )}
-        {viewedLabel}
-      </div>
-      <CollapsibleContent>
-        <div className="overflow-x-auto border-b border-border bg-zinc-950">
-          <UnifiedDiffBody hunks={file.hunks} />
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
+        <span className="file-kind-name">{typeLabels[kind]}</span>
+        {file.binary ? (
+          <span className="text-xs text-muted-foreground">Binary file changed</span>
+        ) : (
+          <span className="diff-counts">
+            <span>+{file.additions}</span>
+            <span>−{file.deletions}</span>
+          </span>
+        )}
+        {drafts.length > 0 && (
+          <button
+            type="button"
+            title="Review draft notes"
+            aria-label="Review draft notes"
+            className="file-action text-blue-300"
+            onClick={showNotes}
+          >
+            <MessageSquare />
+            {drafts.length}
+          </button>
+        )}
+        {doc && <MarkdownDiffDialog taskId={taskId} file={file} comparison={comparison} />}
+        {!file.binary && (
+          <button
+            type="button"
+            className="file-action"
+            title="Open full file at this line"
+            aria-label={`Open full file ${filename}`}
+            onClick={readFile}
+          >
+            <BookOpen />
+          </button>
+        )}
+        <button
+          type="button"
+          className="file-action"
+          title="Add a file note"
+          aria-label={`Add file note on ${filename}`}
+          onClick={() => annotate(lineAnchor(file))}
+        >
+          <MessageSquarePlus />
+        </button>
+        <label className="file-viewed">
+          <Checkbox
+            checked={file.viewed}
+            disabled={toggle.isPending}
+            aria-label={`Mark ${filename} as ${file.viewed ? "not " : ""}viewed`}
+            onCheckedChange={(value) => {
+              const viewed = value === true;
+              toggle.mutate({ path: file.path, hash: file.hash, viewed });
+              setOpen(!viewed);
+            }}
+          />
+          <span>Viewed</span>
+        </label>
+      </header>
+      {toggle.isError && (
+        <p role="alert" className="p-2 text-xs text-amber-200">
+          Couldn’t update Viewed. {toggle.error.message}
+        </p>
+      )}
+      {drafts
+        .filter((n) => n.side === "file")
+        .map((draft) => (
+          <InlineDraft key={draft.id} draft={draft} edit={reader.edit} remove={reader.remove} />
+        ))}
+      {originalNotes.length > 0 && (
+        <details className="diff-original" open={updated && (file.binary || open)}>
+          <summary>
+            Original {originalNotes.length === 1 ? "note" : "notes"} ·{" "}
+            {updated ? "previous version" : "last feedback"}
+          </summary>
+          {originalNotes.map((note, i) => (
+            <OriginalNote key={i} note={note} />
+          ))}
+        </details>
+      )}
+      {!file.binary && open && (
+        <ReviewBody reader={reader} taskId={taskId} comparison={comparison} />
+      )}
+      {full && (
+        <FullFileDialog
+          initial={full}
+          file={file}
+          comparison={comparison}
+          taskId={taskId}
+          onClose={() => setFull(undefined)}
+          annotate={annotate}
+        />
+      )}
+    </section>
   );
 }
