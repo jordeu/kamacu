@@ -21,6 +21,8 @@ const categories = [
 
 type CategoryId = (typeof categories)[number]["id"];
 
+const relatedLinkClass = "inline-flex min-h-9 items-center text-sm font-medium text-primary underline-offset-4 hover:underline";
+
 function categoryParams(params: URLSearchParams, id: CategoryId) {
   const next = new URLSearchParams(params);
   next.set("section", "agents");
@@ -45,19 +47,24 @@ export function AgentSettings({ active }: { active: boolean }) {
 
   const categoryLink = (id: CategoryId) => ({ search: categoryParams(params, id).toString() });
   const manageProfiles = (
-    <Link className="inline-flex min-h-9 items-center text-sm font-medium text-primary underline-offset-4 hover:underline" to={categoryLink("profiles")}>
+    <Link className={relatedLinkClass} to={categoryLink("profiles")}>
       Manage model profiles
     </Link>
   );
   const content: Record<CategoryId, ReactNode> = {
-    coding: <AgentsSection />,
+    coding: <>
+      <AgentsSection />
+      <Link id="import-sessions" className={relatedLinkClass} to="/import">
+        Import recent sessions
+      </Link>
+    </>,
     integrations: <AgentIntegrations />,
     monitoring: <><MonitoringSection view="selection" />{manageProfiles}</>,
     notifications: <><Link className="text-sm underline" to="/automations?view=triage">Manage triage rules by board</Link><NotificationModel />{manageProfiles}<NotificationRules /><NotificationSchedule /></>,
     inbox: <><Link className="text-sm underline" to="/automations?view=reply">Manage reply rules by board</Link><InboxAgentSection />{manageProfiles}</>,
     profiles: <>
       <MonitoringSection view="profiles" />
-      <Link className="inline-flex min-h-9 items-center text-sm font-medium text-primary underline-offset-4 hover:underline" to={categoryLink("monitoring")}>
+      <Link className={relatedLinkClass} to={categoryLink("monitoring")}>
         Choose a terminal monitoring model
       </Link>
     </>,

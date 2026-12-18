@@ -21,7 +21,10 @@ const path = require("node:path");
       if (/^\/api\/(agents|tasks|projects|setup|session-import|workspaces|worktrees|settings)(\/\d+)?(\/status|\/tasks|\/context)?$/.test(url.pathname)) {
         return route.continue();
       }
-      return route.fulfill({ json: url.pathname === "/api/monitor" ? {profiles: [], default_profile_id: null, workspaces: []} : [] });
+      if (url.pathname === "/api/monitor") return route.fulfill({ json: { profiles: [], default_profile_id: null, workspaces: [] } });
+      if (url.pathname === "/api/notifications/rules") return route.fulfill({ json: [{ id: "rules", revision: 1, status: "active", rules: [] }] });
+      if (url.pathname === "/api/inbox-agent/config") return route.fulfill({ json: { profile_id: null, revision: 1, rules: [], context_bytes: 1500000, output_tokens: 4000, timeout_seconds: 300 } });
+      return route.fulfill({ json: [] });
     });
     await page.goto(base);
     await page.getByRole("heading", { name: "Welcome to Kamacu" }).waitFor();
@@ -65,7 +68,19 @@ const path = require("node:path");
     assert.equal((await get("workspaces")).find((w) => w.name === "Studio").id,(await get("projects"))[0].workspace_id);
     await page.reload();
     await button("Resume session").waitFor();
-    await page.getByRole("link",{name:"Import recent sessions…"}).click();
+    const sidebar = page.getByRole("navigation", { name: "Workspace navigation" });
+    assert.equal(await sidebar.locator('a[href="/import"]').count(), 0);
+    await sidebar.getByRole("link", { name: "Settings", exact: true }).click();
+    await page.getByRole("tab", { name: "Agents" }).click();
+    const importLink = page.getByRole("region", { name: "Coding agents" })
+      .getByRole("link", { name: "Import recent sessions" });
+    assert.equal(await importLink.getAttribute("href"), "/import");
+    await page.getByRole("tab", { name: "Workspace" }).click();
+    const finder = page.getByRole("searchbox", { name: "Find a setting" });
+    await finder.fill("import sessions");
+    await finder.press("Enter");
+    await importLink.and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Enter");
     await page.getByText(/1 already in Kamacu/).waitFor();
     assert.equal(await page.getByRole("checkbox",{name:"Fix search"}).count(),0);
     await page.getByRole("searchbox",{name:"Search sessions"}).fill("navigation");
