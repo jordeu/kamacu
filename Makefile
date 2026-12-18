@@ -1,9 +1,11 @@
 .PHONY: build frontend backend dev-backend dev-frontend test clean
 
-build: frontend backend
+# Go embeds web/dist, so even parallel builds must finish Vite first.
+build: frontend
+	$(MAKE) backend
 
 frontend:
-	cd web && npm install && npm run build
+	cd web && npm ci && npm run build
 
 backend:
 	go build -o bin/kamacu ./cmd/kamacu
