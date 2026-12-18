@@ -13,14 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"kamacu/internal/observation"
-	"kamacu/internal/pi"
-	"kamacu/internal/projectcontext"
-
-	"github.com/armon/circbuf"
-	"github.com/creack/pty"
 	"github.com/google/uuid"
 
+	"kamacu/internal/pi"
 	"kamacu/internal/tmux"
 )
 
@@ -63,6 +58,7 @@ func stripKamacuEnv(env []string) []string {
 // remove) each live in a single method so Phase 4 can add DB writes inside
 // them without restructuring.
 type Manager struct {
+	workers       *workerPool // enabled once by kamacu serve, before accepting requests
 	agentLaunch   sync.Mutex
 	taskLifecycle sync.Map // task id → *sync.Mutex, shared by spawn and Inbox completion
 
@@ -89,6 +85,11 @@ func NewManager() *Manager {
 
 // SpawnOpts configures a new session.
 type SpawnOpts struct {
+	// Recovery ties a worker to the original task generation and records
+	// which engine-specific conversation discovery must resume at startup.
+	TaskCreatedAt   string
+	CaptureID       bool
+	PiSessionID     string
 	ProjectID       int64
 	Cwd             string // "" -> user home (preserves Phase 2 /terminal dev behavior)
 	TaskID          int64  // 0 -> unscoped dev session, label "bash #N" (global counter)
@@ -217,7 +218,6 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 
 	var cmd *exec.Cmd
 	var claudeSessionID, contextDir string
-	var cleanupPlugin func()
 	var tc *tmux.Client // non-nil only on the tmux spawn branch
 	if kind == KindAgent {
 		m.mu.Lock()
@@ -354,21 +354,6 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 				cmd.Env = append(cmd.Env, "KAMACU_PROJECT_CONTEXT="+path)
 			}
 		}
-		if isClaude {
-			plugin, cleanup, err := projectcontext.ClaudePlugin(contextDir)
-			if err != nil {
-				slog.Warn("Claude skill discovery unavailable", "task", opts.TaskID, "error", err)
-			} else if plugin != "" {
-				cmd.Args = append(cmd.Args, "--plugin-dir", plugin)
-				cleanupPlugin = cleanup
-				defer func() {
-					if resultErr != nil {
-						cleanup()
-					}
-				}()
-			}
-			cmd.Args = append(cmd.Args, opts.ExtraArgs...)
-		}
 	} else if opts.TmuxName != "" {
 		// tmux-backed tab (TMUX-02): the attach client is just another
 		// full-screen PTY child. LookPath-before-PTY posture preserved (D-84
@@ -435,30 +420,22 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 		}
 	}
 
+	// Preserve LookPath failures across the worker boundary. Rebuilding an
+	// exec.Cmd from Path alone must never run a relative executable by accident.
+	if cmd.Err != nil {
+		return nil, cmd.Err
+	}
+
 	// Task identity is supplied for all agent engines, including custom ones.
 	if kind == KindAgent {
 		cmd.Env = append(cmd.Env, "KAMACU_TASK_ID="+strconv.FormatInt(opts.TaskID, 10), "KAMACU_SESSION_ID="+id)
-	}
-
-	initial := pty.Winsize{Rows: 24, Cols: 80}
-	ptmx, err := pty.StartWithSize(cmd, &initial)
-	if err != nil {
-		return nil, fmt.Errorf("start pty: %w", err)
-	}
-	// Leave terminal modes to the child. Changing them here races with shell
-	// startup and can disable readline echo and output newline conversion.
-	// Full-screen applications configure raw mode themselves when needed.
-
-	ring, err := circbuf.NewBuffer(1 << 20) // 1 MiB replay ring
-	if err != nil {
-		_ = ptmx.Close()
-		return nil, fmt.Errorf("create ring: %w", err)
 	}
 
 	m.mu.Lock()
 	m.seq++
 	seq := m.seq
 	var label string
+	var ordinal int
 	switch {
 	case kind == KindAgent:
 		label = "Agent" // one agent per task — no counter (API enforces)
@@ -468,44 +445,40 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 		// (a global spawn is TaskID-0 too, Pitfall 2). The API layer keeps
 		// Global and TaskID mutually exclusive; here the flag simply wins.
 		m.globalCounter++
+		ordinal = m.globalCounter
 		label = fmt.Sprintf("Bash %d", m.globalCounter)
 	case opts.TaskID == 0:
 		m.counter++
+		ordinal = m.counter
 		label = fmt.Sprintf("bash #%d", m.counter)
 	default:
 		m.taskCounters[opts.TaskID]++
+		ordinal = m.taskCounters[opts.TaskID]
 		label = fmt.Sprintf("Bash %d", m.taskCounters[opts.TaskID])
 	}
 	m.mu.Unlock()
 
-	s := &Session{
-		id:              id,
-		projectID:       opts.ProjectID,
-		contextDir:      contextDir,
-		label:           label,
-		taskID:          opts.TaskID,
-		global:          opts.Global,
-		kind:            kind,
-		claudeSessionID: claudeSessionID,
-		engine:          opts.AgentEngine,
-		tmuxName:        opts.TmuxName,
-		seq:             seq,
-		createdAt:       time.Now(),
-		cmd:             cmd,
-		ptmx:            ptmx,
-		ring:            ring,
-		conns:           make(map[string]chan []byte),
-		status:          StatusRunning,
-		lastWinsize:     initial,
-		done:            make(chan struct{}),
-		pumpDone:        make(chan struct{}),
-		termGrace:       5 * time.Second, // D-14
+	meta := WorkerMeta{
+		Info: Info{
+			ID: id, TaskID: opts.TaskID, Global: opts.Global, Kind: kind, Engine: opts.AgentEngine,
+			Label: label, CreatedAt: time.Now(), Status: StatusRunning,
+		},
+		ProjectID: opts.ProjectID, TaskCreatedAt: opts.TaskCreatedAt,
+		ContextDir: contextDir, Cwd: dir, Seq: seq, Ordinal: ordinal,
+		ClaudeSessionID: claudeSessionID, PiSessionID: opts.PiSessionID, CaptureID: opts.CaptureID,
 	}
-	if kind == KindAgent {
-		s.observer = observation.NewForEngine(int(initial.Cols), int(initial.Rows), s.engine)
-		s.monitor = MonitorStatus{State: "unknown", Health: "unavailable", Detail: "Waiting for first terminal observation"}
-		s.lastActivity = time.Now() // spawn -> working: startup output flows immediately
+	if m.workers != nil && opts.TmuxName == "" {
+		return m.spawnWorker(workerLaunch{
+			Version: workerService, Meta: meta, Path: cmd.Path,
+			Args: cmd.Args, Env: cmd.Env, ExtraArgs: opts.ExtraArgs,
+		})
 	}
+
+	s := meta.session()
+	if err := s.startPTY(cmd, opts.ExtraArgs); err != nil {
+		return nil, err
+	}
+	s.tmuxName = opts.TmuxName
 	if opts.TmuxName != "" {
 		// The per-session lifecycle strategy, assigned ONCE here (locked
 		// decision — never kind-branching at stop time). KillSession
@@ -515,19 +488,24 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 		s.killer = func() error { return tc.KillSession(context.Background(), opts.TmuxName) }
 	}
 
+	m.register(s)
+	go s.pump()
+	go s.waitExit()
+	return s, nil
+}
+
+func (m *Manager) register(s *Session) {
+	previous := s.onExit
 	s.onExit = func() {
-		if cleanupPlugin != nil {
-			cleanupPlugin()
+		if previous != nil {
+			previous()
 		}
 		m.notifyChange()
 	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.sessions[s.id] = s
 	m.notifyChangeLocked()
-	m.mu.Unlock()
-	go s.pump()
-	go s.waitExit()
-	return s, nil
 }
 
 // Changes returns a broadcast signal for the next session lifecycle change.
@@ -630,9 +608,9 @@ func (m *Manager) StopAllForTask(taskID int64) {
 	m.stopMatching(func(s *Session) bool { return s.taskID == taskID })
 }
 
-// StopUsingProjectContext retires processes that could follow a recycled project ID.
-func (m *Manager) StopUsingProjectContext(projectID int64) {
-	m.stopMatching(func(s *Session) bool { return s.contextDir != "" && s.projectID == projectID })
+// StopForProject retires live terminals before their project ID can be reused.
+func (m *Manager) StopForProject(projectID int64) {
+	m.stopMatching(func(s *Session) bool { return s.projectID == projectID })
 }
 
 // StopAllForScope stops every RUNNING global-scope session concurrently and

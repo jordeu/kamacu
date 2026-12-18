@@ -18,11 +18,11 @@ async function run() {
   const env = { HOME: home, PATH: home + ":/usr/bin:/bin", LANG: "C.UTF-8" };
   const git = (...args) => execFileSync("git", args, { env });
   const endpoint = http.createServer((_, res) => res.writeHead(503).end());
-  let browser, server;
-  async function stop() {
+  let browser, server, base;
+  async function stop(signal = "SIGTERM") {
     if (server && server.exitCode === null && server.signalCode === null) {
       const closed = once(server, "close");
-      server.kill();
+      server.kill(signal);
       await closed;
     }
   }
@@ -47,11 +47,13 @@ async function run() {
       `#!/bin/bash
 [ -t 0 ] || exit 0
 stty -echo
+echo "$$" >> "$HOME/launches"
+printf '%s' "$KAMACU_HOOK_TOKEN" > "$HOME/credential"
 printf '❯ '
-IFS= read -r first
+IFS= read -rt 60 first || exit 1
 printf '%s' "$first" > "$HOME/received"
 printf '\\n✻ Thinking… (2s)\\n'
-while IFS= read -r more; do echo "$more" >> "$HOME/received"; done
+while IFS= read -rt 60 more; do echo "$more" >> "$HOME/received"; done
 `,
       { mode: 0o700 },
     );
@@ -60,7 +62,7 @@ while IFS= read -r more; do echo "$more" >> "$HOME/received"; done
     const reserve = http.createServer().listen(0, "127.0.0.1");
     await once(reserve, "listening");
     const addr = "127.0.0.1:" + reserve.address().port;
-    const base = "http://" + addr;
+    base = "http://" + addr;
     await new Promise((resolve) => reserve.close(resolve));
     const read = async (url) => {
       const response = await fetch(base + "/api/" + url);
@@ -109,6 +111,7 @@ while IFS= read -r more; do echo "$more" >> "$HOME/received"; done
       assert.equal(await link.getAttribute("target"), "_blank");
       assert.match(await link.getAttribute("rel"), /noreferrer/);
     }
+    await button("Skip setup").click();
     await button("Set up monitoring").waitFor();
     await checkGuide("Visual tour", "tour.md");
     await page.locator("main").getByRole("button", { name: "Add project" }).click();
@@ -196,12 +199,66 @@ while IFS= read -r more; do echo "$more" >> "$HOME/received"; done
       readFileSync(path.join(home, "received"), "utf8"),
       "\x1b[200~Inspect the tests\x1b[201~",
     );
+    const [agent] = await read("sessions?task_id=" + (task.id + 1));
+    const pid = readFileSync(path.join(home, "launches"), "utf8");
+    assert.match(pid, /^\d+\n$/);
+    const headers = { "X-Kamacu-Token": readFileSync(path.join(home, "credential"), "utf8") };
+    assert.equal((await fetch(base + "/api/presence", { headers })).status, 200);
+    await page.locator(".xterm-helper-textarea").waitFor({ state: "attached" });
+    await stop("SIGKILL");
+    await page.getByText("Connection lost. Reconnecting…").waitFor();
+    // Let background queries fail and exhaust the short reconnect delays.
+    // Keep the tab open so a page reload cannot mask a failed reconnect.
+    const waiting = page.getByText("Waiting for Kamacu.");
+    await waiting.waitFor({ timeout: 30000 });
+    await start();
+    const [restored] = await read("sessions?task_id=" + (task.id + 1));
+    assert.equal(restored.id, agent.id);
+    assert.equal(restored.createdAt, agent.createdAt);
+    assert.equal(restored.status, "running");
+    assert.equal((await fetch(base + "/api/presence", { headers })).status, 200);
+    assert.equal((await fetch(base + "/api/presence", { headers: { "X-Kamacu-Token": "invalid" } })).status, 401);
+    assert.equal((await fetch(base + "/api/sessions", {
+      method: "POST",
+      body: JSON.stringify({ task_id: task.id + 1, kind: "agent" }),
+    })).status, 409);
+    await waiting.waitFor({ state: "hidden", timeout: 25000 });
+    await page.locator(".xterm-helper-textarea").focus();
+    await page.keyboard.type("after restart");
+    await page.keyboard.press("Enter");
+    for (let i = 0; i < 50 && !readFileSync(path.join(home, "received"), "utf8").includes("after restart"); i++) {
+      await delay(100);
+    }
+    assert.equal(readFileSync(path.join(home, "received"), "utf8"), "\x1b[200~Inspect the tests\x1b[201~after restart\n");
+    assert.equal(readFileSync(path.join(home, "launches"), "utf8"), pid);
+    assert.equal(launches.length, 1);
+    const stopURL = base + "/api/sessions/" + agent.id + "/stop";
+    assert.equal((await fetch(stopURL, { method: "POST" })).status, 202);
+    for (let i = 0; i < 100 && (await read("sessions/" + agent.id)).status !== "exited"; i++) {
+      await delay(100);
+    }
+    assert.equal((await read("sessions/" + agent.id)).status, "exited");
+    assert.equal((await fetch(base + "/api/presence", { headers })).status, 401);
     assert.deepEqual(errors, []);
     console.log(
-      "First run, draft recovery, save only, mobile status changes, worktree retention, restart and one-time prompt delivery passed.",
+      "First run, draft recovery, save only, mobile status changes, worktree retention, live agent recovery after a crash and one-time prompt delivery passed.",
     );
   } finally {
     await browser?.close();
+    if (server && server.exitCode === null && server.signalCode === null) {
+      const sessions = await fetch(base + "/api/sessions")
+        .then((r) => r.json())
+        .catch(() => []);
+      for (const { id, status } of sessions) {
+        if (status !== "running") continue;
+        const url = base + "/api/sessions/" + id;
+        await fetch(url + "/stop", { method: "POST" });
+        for (let i = 0; i < 100; i++) {
+          if ((await fetch(url).then((r) => r.json())).status === "exited") break;
+          await delay(100);
+        }
+      }
+    }
     await stop();
     endpoint.close();
     rmSync(home, { recursive: true, force: true });

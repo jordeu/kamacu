@@ -8,6 +8,8 @@ import (
 	"os"
 
 	"github.com/google/subcommands"
+
+	"kamacu/internal/session"
 )
 
 // version is injected at build time by goreleaser
@@ -20,6 +22,13 @@ func printVersion(w io.Writer) {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "__session" {
+		if err := session.RunWorker(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	subcommands.Register(subcommands.HelpCommand(), "")
 	subcommands.Register(&serveCmd{}, "")
 	subcommands.Register(mcpCmd{}, "")

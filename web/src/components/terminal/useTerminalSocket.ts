@@ -8,7 +8,7 @@ export type ConnState =
   | { kind: "connecting" }
   | { kind: "connected" }
   | { kind: "reconnecting"; attempt: number }
-  | { kind: "lost" } // retries exhausted
+  | { kind: "lost" } // waiting for a longer server restart
   | { kind: "exited"; code: number } // 'x' frame received
   | { kind: "not-found" }; // close code 4404
 
@@ -22,7 +22,7 @@ const FRAME_RESIZE = 0x31;
 const FRAME_OUTPUT = 0x30;
 const FRAME_EXIT = 0x78;
 
-// Exponential backoff for transient drops: 5 attempts (UI-SPEC, locked).
+// Back off quickly at first. Keep trying during a longer server upgrade.
 const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
 
 const encoder = new TextEncoder();
@@ -66,7 +66,8 @@ export function useTerminalSocket(opts: {
 
     const scheduleReconnect = () => {
       if (attempt >= BACKOFF_MS.length) {
-        emit({ kind: "lost" }); // 5 failures → retries exhausted
+        emit({ kind: "lost" });
+        reconnectTimer = window.setTimeout(connect, 15000);
         return;
       }
       const delay = BACKOFF_MS[attempt];
@@ -150,7 +151,7 @@ export function useTerminalSocket(opts: {
 
     retryRef.current = () => {
       // UI-SPEC "Retry connection": restart the cycle from attempt 0.
-      if (disposed || exited) return;
+      if (disposed || exited || ws?.readyState === WebSocket.CONNECTING) return;
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
         reconnectTimer = null;

@@ -23,6 +23,49 @@ can access its terminals. Only allow a hostname whose proxy already restricts
 who can connect, such as tailnet-only Tailscale Serve or Cloudflare Access.
 Never use it for a public URL.
 
+## Restart with live sessions
+
+Restart just `kamacu serve` as the same user, with the same database and
+listen address. For the [Linux user service](install.md#5a-background-service--linux-systemd-user-unit),
+run `systemctl --user restart kamacu`. For the macOS LaunchAgent, run
+`launchctl kickstart -k "gui/$(id -u)/com.jordeu.kamacu"`. For a manual
+start, press Ctrl+C in the server terminal and run your original command
+again. The browser retries automatically. You can also reopen the task or
+Scratchpad.
+
+Each new agent and plain shell has its own Kamacu process. It keeps the PTY,
+the latest 1 MiB of output, terminal size and monitoring evidence in memory.
+Work can continue during a server outage. Monitoring, notifications and
+server-backed tools pause until the server returns. An MCP call made during
+downtime can fail. The server reconnects to the original process without
+resending prompts or answers. If the agent exited while disconnected,
+Kamacu recovers its exit status on the next start.
+
+**Stopping the server leaves these processes running.** Use **Stop** in the
+terminal to end a session. The usual task cleanup and Done timeout still
+apply. A machine reboot, logout that ends user processes, or termination of
+the session process ends the live terminal. Use **Resume session** if the
+agent has a saved conversation. Existing tmux tabs keep their own recovery
+behavior.
+
+The first upgrade from a version without session workers still interrupts
+terminals opened by that version. After upgrading, a running worker keeps
+its launch version until the terminal exits. New sessions use the new binary.
+
+### Runtime files
+
+The server takes an exclusive lock in a private directory beside the database
+(default `~/.kamacu/kamacu.db.sessions`). Very long paths use a private
+directory under `/tmp` derived from the user ID and database path. Keep this
+directory intact while terminals are live. It contains local Unix sockets
+and temporary exit records. Terminal output, command arguments, environment
+and MCP credentials stay out of these records.
+
+The Linux systemd user service uses `systemd-run --user --scope` to give each
+terminal its own scope. Make sure `systemd-run` is on the service PATH. Other
+supervisors must allow the separate session processes to outlive the server.
+Avoid commands that terminate every process named `kamacu`.
+
 ## Development
 
 Build from a checkout with Go 1.27.5+, Node 22.22+ (Node 24 LTS recommended), npm and Make. If you have the source already, run the last two commands from its root.
@@ -130,7 +173,7 @@ KAMACU_PLAYWRIGHT_PACKAGE="$tools/node_modules/playwright" \
 sh scripts/install-test.sh
 ```
 
-The browser check uses a temporary home directory, Git repository, local test endpoint and stand-in CLI. It verifies project creation, monitoring setup, a mobile task move, keeping the worktree, restart persistence and one-time prompt delivery. The installer check uses offline archives and covers all four release targets.
+The browser check uses a temporary home directory, Git repository, local test endpoint and stand-in CLI. It verifies project creation, monitoring setup, a mobile task move, keeping the worktree, one-time prompt delivery and typing in the same live terminal after a server crash. The installer check uses offline archives and covers all four release targets.
 
 ## Product website
 

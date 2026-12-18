@@ -266,9 +266,9 @@ function SessionTerminal({
   } else if (conn.kind === "lost") {
     banner = (
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-card px-3 py-2">
-        <span className="text-sm font-medium">Couldn't reconnect.</span>
+        <span className="text-sm font-medium">Waiting for Kamacu.</span>
         <span className="text-sm text-muted-foreground">
-          The session may still be running on the server.
+          Retrying automatically every 15 seconds.
         </span>
         <div className="ml-auto">
           <Button variant="ghost" size="sm" onClick={retry}>

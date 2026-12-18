@@ -64,7 +64,7 @@ mv -f "$tmp/kamacu" "$dest"
 printf 'Installed Kamacu %s at %s\n' "$version" "$dest"
 
 command -v git >/dev/null || printf 'Install Git before adding your first project.\n'
-command -v tmux >/dev/null || printf 'Install tmux for durable shell tabs.\n'
+command -v tmux >/dev/null || printf 'Install tmux if you want to use the tmux shell option.\n'
 if ! command -v claude >/dev/null && ! command -v codex >/dev/null; then
   printf 'For monitoring, use a signed-in Claude Code or Codex CLI, or configure a model endpoint.\n'
 fi

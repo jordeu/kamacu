@@ -137,7 +137,7 @@ Implementation should distinguish episode resolution from presentation visibilit
 
 The first working implementation includes generic terminal rendering, installed Claude/Codex login adapters, OpenAI-compatible and Anthropic HTTP adapters, required model configuration, global/workspace selection, terminal-derived status, presence-gated inbox episodes, plain-text reply delivery, usage counters, and removal of production status-hook wiring. Optional artifact/MCP tools remain available. Legacy creation tools cannot bypass monitoring in the running server.
 
-The implementation uses synchronous bounded VT rendering instead of a lossy asynchronous byte queue, keeping inference outside session locks. Agent sessions are direct PTYs; only shell tabs use persistent tmux. Consequently server restart archives agent questions and restores conversation resume metadata, rather than reattaching a surviving agent renderer.
+The implementation uses synchronous bounded VT rendering instead of a lossy asynchronous byte queue, keeping inference outside session locks. Each agent now runs on a direct PTY in its own session process. A server restart reattaches to the surviving renderer before reconciling agent questions. See [restart with live sessions](operations.md#restart-with-live-sessions).
 
 Validation includes the full Go suite, 73 frontend tests, browser settings/inbox checks, a fragmented recorded Codex terminal replay, a deterministic terminal → question → inbox reply → completion flow, evidence-time presence tests, and twelve live synthetic Claude/Codex classifications. Initial calls were roughly 4–5 seconds. This is not a production accuracy or concurrent-session latency benchmark.
 

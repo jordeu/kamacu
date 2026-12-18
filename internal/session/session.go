@@ -4,7 +4,7 @@
 // orphans (TERM-06).
 //
 // Dependency direction is enforced: this package imports neither the API nor
-// the WS packages — the manager owns PTYs, never sockets.
+// the WS packages — terminal workers have no knowledge of the web transport.
 package session
 
 import (
@@ -97,6 +97,7 @@ type Session struct {
 	engine          string       // agent only: the resolved agent's engine ("claude" | "custom" | "" ); custom agents skip the working/waiting/idle heuristics (D-M001-2)
 	codexState      *codexStatus // Codex-only lifecycle and rendered screen reducer
 	codexSessionID  string       // codex only: the uuid codex mints (hook payload session_id), captured by the hook receiver; first hook wins
+	idCaptured      bool         // the server finished discovering this worker's OpenCode ID
 	tmuxName        string       // tmux-backed bash tab: the kamacu-<task>-<n> session name ("" = not tmux)
 	tmuxClient      *tmux.Client // socket/config for lifecycle probes; nil unless tmuxName != ""
 	killer          func() error // non-nil: how Stop terminates the underlying work (assigned ONCE
@@ -105,8 +106,9 @@ type Session struct {
 	seq       int
 	createdAt time.Time
 
-	cmd  *exec.Cmd
-	ptmx *os.File
+	remote *remoteSession // server-side handle to a persistent PTY, otherwise nil
+	cmd    *exec.Cmd
+	ptmx   *os.File
 
 	inputMu      sync.Mutex
 	observer     *observation.Terminal
@@ -156,22 +158,26 @@ func (s *Session) pump() {
 				s.observer.Feed(chunk)
 			}
 			s.noteAgentOutputLocked(chunk)
-			s.pasteMode.feed(chunk, s.ring.TotalWritten())
-			_, _ = s.ring.Write(chunk)
-			for id, q := range s.conns {
-				select {
-				case q <- chunk:
-				default:
-					// Slow consumer (stalled browser): drop the connection so
-					// the pump never blocks. It reconnects with fresh replay.
-					delete(s.conns, id)
-					close(q)
-				}
-			}
+			s.broadcastLocked(chunk)
 			s.mu.Unlock()
 		}
 		if err != nil {
 			return
+		}
+	}
+}
+
+func (s *Session) broadcastLocked(chunk []byte) {
+	s.pasteMode.feed(chunk, s.ring.TotalWritten())
+	_, _ = s.ring.Write(chunk)
+	for id, q := range s.conns {
+		select {
+		case q <- chunk:
+		default:
+			// Slow consumer (stalled browser): drop the connection so
+			// the pump never blocks. It reconnects with fresh replay.
+			delete(s.conns, id)
+			close(q)
 		}
 	}
 }
@@ -200,9 +206,9 @@ func (s *Session) waitExit() {
 			s.mu.Unlock()
 		}
 	}
-	if s.engine == "codex" {
-		// Codex prints its resume command on exit. Wait for that footer before
-		// publishing Done, but bound the wait if a descendant holds the PTY open.
+	if s.tmuxName == "" {
+		// Drain final output (including the Codex resume footer) before
+		// publishing exit, even if a descendant holds the PTY open.
 		timer := time.NewTimer(time.Second)
 		select {
 		case <-s.pumpDone:
@@ -354,6 +360,9 @@ func (s *Session) SetWaiting() {
 // No kind/tmux gating here — the handler decides which sessions are renamable;
 // this is a plain guarded field write.
 func (s *Session) SetLabel(label string) {
+	if s.remote != nil {
+		_, _ = s.command(WorkerCommand{Op: "label", Text: label})
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.label = label
@@ -388,7 +397,7 @@ func (s *Session) MarkHooksAlive() {
 // no-op for bash sessions and non-waiting agents. Codex permission requests
 // remain pending across attaches/reconnects until answered or the turn ends.
 func (s *Session) ClearWaitingOnAttach() {
-	if s.observer != nil {
+	if s.observer != nil || s.remote != nil {
 		return
 	}
 	s.mu.Lock()
@@ -402,11 +411,11 @@ func (s *Session) ClearWaitingOnAttach() {
 // agentStatusLocked lazily computes the D-47 status. No ticker goroutine —
 // the 5s poll is the only consumer. Caller holds s.mu.
 func (s *Session) agentStatusLocked() string {
-	if s.observer != nil {
+	if s.observer != nil || s.remote != nil {
 		if s.status == StatusExited {
 			return "exited"
 		}
-		return terminalAgentStatus(s.observer.Snapshot(), s.monitor, time.Now())
+		return terminalAgentStatus(s.observationLocked(), s.monitor, time.Now())
 	}
 	if s.status == StatusExited {
 		return "exited"
@@ -477,6 +486,10 @@ func (s *Session) Detach(connID string) {
 func (s *Session) WriteInput(p []byte) error {
 	s.inputMu.Lock()
 	defer s.inputMu.Unlock()
+	if s.remote != nil {
+		_, err := s.command(WorkerCommand{Op: "input", Body: p})
+		return err
+	}
 	return s.writeInput(p, "terminal")
 }
 
@@ -533,6 +546,10 @@ func (s *Session) Done() <-chan struct{} {
 // changes (rows-1, then rows). The once-per-attach debounce matters because
 // resize storms duplicate TUI output (claude-code resize-storm bug #49086).
 func (s *Session) Resize(cols, rows uint16, forceRedraw bool) error {
+	if s.remote != nil {
+		_, err := s.command(WorkerCommand{Op: "resize", Cols: cols, Rows: rows, Force: forceRedraw})
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.status == StatusExited {
@@ -607,6 +624,10 @@ func (s *Session) stop(source string) {
 		s.stopRequested = true
 		s.exitSource = source
 		s.mu.Unlock()
+		if s.remote != nil {
+			s.stopWorker(source)
+			return
+		}
 		if s.killer != nil {
 			// Per-session stop strategy (assigned at Spawn): for tmux tabs this is
 			// kill-session, which ends the inner shell, the tmux session, and (when
@@ -631,6 +652,9 @@ func (s *Session) stop(source string) {
 		}
 	})
 	<-s.done
+	if s.remote != nil {
+		return
+	}
 	// Defense in depth: the leader is reaped, but a group forked at the exact
 	// moment of the kill sweep could linger. Sweep until the session is empty
 	// (bounded; normally zero iterations).

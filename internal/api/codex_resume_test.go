@@ -33,7 +33,7 @@ func TestCodexSessionIDFromFooter(t *testing.T) {
 		{"empty", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := codexSessionIDFromFooter([]byte(tc.output)); got != tc.want {
+			if got := session.CodexSessionIDFromFooter([]byte(tc.output)); got != tc.want {
 				t.Fatalf("captured %q, want %q", got, tc.want)
 			}
 		})

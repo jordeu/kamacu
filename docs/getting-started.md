@@ -6,7 +6,7 @@ You’ll use a local Git repository, start one coding agent, and check its work.
 
 ## Installation options
 
-Use macOS or Linux on x86-64 or ARM64. Install Git and a terminal coding agent, then launch that agent once in a terminal to complete sign-in. Install `tmux` for persistent shell tabs. Kamacu runs the CLI as your user, so choose a repository and agent you trust.
+Use macOS or Linux on x86-64 or ARM64. Install Git and a terminal coding agent, then launch that agent once in a terminal to complete sign-in. Install `tmux` only if you choose it as your shell. Kamacu runs the CLI as your user, so choose a repository and agent you trust.
 
 **Install the latest stable release** with [scripts/install.sh](../scripts/install.sh). It needs `curl`, `tar`, and either `sha256sum` or `shasum`. Only the binary goes into your user bin directory. The script leaves startup services and shell files alone.
 
@@ -162,7 +162,7 @@ The **Agent actions** menu is at the top right of the terminal. On a phone, look
 
 ## Update and troubleshoot
 
-Run the installer again for the same destination, then restart Kamacu when sessions can be interrupted. If you installed elsewhere, check `command -v kamacu` and use the [update guide](install.md) to avoid a second copy. Back up important work and your local state before upgrading. Keep `~/.kamacu` when replacing the binary.
+Run the installer again for the same destination. The current source keeps new agents and plain shells running during [server restarts](operations.md#restart-with-live-sessions). If you are upgrading from a version that owns terminals inside the server, finish those sessions before the first restart. If you installed elsewhere, check `command -v kamacu` and use the [update guide](install.md) to avoid a second copy. Back up important work and your local state before upgrading. Keep `~/.kamacu` when replacing the binary.
 
 | What you see | What to check |
 | --- | --- |

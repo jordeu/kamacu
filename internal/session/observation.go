@@ -17,12 +17,27 @@ type MonitorStatus struct {
 }
 
 func (s *Session) Observation() observation.Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.observationLocked()
+}
+func (s *Session) observationLocked() observation.Snapshot {
+	if s.remote != nil {
+		return s.remote.obs
+	}
 	if s.observer == nil {
 		return observation.Snapshot{}
 	}
 	return s.observer.Snapshot()
 }
-func (s *Session) SetMonitorStatus(v MonitorStatus) { s.mu.Lock(); s.monitor = v; s.mu.Unlock() }
+func (s *Session) SetMonitorStatus(v MonitorStatus) {
+	s.mu.Lock()
+	s.monitor = v
+	s.mu.Unlock()
+	if s.remote != nil {
+		_, _ = s.command(WorkerCommand{Op: "monitor", Monitor: v})
+	}
+}
 
 // WriteObserved serializes an entire paste/submit with all browser input and
 // checks the observation under the session mutex before the first byte.
@@ -41,14 +56,18 @@ func (s *Session) submitObserved(revision, input uint64, body, submit []byte, gu
 	s.inputMu.Lock()
 	defer s.inputMu.Unlock()
 	s.mu.Lock()
-	if s.status != StatusRunning || s.stopRequested || s.observer == nil {
+	if s.status != StatusRunning || s.stopRequested || (s.observer == nil && s.remote == nil) {
 		s.mu.Unlock()
 		return time.Time{}, ErrObservedChanged
 	}
-	obs := s.observer.Snapshot()
+	obs := s.observationLocked()
 	if obs.Revision != revision || obs.Input != input || guard != nil && !guard(obs) {
 		s.mu.Unlock()
 		return time.Time{}, ErrObservedChanged
+	}
+	if s.remote != nil {
+		s.mu.Unlock()
+		return s.command(WorkerCommand{Op: "observed", Revision: revision, Input: input, Body: body, Submit: submit})
 	}
 	s.observer.Input()
 	s.lastInputSource = "external"
@@ -67,6 +86,10 @@ func (s *Session) submitObserved(revision, input uint64, body, submit []byte, gu
 func (s *Session) WriteMessage(body, submit []byte) error {
 	s.inputMu.Lock()
 	defer s.inputMu.Unlock()
+	if s.remote != nil {
+		_, err := s.command(WorkerCommand{Op: "message", Body: body, Submit: submit})
+		return err
+	}
 	if err := s.writeInput(body, "external"); err != nil {
 		return err
 	}
@@ -102,6 +125,11 @@ func (s *Session) WriteObservedChoice(revision, input uint64, answer string) err
 	s.inputMu.Lock()
 	defer s.inputMu.Unlock()
 	s.mu.Lock()
+	if s.remote != nil {
+		s.mu.Unlock()
+		_, err := s.command(WorkerCommand{Op: "choice", Revision: revision, Input: input, Text: answer})
+		return err
+	}
 	if s.status != StatusRunning || s.stopRequested || s.observer == nil || s.engine != "claude" {
 		s.mu.Unlock()
 		return errors.New("session unavailable")

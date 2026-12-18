@@ -328,6 +328,19 @@ func (e *e2eServer) start() {
 			_, _ = io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
+				if len(e.logFiles) == 1 {
+					// Real serve requires a monitoring profile. Use our own
+					// loopback server as a deliberately unavailable test model.
+					status, profile := doJSON(e.t, "POST", e.baseURL+"/api/monitor/profiles", map[string]any{
+						"name": "Test", "backend": "openai_compatible", "endpoint": e.baseURL + "/api/test-model", "model": "stub",
+					})
+					if status != http.StatusOK {
+						e.t.Fatalf("monitor profile: %d %v", status, profile)
+					}
+					if status, out := doJSON(e.t, "PUT", e.baseURL+"/api/monitor/selection", map[string]any{"profile_id": profile["id"]}); status != http.StatusNoContent {
+						e.t.Fatalf("monitor selection: %d %v", status, out)
+					}
+				}
 				return
 			}
 		}
@@ -649,8 +662,8 @@ func TestE2EGlobalReconfigureGate(t *testing.T) {
 // TestE2EGlobalRestartResume (SC2, D-49/D-51/D-54 / GSESS-02+GSESS-03): the
 // restart narrative against the same --db file — configure → spawn agent
 // (capture csid, seed transcript) → mint tmux tab (record label+name) →
-// SIGTERM the REAL process → boot a second REAL process → the status feed
-// offers exactly one resumable global entry → the tmux row survives
+// SIGTERM the REAL process → boot a second REAL process → the same live
+// agent → explicitly stop it and restart → one resumable entry → tmux survives
 // (orphaned, label byte-identical, tab alive on the sandbox socket) →
 // reattach preserves the label → resume 201 with --resume <SAME csid> →
 // transcript deleted → resume 409 (the D-54 claude-transcript-vanished
@@ -672,8 +685,13 @@ func TestE2EGlobalRestartResume(t *testing.T) {
 	// write the transcript fixture BEFORE any resumable assertion (Pitfall
 	// 5 — resumable keys on the transcriptExists glob; without the fixture
 	// the post-restart offer looks like a restart bug).
-	if status, body := doJSON(t, "POST", e.baseURL+"/api/sessions", map[string]any{"scope": "global", "kind": "agent"}); status != http.StatusCreated {
-		t.Fatalf("global agent spawn: status = %d, want 201; body=%v", status, body)
+	status, started := doJSON(t, "POST", e.baseURL+"/api/sessions", map[string]any{"scope": "global", "kind": "agent"})
+	if status != http.StatusCreated {
+		t.Fatalf("global agent spawn: status = %d, want 201; body=%v\n%s", status, started, e.dumpLogs())
+	}
+	agentID, _ := started["id"].(string)
+	if agentID == "" {
+		t.Fatal("missing global agent ID")
 	}
 	csid := e2eArgvValue(e2eWaitArgvFlag(t, e.argsFile, "--session-id"), "--session-id")
 	if _, err := uuid.Parse(csid); err != nil {
@@ -712,6 +730,24 @@ func TestE2EGlobalRestartResume(t *testing.T) {
 	// same --db file: the boot sequence (migrate → backfills → opencode
 	// plugin install → tmux conf → sweepOrphanTmux) must reconcile the
 	// global agent row and the global tmux row WITHOUT killing the tab.
+	e.start()
+
+	live := e2eGlobalStatusEntries(t, e.baseURL)
+	if len(live) != 1 || live[0]["sessionId"] != agentID || live[0]["live"] != true || live[0]["resumable"] != false {
+		t.Fatalf("expected the original live Scratchpad agent after restart: %v", live)
+	}
+	if status, out := doJSON(t, "POST", e.baseURL+"/api/sessions", map[string]any{"scope": "global", "kind": "agent", "resume": true}); status != http.StatusConflict {
+		t.Fatalf("duplicate resume allowed: %d %v", status, out)
+	}
+	// Explicit stop must still permit a later resume using the saved ID.
+	if status, out := doJSON(t, "POST", e.baseURL+"/api/sessions/"+agentID+"/stop", nil); status != http.StatusAccepted {
+		t.Fatalf("stop recovered agent: %d %v", status, out)
+	}
+	e2eWaitGlobalSessionStatus(t, e.baseURL, agentID, "exited")
+	if err := e.stop(); err != nil {
+		t.Fatalf("SIGTERM server B: %v\n%s", err, e.dumpLogs())
+	}
+	http.DefaultClient.CloseIdleConnections()
 	e.start()
 
 	// 6. Exactly ONE global status entry (GSESS-02): honest exited +

@@ -1054,8 +1054,8 @@ func (h *projectHandlers) archiveAndDelete(ctx context.Context, id int64, clone 
 		if err := h.removeLinkedWorktrees(ctx, clone, worktrees, force); err != nil {
 			return err
 		}
-	} else if h.folders != nil {
-		h.mgr.StopUsingProjectContext(id)
+	} else if h.mgr != nil {
+		h.mgr.StopForProject(id)
 	}
 	return h.deleteProjectRows(ctx, id, clone)
 }

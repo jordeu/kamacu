@@ -217,7 +217,7 @@ On upgrade, new agent launches stop injecting Claude status hooks or selecting t
 
 ## Recovery and current limits
 
-Agent terminals are direct PTYs, not persistent tmux sessions; a server restart ends those agents. Shell tmux tabs retain their existing recovery behavior. Inbox history and episode decisions are durable, and a new agent session cannot inherit another session's pending decision.
+[Restarting the server](operations.md#restart-with-live-sessions) reconnects each live agent before the Inbox checks for stopped sessions. The worker preserves the rendered screen, evidence timestamps and input generation. Pending questions stay associated with the same agent. A changed screen or new input still invalidates an old reply. A new agent cannot inherit another session’s pending decision.
 
 Claude retains its explicit conversation ID. OpenCode retains its existing session-list discovery. Codex's normal exit footer supplies its resume ID without hooks, and saved IDs resume directly. If no ID was saved, Resume asks Codex for the latest interactive session in the task worktree or Scratchpad root. If several conversations share that directory, Codex may select a different one; if none exists, Codex reports that it cannot resume. The Resume option can therefore appear for a configured Codex directory even before a conversation exists.
 

@@ -50,10 +50,10 @@ func pendingInputPrompt(engine string, obs observation.Snapshot) bool {
 func (s *Session) PendingCheckFinished() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.status != StatusRunning || s.observer == nil {
+	if s.status != StatusRunning || s.observer == nil && s.remote == nil {
 		return false
 	}
-	return pendingCheckFinished(s.observer.Snapshot(), s.monitor, s.engine, time.Now())
+	return pendingCheckFinished(s.observationLocked(), s.monitor, s.engine, time.Now())
 }
 
 func pendingCheckFinished(obs observation.Snapshot, monitor MonitorStatus, engine string, now time.Time) bool {
