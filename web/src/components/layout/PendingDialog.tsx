@@ -6,6 +6,7 @@ import { get, post } from "@/api/client";
 import { publishPendingJob, type PendingJob } from "@/api/pending";
 import { useProjects, useWorkspaces } from "@/api/queries";
 import { useActiveWorkspace } from "@/lib/useActiveWorkspace";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
@@ -86,11 +87,10 @@ export function PendingDialog() {
           aria-haspopup="dialog"
           aria-expanded={open}
           title={progressTitle}
-          className="gap-1.5 px-1.5 text-muted-foreground sm:gap-2 sm:px-2.5 lg:w-auto"
+          className={cn("text-muted-foreground", showProgress && "gap-1.5 px-1.5 sm:gap-2 sm:px-2.5")}
           onClick={(e) => e.stopPropagation()}
         >
           <CircleHelp className="size-3.5" />
-          {!showProgress && <span className="hidden text-xs lg:inline">What’s pending?</span>}
           {showProgress && (
             <>
               <span aria-hidden="true" className="h-1.5 w-8 overflow-hidden rounded-full bg-muted sm:w-20">

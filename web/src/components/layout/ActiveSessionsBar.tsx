@@ -198,7 +198,7 @@ export function ActiveSessionsBar() {
           title="Scratchpad"
           onClick={() => navigate("/global")}
           className={cn(
-            "text-muted-foreground lg:w-auto lg:gap-1.5 lg:px-2",
+            "text-muted-foreground",
             onGlobal && "bg-sidebar-accent text-sidebar-accent-foreground",
           )}
         >
@@ -214,15 +214,13 @@ export function ActiveSessionsBar() {
               />
             )}
           </span>
-          <span className="hidden text-xs lg:inline">Scratchpad</span>
         </Button>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button asChild variant="ghost" size="icon-sm"
-              className={cn("text-muted-foreground lg:w-auto lg:gap-1.5 lg:px-2", location.pathname === "/activity" && "bg-sidebar-accent text-sidebar-accent-foreground")}>
+              className={cn("text-muted-foreground", location.pathname === "/activity" && "bg-sidebar-accent text-sidebar-accent-foreground")}>
               <Link to="/activity" aria-label="Activity" aria-current={location.pathname === "/activity" ? "page" : undefined}>
                 <Activity className="size-3.5" aria-hidden="true" />
-                <span className="hidden text-xs lg:inline">Activity</span>
               </Link>
             </Button>
           </TooltipTrigger>
