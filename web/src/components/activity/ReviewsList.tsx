@@ -1,3 +1,4 @@
+import { githubUpgradeHelp } from "@/lib/github";
 import type {
   ActivityResponse,
   ActivityReviewState,
@@ -50,6 +51,9 @@ export function ReviewsList({ reviews }: { reviews: ActivityResponse["reviews"] 
   // Null-safe: a buggy/older server can ship `prs: null` (Go nil slice -> JSON
   // null). Normalize once so the degrade check and the spread never throw.
   const prs = reviews.prs ?? [];
+  const warning = reviews.state === "gh_outdated"
+    ? <p role="alert" className="text-xs text-amber-500">{githubUpgradeHelp}</p>
+    : null;
 
   // D-12: quietly empty on hard-degrade with no cached PRs — return null (NO
   // amber hint, NO heading, NO body). Never toast (Phase 26 convention).
@@ -66,11 +70,12 @@ export function ReviewsList({ reviews }: { reviews: ActivityResponse["reviews"] 
   // Quiet empty even on ok+empty (Phase 11 RESEARCH Open Q1 — suppress the
   // whole section rather than render a heading with no entries).
   if (groups.length === 0) {
-    return null;
+    return warning;
   }
 
   return (
     <section className="flex flex-col gap-3">
+      {warning}
       <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{`Reviews completed`}</h2>
       <div className="flex flex-col gap-3">
         {groups.map((group) => (

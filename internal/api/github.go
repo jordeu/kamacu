@@ -6,11 +6,11 @@ import (
 	"kamacu/internal/github"
 )
 
-// githubStatus handles GET /api/github/status — an always-200 read of whether
-// the host `gh` CLI is installed (call-time LookPath via github.Available()),
-// modeled on the internal/quota degrade endpoints. `gh` is a soft dependency:
-// this endpoint never errors and never blocks. The frontend gates the GitHub
-// integration toggle's default/enable behavior on this flag (GHSET-01/GHSET-03).
+// Keep the default availability lookup cheap. Only probe on explicit checks.
 func githubStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]bool{"gh_available": github.Available()})
+	if r.URL.Query().Get("check") == "1" {
+		writeJSON(w, http.StatusOK, github.CheckCLI(r.Context()))
+		return
+	}
+	writeJSON(w, http.StatusOK, github.CLIStatus{Available: github.Available()})
 }

@@ -5,8 +5,8 @@ import { ReviewColumn } from "./ReviewColumn";
 import { PRCard } from "./PRCard";
 import type { PRSummary } from "@/api/pullRequests";
 
-const scenario = vi.hoisted(() => ({ state: "ok", emptyAwaiting: false }));
-beforeEach(() => { scenario.state = "ok"; scenario.emptyAwaiting = false; });
+const scenario = vi.hoisted(() => ({ state: "ok", emptyAwaiting: false, failed: false, noData: false }));
+beforeEach(() => { scenario.state = "ok"; scenario.emptyAwaiting = false; scenario.failed = false; scenario.noData = false; });
 
 vi.mock("@/api/settings", () => ({
   useSettings: () => ({ data: { github_integration: { value: "on" } } }),
@@ -17,7 +17,8 @@ vi.mock("@/api/queries", () => ({
 vi.mock("@/api/agents", () => ({ useAgentStatuses: () => ({ data: [] }) }));
 vi.mock("./ReviewPRPicker", () => ({ ReviewPRPicker: () => null }));
 vi.mock("@/api/pullRequests", () => ({
-  usePullRequests: () => ({ data: {
+  usePullRequests: () => ({ isError: scenario.failed, data: scenario.noData ? undefined : {
+    fetchedAt: "2026-11-12T10:00:00Z",
     state: scenario.state, stale: scenario.state !== "ok",
     prs: scenario.emptyAwaiting ? [] : [
       { number: 1, title: "Visible request", author: "dev", checks: "none" },
@@ -71,6 +72,28 @@ it("retains cached reviewed PRs when GitHub fails and no awaiting PRs match", ()
   const html = renderToStaticMarkup(<MemoryRouter><ReviewColumn projectId={1} /></MemoryRouter>);
   expect(html).toContain("Visible reviewed");
   expect(html).toContain("Recently reviewed");
-  expect(html).toContain("Try refresh.");
+  expect(html).toContain("gh auth status");
   expect(html).not.toContain("Hidden reviewed");
+});
+
+it.each(["0", "1"])("shows CLI upgrade guidance with collapse setting %s", (collapsed) => {
+  vi.stubGlobal("localStorage", { getItem: () => collapsed });
+  scenario.state = "gh_outdated";
+  const html = renderToStaticMarkup(<MemoryRouter><ReviewColumn projectId={1} /></MemoryRouter>);
+  expect(html).toContain("Upgrade gh");
+  if (collapsed === "0") expect(html).toContain("Visible request");
+});
+
+it.each([true, false])("shows a failed review request with noData=%s", (noData) => {
+  vi.stubGlobal("localStorage", { getItem: () => "0" });
+  scenario.failed = true;
+  scenario.noData = noData;
+  scenario.emptyAwaiting = true;
+  const html = renderToStaticMarkup(<MemoryRouter><ReviewColumn projectId={1} /></MemoryRouter>);
+  expect(html).toContain("Check your connection");
+  expect(html).not.toContain("all caught up");
+  if (!noData) {
+    expect(html).toContain("Last updated");
+    expect(html).toContain("Visible reviewed");
+  }
 });

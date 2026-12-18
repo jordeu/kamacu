@@ -93,6 +93,8 @@ func latestPerCheck(rollup []checkEntry) []checkEntry {
 	return out
 }
 
+const prListFields = "id,number,title,author,updatedAt,url,isDraft,statusCheckRollup,headRefName,headRefOid,baseRefName,isCrossRepository,additions,deletions"
+
 // prRaw is the lenient decode shape for ONE PR from `gh pr list --json …`.
 // gh's --json output decodes into this (NOT into PRSummary directly): author
 // is an object, the rollup is the raw array, and isDraft is fetched for a
@@ -252,7 +254,7 @@ const (
 // shell-interpolates — the command is an arg array with cmd.Dir set so gh
 // resolves the right host/account (Pitfall 6 / D-00b). The return contract
 // mirrors the quota fetcher: (prs, state, err) where state is one of
-// "ok"|"no_gh"|"auth_required"|"error" and err is always nil for classified
+// "ok"|"no_gh"|"gh_outdated"|"auth_required"|"error" and err is always nil for classified
 // degrades (the Service switches on state, never on err).
 //
 // search is the --search argument (searchAwaiting or searchReviewed). Every
@@ -267,7 +269,7 @@ func listPRs(ctx context.Context, repo, repoDir, search string) (prs []PRSummary
 		"-R", repo,
 		"--search", search,
 		"--state", "open",
-		"--json", "id,number,title,author,updatedAt,url,isDraft,statusCheckRollup,headRefName,headRefOid,baseRefName,isCrossRepository,additions,deletions",
+		"--json", prListFields,
 	)
 	cmd.Dir = repoDir // D-00b / Pitfall 6: selects the right gh host/account
 	var stdout, stderr bytes.Buffer
@@ -404,13 +406,16 @@ type completedRaw struct {
 }
 
 // classifyGhListError maps a non-nil gh pr list failure (the runErr from
-// cmd.Run plus the captured stderr) to the wire state "auth_required" or
+// cmd.Run plus the captured stderr) to "gh_outdated", "auth_required" or
 // "error". Exit code 4 ALONE is unreliable (cli/cli#9338), so the call
 // combines the code AND stderr-substring sniffing — identical sniffing for
 // listPRs and listCompletedReviews, one path, no drift (Pitfall 4 / Pattern 3).
 // Pure: no I/O, no logging — the caller slog.Debug's the returned state with a
 // `state` attr only (T-10-03: never log the stderr body).
 func classifyGhListError(runErr error, stderr string) string {
+	if UnsupportedCLI(stderr) {
+		return "gh_outdated"
+	}
 	var exitErr *exec.ExitError
 	code := -1
 	if errors.As(runErr, &exitErr) {
@@ -460,7 +465,7 @@ func parseCompletedReviews(stdout []byte) ([]ReviewDoneSummary, error) {
 // reviews-done list (REVIEWS-01, D-05). It mirrors listPRs structurally —
 // arg-array spawn (never shell-interpolated), cmd.Dir selects the gh
 // host/account, the outcome is classified into
-// "ok"|"no_gh"|"auth_required"|"error" via the SHARED classifyGhListError
+// "ok"|"no_gh"|"gh_outdated"|"auth_required"|"error" via the SHARED classifyGhListError
 // helper — but targets the merged+closed set:
 //
 //   - --search is searchCompletedReviews (reviewed-by:@me + draft:false +

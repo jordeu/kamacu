@@ -500,6 +500,7 @@ func TestGitHubCLIErrorRecovery(t *testing.T) {
 		{"connection reset by peer", "network", 2},
 		{"please run gh auth login", "authentication", 1},
 		{"x509: certificate expired", "certificate", 1},
+		{"unknown flag: --include", "Upgrade GitHub CLI", 1},
 		{"unknown failure", "GitHub CLI", 1},
 	} {
 		t.Run(tc.stderr, func(t *testing.T) {

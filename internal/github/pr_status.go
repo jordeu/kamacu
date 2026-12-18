@@ -175,7 +175,19 @@ func queryPRGraphQL(ctx context.Context, dir, query string, variables map[string
 	cmd.Stdin = bytes.NewReader(body)
 	out, err := cmd.Output()
 	if err != nil && !json.Valid(out) {
-		return nil, fmt.Errorf("GitHub PR status lookup failed: %w", err)
+		if errors.Is(err, exec.ErrNotFound) {
+			return nil, errors.New("Install GitHub CLI (gh) on the Kamacu host to refresh PR status.")
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			switch classifyGhListError(err, string(exit.Stderr)) {
+			case "gh_outdated":
+				return nil, errors.New(UpgradeAdvice)
+			case "auth_required":
+				return nil, errors.New("Run gh auth login on the Kamacu host to refresh PR status.")
+			}
+		}
+		return nil, fmt.Errorf("GitHub PR status lookup failed: %w. Check Settings → GitHub.", err)
 	}
 	return out, nil
 }

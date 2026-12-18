@@ -1,3 +1,4 @@
+import { githubUpgradeHelp } from "@/lib/github";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { RefreshCw, Search, X } from "lucide-react";
@@ -411,7 +412,7 @@ function WorkspaceOverview({
                 {unavailable.map((entry) => (
                   <li key={entry.projectId} className="break-words">
                     {projectMap.get(entry.projectId)?.name}:{" "}
-                    {entry.failed
+                    {entry.data?.state === "gh_outdated" ? githubUpgradeHelp : entry.failed
                       ? "couldn't refresh"
                       : entry.data?.state === "auth_required"
                         ? "GitHub authentication required"

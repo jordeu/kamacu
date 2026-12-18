@@ -236,3 +236,13 @@ it("does not report a rate-limited initial GitHub fetch as an empty queue", () =
   expect(html).toContain('aria-label="PRs awaiting your review: —"');
   expect(html).not.toContain("No PRs are waiting for your review");
 });
+
+it("explains unsupported GitHub CLI features alongside cached reviews", () => {
+  mocks.reviews.mockReturnValue({
+    data: [{ ...cached, data: { ...cached.data, state: "gh_outdated", stale: true } }],
+    dataUpdatedAt: 1795075200000,
+  });
+  const html = render();
+  expect(html).toContain("Upgrade gh");
+  expect(html).toContain(pr.url);
+});

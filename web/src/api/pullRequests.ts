@@ -25,7 +25,7 @@ export interface PRSummary {
 }
 
 export interface PullRequestsResponse {
-  state: "ok" | "no_gh" | "auth_required" | "disabled" | "error";
+  state: "ok" | "no_gh" | "gh_outdated" | "auth_required" | "disabled" | "error";
   stale: boolean;
   fetchedAt: string | null;
   prs: PRSummary[] | null;

@@ -1,3 +1,4 @@
+import { githubUpgradeHelp } from "@/lib/github";
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { Popover } from "radix-ui";
@@ -59,7 +60,7 @@ export function ReviewPRPicker({ projectId }: { projectId: number }) {
           <div className="mt-3 border-t border-border pt-2">
             <p className="mb-1 text-xs font-medium text-muted-foreground">Open pull requests</p>
             {list.isLoading && <p role="status" className="py-2 text-xs text-muted-foreground">Loading open PRs…</p>}
-            {listFailed && <div className="py-2 text-xs text-muted-foreground">Couldn't load open PRs. <button type="button" className="underline underline-offset-2" onClick={() => list.refetch()} disabled={list.isFetching}>Try again</button></div>}
+            {listFailed && <div className="py-2 text-xs text-muted-foreground">Couldn't load open PRs. {list.data?.state === "gh_outdated" && githubUpgradeHelp} <button type="button" className="underline underline-offset-2" onClick={() => list.refetch()} disabled={list.isFetching}>Try again</button></div>}
             {list.data?.state === "ok" && prs.length === 0 && <p className="py-2 text-xs text-muted-foreground">{query ? "No matching open PRs. Enter a number to open any PR." : "No open pull requests."}</p>}
             <div className="max-h-64 overflow-y-auto" aria-busy={review.isPending}>
               {prs.map((pr) => <button key={pr.number} type="button" disabled={review.isPending} onClick={() => open(pr.number)} className="block w-full rounded-sm px-2 py-2 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
