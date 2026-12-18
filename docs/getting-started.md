@@ -84,7 +84,9 @@ If a command is missing, install it on the machine running Kamacu. Restart the s
 
 ### Import recent sessions
 
-Open **Import recent sessions…** in the sidebar at any time. Use **Agents** to revisit detection. Kamacu skips conversations already linked to a task or the Scratchpad. It also skips folders that are missing or outside a Git checkout. For Claude, Codex and Pi the history window uses transcript modification times. For OpenCode it uses the local database’s session update time.
+To import after setup, open **Settings → Agents → Coding agents** and select **Import recent sessions** below the agent list. In the importer, select **Agents** to review the detected CLIs.
+
+Kamacu skips conversations already linked to a task or the Scratchpad. It also skips folders that are missing or outside a Git checkout. For Claude, Codex and Pi the history window uses transcript modification times. For OpenCode it uses the local database’s session update time.
 
 Kamacu groups sessions by GitHub origin when present and by local Git repository otherwise. Linked worktrees share a project. An existing project stays in its workspace. A new project uses the local checkout, so import needs no clone or GitHub login.
 

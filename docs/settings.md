@@ -21,7 +21,9 @@ Open **Settings** in the project sidebar. Type a keyword into **Find a setting**
 
 Use **Default for new projects → Save default** to change what Kamacu assigns when you add a project. Existing projects keep their assignments. To change one project, open its sidebar **⋯ → Project settings**. You can also follow the workspace default. Change workspace defaults via the workspace name and **Manage workspaces**.
 
-![Coding agent configuration with a default selector and Configure controls for the four built-in CLIs](images/agents.png)
+To bring existing conversations into Kamacu after setup, select [**Import recent sessions**](getting-started.md#import-recent-sessions) below the coding agent list.
+
+![Coding agent settings with Import recent sessions below the four built-in CLIs](images/agents.png)
 
 - Use **Check commands** to check executables on the server. **Command found** tells you that the server can locate the executable. Launch the CLI separately to sign in. Worktree-dependent commands are checked when the agent starts.
 - Choose **Configure** to edit a launch command. For Claude Code, the server uses `claude` on its PATH or the `--claude-bin` override. The executable field in this dialog controls model discovery. Expand **Advanced launch settings** for extra Claude arguments.

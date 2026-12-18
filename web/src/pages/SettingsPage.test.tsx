@@ -38,7 +38,7 @@ describe("settings categories", () => {
     const html = render();
     const expected = {
       workspace: ["Worktree base directory", "Shell", "Branch name template", "Browser notifications", "Telegram inbox"],
-      agents: ["Agent controls", "Integration controls", "Profile controls", "Scratchpad controls", "Monitor controls", "Notification model controls", "Notification rules controls", "Inbox agent controls"],
+      agents: ["Agent controls", "Import recent sessions", "Integration controls", "Profile controls", "Scratchpad controls", "Monitor controls", "Notification model controls", "Notification rules controls", "Inbox agent controls"],
       prompts: ["Custom prompts", "Add prompt"],
       github: ["GitHub integration", "Notification controls"],
       cleanup: ["Done session timeout", "Cleanup controls"],

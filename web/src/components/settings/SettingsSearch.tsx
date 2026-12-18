@@ -42,6 +42,13 @@ const destinations = [
       "default custom command model discovery claude codex opencode pi cli executable path install missing",
   },
   {
+    title: "Import recent sessions",
+    section: "agents",
+    agent: "coding",
+    target: "import-sessions",
+    keywords: "history conversations setup",
+  },
+  {
     title: "Kamacu integrations",
     section: "agents",
     agent: "integrations",
