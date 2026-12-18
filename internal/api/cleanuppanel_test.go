@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -783,6 +785,32 @@ func TestWorktreeCleanupClearPointer(t *testing.T) {
 	}
 	if br != "" {
 		t.Errorf("branch = %q, want NULL after clear-pointer (columns nulled, row kept)", br)
+	}
+}
+
+func TestWorktreeCleanupListWarnings(t *testing.T) {
+	srv, env := newCleanupPanelServer(t, &stubPRState{})
+	seedProjectFull(t, env.db, "Test", t.TempDir())
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\necho \"$GIT_TEST_ERROR\" >&2\nexit 129\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	t.Setenv("GIT_TEST_ERROR", "error: unknown switch `z'")
+	getList(t, srv)
+	if strings.Contains(logs.String(), "worktree list failed") {
+		t.Fatalf("repeated startup warning: %s", logs.String())
+	}
+	t.Setenv("GIT_TEST_ERROR", "fatal: not a git repository")
+	getList(t, srv)
+	if !strings.Contains(logs.String(), "not a git repository") {
+		t.Fatalf("missing repository warning: %s", logs.String())
 	}
 }
 

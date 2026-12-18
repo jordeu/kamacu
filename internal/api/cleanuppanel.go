@@ -205,7 +205,12 @@ func (h *cleanupPanelHandlers) enumerate(ctx context.Context) ([]enumProject, er
 			// classification is emitted ONLY when the list SUCCEEDED and genuinely
 			// lacks the path, so a transient failure can never surface a
 			// metadata-destroying Clear-pointer on a live worktree.
-			slog.Warn("worktree list failed for project", "project", p.id, "repo", p.repoPath, "error", lerr)
+			level := slog.LevelWarn
+			// Startup already explains why older Git rejects worktree list -z.
+			if strings.Contains(lerr.Error(), "unknown switch `z'") {
+				level = slog.LevelDebug
+			}
+			slog.Log(ctx, level, "worktree list failed for project", "project", p.id, "repo", p.repoPath, "error", lerr)
 		}
 		mainClean := filepath.Clean(p.repoPath)
 		for i := range entries {

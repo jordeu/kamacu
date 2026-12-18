@@ -121,6 +121,10 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 		slog.Warn("SECURITY: kamacu is listening with NO authentication via --insecure-allow-remote — anyone who can reach this address gets a shell on this host", "addr", c.addr)
 	}
 
+	if warning := checkGitVersion(ctx); warning != "" {
+		slog.Warn(warning)
+	}
+
 	dbPath, err := settings.ExpandHome(c.db)
 	if err != nil {
 		slog.Error("resolving db path", "path", c.db, "error", err)
