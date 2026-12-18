@@ -14,23 +14,15 @@ type trace struct {
 }
 
 func (s *Service) sourceEnabled(ctx context.Context, id string) error {
-	var enabled bool
-	var provider string
-	if err := s.DB.QueryRowContext(ctx, `SELECT enabled,provider FROM notification_sources WHERE id=?`, id).Scan(&enabled, &provider); err != nil {
+	var enabled, integrationEnabled bool
+	if err := s.DB.QueryRowContext(ctx, `SELECT `+sourceActive+`,`+sourceIntegrationEnabled+` FROM notification_sources WHERE id=?`, id).Scan(&enabled, &integrationEnabled); err != nil {
 		return err
 	}
 	if !enabled {
 		return errors.New("notification source is paused")
 	}
-	if provider == "github" {
-		var v string
-		err := s.DB.QueryRowContext(ctx, `SELECT COALESCE((SELECT value FROM settings WHERE key='github_integration'),'on')`).Scan(&v)
-		if err != nil {
-			return err
-		}
-		if v != "on" {
-			return errors.New("GitHub integration is disabled")
-		}
+	if !integrationEnabled {
+		return errors.New("GitHub integration is disabled")
 	}
 	return nil
 }
