@@ -83,6 +83,7 @@ func (s *Session) submitObserved(revision, input uint64, body, submit []byte, gu
 
 // WriteMessage excludes keyboard input and other message writers between the
 // paste and its separate submit key, just like an observed inbox reply.
+// An empty submit writes exact external input without pressing Enter.
 func (s *Session) WriteMessage(body, submit []byte) error {
 	s.inputMu.Lock()
 	defer s.inputMu.Unlock()
@@ -92,6 +93,9 @@ func (s *Session) WriteMessage(body, submit []byte) error {
 	}
 	if err := s.writeInput(body, "external"); err != nil {
 		return err
+	}
+	if len(submit) == 0 {
+		return nil
 	}
 	time.Sleep(100 * time.Millisecond)
 	return s.writeInput(submit, "external")

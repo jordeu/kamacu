@@ -15,8 +15,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	// Workers re-exec the current executable, which here is the test binary.
-	if len(os.Args) == 2 && os.Args[1] == "__session" {
+	// Run the actual CLI when tests re-exec the current executable as
+	// a session worker or an MCP stdio server.
+	if len(os.Args) >= 2 && (os.Args[1] == "__session" || os.Args[1] == "mcp") {
 		main()
 		return
 	}

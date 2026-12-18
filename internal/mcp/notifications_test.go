@@ -37,7 +37,7 @@ func TestNotificationMCPFullCatalogAndRealBridge(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(map[string]any{"encoding": "base64", "output": base64.StdEncoding.EncodeToString([]byte("Review in progress")), "bytes": 18})
 			return
-		case "DELETE /api/tasks/1":
+		case "DELETE /api/tasks/9007199254740993":
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -69,15 +69,18 @@ func TestNotificationMCPFullCatalogAndRealBridge(t *testing.T) {
 	}
 	for _, call := range []struct{ name, args string }{
 		{"create_task", `{"project_id":2,"title":"Fix notification"}`},
-		{"delete_task", `{"task_id":1}`},
+		{"delete_task", `{"task_id":9007199254740993}`},
 	} {
 		if _, err = client.Call(context.Background(), call.name, json.RawMessage(call.args)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	terminal, err := client.Call(context.Background(), "get_session_output", json.RawMessage(`{"session_id":"correct"}`))
+	terminal, err := client.Call(context.Background(), "get_session_output", json.RawMessage(`{"session_id":"correct","encoding":"utf-8"}`))
 	if err != nil || !strings.Contains(terminal, "Review in progress") {
 		t.Fatalf("terminal: %s %v", terminal, err)
+	}
+	if _, err := client.Call(t.Context(), "get_session_output", json.RawMessage(`{"session_id":"correct","encoding":"invalid"}`)); err == nil {
+		t.Fatal("invalid encoding accepted")
 	}
 	if _, err = client.Call(context.Background(), "unknown_tool", json.RawMessage(`{}`)); err == nil {
 		t.Fatal("unknown tool accepted")

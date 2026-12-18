@@ -274,16 +274,7 @@ func TestBridge_GetSessionOutput_NoBytes_HitsOutputEndpointNoQuery(t *testing.T)
 	}
 }
 
-// TestWithRecover_ConvertsPanicToError closes Phase 06 Open Question 1 /
-// Pitfall 2: the SDK's tools/call dispatch (server.go:753) calls st.handler
-// directly with NO recover, so a panicking handler would unwind the stack and
-// desync the stdio JSON-RPC stream. withRecover catches the panic and turns
-// it into a returned non-nil error whose message contains "panic" — the SDK
-// wraps that as JSON-RPC error.code = -32603 (the clean error path proven by
-// TestSC2 in server_test.go).
-//
-// The unit contract: result MUST be nil and err MUST be non-nil with both
-// "panic" and the recovered value ("boom") in the message.
+// A panic must leave the session usable and keep sensitive values out of the reply.
 func TestWithRecover_ConvertsPanicToError(t *testing.T) {
 	called := false
 	wrapped := withRecover("test_tool", func(_ context.Context, _ *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
@@ -297,11 +288,8 @@ func TestWithRecover_ConvertsPanicToError(t *testing.T) {
 	if err == nil {
 		t.Fatal("withRecover: expected non-nil error from panic, got nil")
 	}
-	if !strings.Contains(err.Error(), "panic") {
-		t.Errorf("withRecover error message: want substring \"panic\", got %q", err.Error())
-	}
-	if !strings.Contains(err.Error(), "boom") {
-		t.Errorf("withRecover error message: want substring \"boom\", got %q", err.Error())
+	if !strings.Contains(err.Error(), "test_tool") || strings.Contains(err.Error(), "boom") {
+		t.Errorf("unsafe or unclear panic error: %v", err)
 	}
 	if result != nil {
 		t.Errorf("withRecover result: want nil, got %+v", result)

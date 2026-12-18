@@ -144,6 +144,10 @@ func (h *artifactHandlers) remove(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 func (h *artifactHandlers) content(w http.ResponseWriter, r *http.Request) {
+	readSource := r.URL.Query().Get("source") == "1"
+	if readSource && !h.authorized(w, r) {
+		return
+	}
 	file := r.PathValue("file")
 	f, err := h.service.Open(r.Context(), r.PathValue("artifact"), r.PathValue("revision"), file)
 	if err != nil {
@@ -154,6 +158,17 @@ func (h *artifactHandlers) content(w http.ResponseWriter, r *http.Request) {
 	info, err := f.Stat()
 	if err != nil {
 		http.NotFound(w, r)
+		return
+	}
+	// MCP reads ranges of inert source bytes, including the original HTML.
+	// Never serve source as an active document or allow cross-origin access.
+	if readSource {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", "attachment")
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeContent(w, r, file, info.ModTime(), f)
 		return
 	}
 	contentType := mime.TypeByExtension(path.Ext(file))

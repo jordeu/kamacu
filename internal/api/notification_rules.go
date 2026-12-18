@@ -52,7 +52,7 @@ func notificationRuleRoutes(mux *http.ServeMux, s *notifications.Service) {
 			writeError(w, 500, err.Error())
 			return
 		}
-		writeJSON(w, 200, sets)
+		writeArrayPage(w, r, sets)
 	})
 	mux.HandleFunc("GET /api/notifications/rules/{id}", func(w http.ResponseWriter, r *http.Request) {
 		set, err := s.RuleSet(r.Context(), r.PathValue("id"))

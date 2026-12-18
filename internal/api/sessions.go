@@ -124,6 +124,8 @@ func SessionRoutes(mux *http.ServeMux, mgr *session.Manager, db *sql.DB, tmuxCli
 	mux.HandleFunc("POST /api/sessions", s.create)
 	mux.HandleFunc("POST /api/sessions/{id}/stop", s.stop)
 	mux.HandleFunc("POST /api/sessions/{id}/input", s.input)
+	mux.HandleFunc("POST /api/sessions/{id}/keys", s.keys)
+	mux.HandleFunc("POST /api/sessions/{id}/resize", s.resize)
 	mux.HandleFunc("DELETE /api/sessions/{id}", s.delete)
 	mux.HandleFunc("PATCH /api/sessions/{id}", s.rename)
 	// Phase 08 read-only endpoints (MCPSESS-01/02/03 server-side): the bridge
@@ -1095,6 +1097,52 @@ func (h *sessionHandlers) input(w http.ResponseWriter, r *http.Request) {
 func sendTerminalMessage(sess *session.Session, message string) error {
 	body, submit := wrapInputForWrite(message)
 	return sess.WriteMessage([]byte(body), []byte(submit))
+}
+
+// Keep exact keystrokes separate from /input. An older server must reject
+// the request instead of interpreting unfamiliar fields as an empty submit.
+func (h *sessionHandlers) keys(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Keys string `json:"keys"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(&req); err != nil || req.Keys == "" {
+		writeError(w, 400, "expected non-empty terminal keys")
+		return
+	}
+	sess, ok := h.mgr.Get(r.PathValue("id"))
+	if !ok {
+		writeError(w, 404, "session not found")
+		return
+	}
+	// External input must not report browser presence or keyboard activity.
+	if err := sess.WriteMessage([]byte(req.Keys), nil); err != nil {
+		writeError(w, 409, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]int{"bytes_written": len(req.Keys)})
+}
+
+func (h *sessionHandlers) resize(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Cols        uint16 `json:"cols"`
+		Rows        uint16 `json:"rows"`
+		ForceRedraw bool   `json:"force_redraw"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil ||
+		req.Cols == 0 || req.Rows == 0 || req.Cols > 1000 || req.Rows > 1000 {
+		writeError(w, 400, "cols and rows must be between 1 and 1000")
+		return
+	}
+	sess, ok := h.mgr.Get(r.PathValue("id"))
+	if !ok {
+		writeError(w, 404, "session not found")
+		return
+	}
+	if err := sess.Resize(req.Cols, req.Rows, req.ForceRedraw); err != nil {
+		writeError(w, 409, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // wrapInputForWrite decomposes a request message into the ordered pair of

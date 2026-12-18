@@ -68,10 +68,29 @@ func (h *diffHandlers) currentDiff(w http.ResponseWriter, r *http.Request) (int6
 }
 
 func (h *diffHandlers) get(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	limit, offset, ok := pageBounds(w, query)
+	if !ok {
+		return
+	}
 	id, d := h.currentDiff(w, r)
 	if d == nil {
 		return
 	}
+
+	// Filter only the response. Keep full comparison totals and the hashes
+	// computed from complete hunks, including for summary-only MCP clients.
+	if path := query.Get("path"); path != "" {
+		files := []diff.File{}
+		for _, file := range d.Files {
+			if file.Path == path {
+				files = append(files, file)
+				break
+			}
+		}
+		d.Files = files
+	}
+	d.Files = slicePage(d.Files, limit, offset)
 
 	// Merge per-file "Viewed" state (DIFF-03/04). A file reads viewed iff a
 	// diff_viewed row exists at its CURRENT rendered hash (keep-history, D-02):
@@ -102,6 +121,9 @@ func (h *diffHandlers) get(w http.ResponseWriter, r *http.Request) {
 	}
 	rows.Close()
 	for i := range d.Files {
+		if query.Get("summary") == "1" {
+			d.Files[i].Hunks = []diff.Hunk{}
+		}
 		if viewed[viewedKey{d.Files[i].Path, d.Files[i].Hash}] {
 			d.Files[i].Viewed = true
 		}

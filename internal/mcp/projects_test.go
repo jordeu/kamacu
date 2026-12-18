@@ -283,14 +283,8 @@ func TestBridge_UpdateProject_GithubRepoEmptyString_Unlinks(t *testing.T) {
 	}
 }
 
-// TestBridge_UpdateProject_BodyExcludes_WorkspaceID_And_AgentID (MCPPROJ-04,
-// D-03 / 07-RESEARCH Pitfall 3): even when the agent supplies the excluded
-// keys workspace_id and agent_id in the arguments, the bridge's PATCH body
-// does NOT contain them. The updateProject args struct declares no such fields
-// (json.Unmarshal silently drops unknown keys), AND the body-map construction
-// only iterates declared fields. Workspace transfer has its own tool in a
-// later plan; agent reassignment is Out of Scope (MCPMORE-01).
-func TestBridge_UpdateProject_BodyExcludes_WorkspaceID_And_AgentID(t *testing.T) {
+// Transfers have a dedicated tool. Agent overrides belong to project settings.
+func TestBridge_UpdateProject_AgentOverrideExcludesWorkspaceID(t *testing.T) {
 	var gotBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)
@@ -301,7 +295,7 @@ func TestBridge_UpdateProject_BodyExcludes_WorkspaceID_And_AgentID(t *testing.T)
 	t.Cleanup(srv.Close)
 
 	b := &bridge{base: srv.URL, token: "t", client: &http.Client{Timeout: 10 * time.Second}}
-	// Agent supplies the EXCLUDED fields — they must be dropped by the bridge.
+
 	req := newCallToolRequest(json.RawMessage(`{"project_id":5,"name":"new","workspace_id":2,"agent_id":3}`))
 	if _, err := b.updateProject(context.Background(), req); err != nil {
 		t.Fatalf("updateProject excludes: %v", err)
@@ -309,8 +303,8 @@ func TestBridge_UpdateProject_BodyExcludes_WorkspaceID_And_AgentID(t *testing.T)
 	if _, ok := gotBody["workspace_id"]; ok {
 		t.Errorf("body MUST NOT contain workspace_id (D-03 / Pitfall 3 — excluded field), got %v", gotBody)
 	}
-	if _, ok := gotBody["agent_id"]; ok {
-		t.Errorf("body MUST NOT contain agent_id (D-03 / Pitfall 3 — excluded field), got %v", gotBody)
+	if gotBody["agent_id"] != float64(3) {
+		t.Errorf("missing agent override, got %v", gotBody)
 	}
 	// The supplied name (a declared field) MUST still reach Kamacu.
 	if gotBody["name"] != "new" {

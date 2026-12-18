@@ -39,6 +39,6 @@ func (mcpCmd) SetFlags(*flag.FlagSet) {}
 func (mcpCmd) Execute(ctx context.Context, f *flag.FlagSet, _ ...any) subcommands.ExitStatus {
 	cdr := subcommands.NewCommander(f, "kamacu mcp")
 	cdr.Register(cdr.HelpCommand(), "")
-	cdr.Register(kamacumcp.ServeCommand{}, "")
+	cdr.Register(&kamacumcp.ServeCommand{Version: version}, "")
 	return cdr.Execute(ctx)
 }
