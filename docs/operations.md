@@ -23,6 +23,31 @@ can access its terminals. Only allow a hostname whose proxy already restricts
 who can connect, such as tailnet-only Tailscale Serve or Cloudflare Access.
 Never use it for a public URL.
 
+## In-app updates
+
+Stable release builds check the public [Kamacu releases](https://github.com/jordeu/kamacu/releases)
+when the web app opens and periodically while it’s in use. Tabs share an
+hourly check. If GitHub is unreachable, Kamacu tries again after 15 minutes.
+Checks work without a GitHub login or the GitHub CLI. Development builds
+and prereleases skip them.
+
+**What’s new** shows the release notes. **Update** installs the advertised
+version in place. Kamacu must be able to write to the installation directory,
+as it can with the default `~/.local/bin` install. It checks the archive against
+`checksums.txt` from the same GitHub release and runs the extracted binary
+with `--version` before replacing the installed file. A failed verification
+leaves the running server and installed binary in place.
+
+The original `kamacu serve` process keeps its PID and listening socket.
+The address stays the same even if you let the OS choose the port.
+During an update it waits for the old server to exit before starting
+the new one with the same arguments and environment. If the new
+server fails to start or takes more than two minutes to report readiness,
+the supervisor restores the previous binary and tries to start it once.
+This restores the executable only. Keep backups of important work and
+your local state. The browser checks that the requested version is healthy
+before showing **Done** and reloading the current URL.
+
 ## Restart with live sessions
 
 Restart just `kamacu serve` as the same user, with the same database and
@@ -174,6 +199,19 @@ sh scripts/install-test.sh
 ```
 
 The browser check uses a temporary home directory, Git repository, local test endpoint and stand-in CLI. It verifies project creation, monitoring setup, a mobile task move, keeping the worktree, one-time prompt delivery and typing in the same live terminal after a server crash. The installer check uses offline archives and covers all four release targets.
+
+To check the in-app updater after building the frontend, run the following
+from the repository root with the same Playwright installation.
+
+```sh
+KAMACU_PLAYWRIGHT_PACKAGE="$tools/node_modules/playwright" \
+  node scripts/update-browser-check.cjs
+```
+
+The check builds two disposable versions and serves release files on
+loopback. It exercises release notes, a corrupt download, a successful
+retry, progress shared across tabs, the new browser code, recovery from
+a failed startup and a live shell across both restarts.
 
 ## Product website
 
