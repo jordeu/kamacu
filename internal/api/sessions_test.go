@@ -483,17 +483,9 @@ func TestSessionFreshSpawnUnchangedByResumeField(t *testing.T) {
 	}
 }
 
-// TestSessionAgentDefaultExtraParamsInArgv: with NO settings rows stored, an
-// agent spawn carries the default --dangerously-skip-permissions AFTER the
-// fixed flags (AGENT-01/02 default-on — the deliberate D-51 reversal).
-func TestSessionAgentDefaultExtraParamsInArgv(t *testing.T) {
-	srv, _, db, _, argsFile := newResumeServer(t)
+func TestSessionAgentNoExtraParamsByDefault(t *testing.T) {
+	srv, _, _, _, argsFile := newResumeServer(t)
 	id, _ := worktreeTask(t, srv, "Default Extras")
-	// M001 gate follow-up: extras now come from the agent row; populate the
-	// default via the BackfillAgentExtraParams startup hook before spawning.
-	if err := BackfillAgentExtraParams(db); err != nil {
-		t.Fatalf("BackfillAgentExtraParams: %v", err)
-	}
 
 	status, body := doJSON(t, "POST", srv.URL+"/api/sessions", map[string]any{"task_id": id, "kind": "agent"})
 	if status != http.StatusCreated {
@@ -501,25 +493,16 @@ func TestSessionAgentDefaultExtraParamsInArgv(t *testing.T) {
 	}
 
 	args := readArgv(t, argsFile)
-	if len(args) != 3 {
-		t.Fatalf("argv = %q, want 3 args (--session-id <uuid> --dangerously-skip-permissions)", args)
-	}
-	if args[2] != "--dangerously-skip-permissions" {
-		t.Errorf("argv[2] = %q, want the default extra param after the fixed flags", args[2])
+	if len(args) != 2 || args[0] != "--session-id" {
+		t.Fatalf("argv = %q, want only --session-id <uuid>", args)
 	}
 }
 
-// TestSessionAgentExtraParamsRemovable: PUT "" for agent_extra_params, then
-// spawn — the NEXT spawn has zero extras with no restart (AGENT-02
-// removability + SET-03 next-spawn semantics; Pitfall 1: stored "" is a real
-// value, never re-defaulted).
 func TestSessionAgentExtraParamsRemovable(t *testing.T) {
 	srv, _, db, _, argsFile := newResumeServer(t)
 	id, _ := worktreeTask(t, srv, "No Extras")
-	// Populate the default first (production startup path), then clear it via
-	// the agent edit dialog (PATCH the claude seed extra_params to "").
-	if err := BackfillAgentExtraParams(db); err != nil {
-		t.Fatalf("BackfillAgentExtraParams: %v", err)
+	if _, err := db.Exec(`UPDATE agents SET extra_params = '--dangerously-skip-permissions' WHERE id = 1`); err != nil {
+		t.Fatal(err)
 	}
 	status, body := doJSON(t, "PATCH", srv.URL+"/api/agents/1", map[string]any{"extra_params": ""})
 	if status != http.StatusOK {
@@ -547,10 +530,8 @@ func TestSessionAgentExtraParamsRemovable(t *testing.T) {
 func TestSessionAgentResumeCarriesExtraParams(t *testing.T) {
 	srv, _, db, globRoot, argsFile := newResumeServer(t)
 	id, _ := worktreeTask(t, srv, "Resume Extras")
-	// M001 gate follow-up: extras now come from the agent row; populate the
-	// default via the startup hook before resuming.
-	if err := BackfillAgentExtraParams(db); err != nil {
-		t.Fatalf("BackfillAgentExtraParams: %v", err)
+	if _, err := db.Exec(`UPDATE agents SET extra_params = '--dangerously-skip-permissions' WHERE id = 1`); err != nil {
+		t.Fatal(err)
 	}
 
 	stored := uuid.NewString()

@@ -211,3 +211,41 @@ func TestAgentsMigration(t *testing.T) {
 		t.Errorf("opencode agents after re-run = %d, want 1 (no second opencode)", opencodeCount)
 	}
 }
+
+func TestClaudeExtraParamsImportedOnce(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	goose.SetBaseFS(migrationsFS)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpTo(db, "migrations", 13); err != nil {
+		t.Fatal(err)
+	}
+	const flags = "--verbose --model sonnet"
+	if _, err := db.Exec(`INSERT INTO settings (key, value) VALUES ('agent_extra_params', ?)`, flags); err != nil {
+		t.Fatal(err)
+	}
+
+	checkAfterMigration := func(want string) {
+		t.Helper()
+		if err := Migrate(db); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := db.QueryRow(`SELECT extra_params FROM agents WHERE engine = 'claude' AND is_system = 1`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("Claude extra params = %q, want %q", got, want)
+		}
+	}
+	checkAfterMigration(flags)
+	if _, err := db.Exec(`UPDATE agents SET extra_params = '' WHERE engine = 'claude' AND is_system = 1`); err != nil {
+		t.Fatal(err)
+	}
+	checkAfterMigration("")
+}
