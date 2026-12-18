@@ -33,6 +33,9 @@ func RoutesWithProjectContext(mux *http.ServeMux, db *sql.DB, wt *worktree.Servi
 	}
 	p := &projectHandlers{folders: folders, db: db, wt: wt, mgr: mgr, tmuxClient: tmuxClient}
 	t := &taskHandlers{folders: folders, db: db, wt: wt, mgr: mgr, tmuxClient: tmuxClient}
+	mux.HandleFunc("GET /api/setup", t.setupStatus)
+	mux.HandleFunc("GET /api/session-import", t.previewSessions)
+	mux.HandleFunc("POST /api/session-import", t.importSessions)
 	wh := &workspaceHandlers{folders: folders, db: db}
 	mux.HandleFunc("GET /api/workspaces", wh.list)
 	mux.HandleFunc("POST /api/workspaces", wh.create)

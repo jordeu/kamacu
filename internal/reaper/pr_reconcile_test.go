@@ -353,8 +353,8 @@ func TestReconcileManualNeverTouched(t *testing.T) {
 }
 
 func TestCleanupDoneWorktrees(t *testing.T) {
-	for _, state := range []string{"clean", "dirty", "local-commit"} {
-		dirty := state != "clean"
+	for _, state := range []string{"clean", "dirty", "local-commit", "adopted"} {
+		keep := state != "clean"
 		t.Run(state, func(t *testing.T) {
 			db := newReaperDB(t)
 			fx := makePRFixture(t, 42)
@@ -363,7 +363,14 @@ func TestCleanupDoneWorktrees(t *testing.T) {
 			if _, err := db.Exec(`UPDATE tasks SET status='done' WHERE id=1`); err != nil {
 				t.Fatal(err)
 			}
-			if dirty {
+			if state == "adopted" {
+				if _, err := db.Exec("INSERT INTO adopted_directories(path) VALUES (?)", fx.wtPath); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec("UPDATE tasks SET adopted_root=worktree_path WHERE id=1"); err != nil {
+					t.Fatal(err)
+				}
+			} else if keep {
 				if err := os.WriteFile(filepath.Join(fx.wtPath, "local.txt"), []byte("keep"), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -374,10 +381,10 @@ func TestCleanupDoneWorktrees(t *testing.T) {
 			}
 			newReconciler(db, nil).cleanupDoneOnce(context.Background())
 			_, err := os.Stat(fx.wtPath)
-			if dirty && err != nil {
-				t.Fatalf("dirty tree removed: %v", err)
+			if keep && err != nil {
+				t.Fatalf("protected tree removed: %v", err)
 			}
-			if !dirty && !os.IsNotExist(err) {
+			if !keep && !os.IsNotExist(err) {
 				t.Fatalf("clean tree retained: %v", err)
 			}
 			if countTasks(t, db, 1) != 1 {
@@ -387,8 +394,8 @@ func TestCleanupDoneWorktrees(t *testing.T) {
 			if err := db.QueryRow(`SELECT worktree_path FROM tasks WHERE id=1`).Scan(&path); err != nil {
 				t.Fatal(err)
 			}
-			if path.Valid != dirty {
-				t.Fatalf("pointer valid=%v, dirty=%v", path.Valid, dirty)
+			if path.Valid != keep {
+				t.Fatalf("pointer valid=%v, keep=%v", path.Valid, keep)
 			}
 		})
 	}

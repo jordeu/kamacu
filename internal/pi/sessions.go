@@ -57,11 +57,16 @@ func CreateSessionDir(root string, taskID int64, id string) (string, error) {
 	return dir, nil
 }
 
-// ResumeFile returns the exact transcript Pi wrote for this launch.
-func ResumeFile(root string, taskID int64, id, cwd string) (string, error) {
+// ResumeFile returns the exact transcript Pi wrote for this launch. For
+// imported conversations the server recorded the original native file. Never
+// fall back to another profile or the most recent session in a directory.
+func ResumeFile(root string, taskID int64, id, cwd, imported string) (string, error) {
 	dir, err := sessionDir(root, taskID, id)
 	if err != nil {
 		return "", err
+	}
+	if imported != "" {
+		dir = filepath.Dir(imported)
 	}
 	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil || realDir != dir {
@@ -86,14 +91,14 @@ func ResumeFile(root string, taskID int64, id, cwd string) (string, error) {
 		}
 		match = path
 	}
-	if match == "" {
+	if match == "" || imported != "" && match != imported {
 		return "", errors.New("Pi session transcript is missing")
 	}
 	return match, nil
 }
 
-func CanResume(root string, taskID int64, id, cwd string) bool {
-	_, err := ResumeFile(root, taskID, id, cwd)
+func CanResume(root string, taskID int64, id, cwd, imported string) bool {
+	_, err := ResumeFile(root, taskID, id, cwd, imported)
 	return err == nil
 }
 

@@ -1,0 +1,4 @@
+{"type":"session","version":3,"id":"00000000-0000-4000-8000-000000000003","timestamp":"2026-11-01T10:00:00Z","cwd":"/sample"}
+{"type":"message","id":"abc","message":{"role":"system","content":"system prompt"}}
+{"type":"message","id":"def","parentId":"abc","message":{"role":"user","content":[{"type":"text","text":"Check the pipeline"}]}}
+{"type":"message","id":"fff","parentId":"def","message":{"role":"assistant","content":[{"type":"text","text":"Fixed the build"}]}}

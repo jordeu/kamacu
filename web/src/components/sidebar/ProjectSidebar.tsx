@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
-import { Plus, Settings, PanelsTopLeft } from "lucide-react";
+import { History, Plus, Settings, PanelsTopLeft } from "lucide-react";
 import { useProjects } from "@/api/queries";
 import { useAgentStatuses } from "@/api/agents";
 import { Button } from "@/components/ui/button";
@@ -196,6 +196,22 @@ export function ProjectSidebar() {
           <Plus />
           Add project
         </Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button asChild variant="ghost" size="icon-sm"
+              className={cn(
+                "md:h-9 md:w-full md:justify-start md:gap-2 md:px-3 md:text-sm group-data-[collapsible=icon]:mx-auto group-data-[collapsible=icon]:size-10 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0",
+                location.pathname === "/import" && "bg-sidebar-accent text-sidebar-accent-foreground",
+              )}
+            >
+              <Link to="/import" aria-label="Import recent sessions…" aria-current={location.pathname === "/import" ? "page" : undefined}>
+                <History />
+                <span className="hidden md:inline group-data-[collapsible=icon]:hidden">Import recent sessions…</span>
+              </Link>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="right">Import recent sessions…</TooltipContent>
+        </Tooltip>
         {activeWorkspaceId !== null && (
           <Tooltip>
             <TooltipTrigger asChild>

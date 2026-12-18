@@ -184,6 +184,10 @@ func (h *cleanupPanelHandlers) enumerate(ctx context.Context) ([]enumProject, er
 	if err != nil {
 		return nil, err
 	}
+	adopted, err := loadAdoptedDirectories(ctx, h.db)
+	if err != nil {
+		return nil, err
+	}
 
 	out := make([]enumProject, 0, len(projects))
 	for _, p := range projects {
@@ -210,7 +214,7 @@ func (h *cleanupPanelHandlers) enumerate(ctx context.Context) ([]enumProject, er
 				continue
 			}
 			clean := filepath.Clean(e.Path)
-			if clean == mainClean {
+			if clean == mainClean || adopted.protects(clean) {
 				continue // main worktree — never a removable row (Pitfall 2)
 			}
 			gitByPath[clean] = &entries[i]
@@ -244,7 +248,7 @@ func (h *cleanupPanelHandlers) enumerate(ctx context.Context) ([]enumProject, er
 		if listOK {
 			for i := range dbTasks {
 				t := &dbTasks[i]
-				if _, inGit := gitByPath[t.cleanPath]; !inGit {
+				if _, inGit := gitByPath[t.cleanPath]; !inGit && !adopted.protects(t.cleanPath) {
 					grp.worktrees = append(grp.worktrees, enumWorktree{
 						classification: "stale", path: t.rawPath, task: t,
 					})
@@ -327,7 +331,7 @@ func (h *cleanupPanelHandlers) loadProjects(ctx context.Context) ([]projectMeta,
 func (h *cleanupPanelHandlers) loadDBTasks(ctx context.Context) (map[int64][]dbTask, error) {
 	rows, err := h.db.QueryContext(ctx,
 		`SELECT id, project_id, title, status, worktree_path, branch, source, pr_number, pr_base_ref
-		 FROM tasks WHERE worktree_path IS NOT NULL`)
+		 FROM tasks WHERE worktree_path IS NOT NULL AND adopted_root IS NULL`)
 	if err != nil {
 		return nil, err
 	}
@@ -966,10 +970,15 @@ func (h *cleanupPanelHandlers) clearPointer(w http.ResponseWriter, r *http.Reque
 	}
 
 	// Null the pointer, KEEP the row + branch history (D-07 / D-34).
-	if _, uerr := h.db.ExecContext(ctx,
-		`UPDATE tasks SET branch = NULL, worktree_path = NULL, worktree_error = NULL WHERE id = ?`,
-		req.TaskID); uerr != nil {
+	result, uerr := h.db.ExecContext(ctx,
+		`UPDATE tasks SET branch = NULL, worktree_path = NULL, worktree_error = NULL WHERE id = ? AND adopted_root IS NULL`,
+		req.TaskID)
+	if uerr != nil {
 		writeError(w, http.StatusInternalServerError, uerr.Error())
+		return
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		writeError(w, http.StatusConflict, adoptedReason)
 		return
 	}
 

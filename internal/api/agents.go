@@ -73,37 +73,48 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 	// resumable gate: opencode and codex key off their persisted *_session_id
 	// alone (NO transcript glob — neither has kamacu-side transcript files);
 	// Claude and Pi also require a transcript.
+	type taskMeta struct {
+		id, projectID int64
+		adopted       bool
+		engine        string
+		csid          sql.NullString
+		ocsid         sql.NullString
+		cxid          sql.NullString
+		piID          sql.NullString
+		piFile        sql.NullString
+		wtp           sql.NullString
+		prNumber      sql.NullInt64
+		source        string
+		title         string
+		projectName   string
+	}
+
+	const taskFields = `tasks.id, tasks.project_id, tasks.adopted_root IS NOT NULL, agents.engine,
+		tasks.claude_session_id, tasks.opencode_session_id, tasks.codex_session_id, tasks.pi_session_id,
+		tasks.pi_import_file, tasks.worktree_path, tasks.pr_number, tasks.source, tasks.title, projects.name`
+	scanMeta := func(rows *sql.Rows) (taskMeta, error) {
+		var m taskMeta
+		err := rows.Scan(&m.id, &m.projectID, &m.adopted, &m.engine, &m.csid, &m.ocsid, &m.cxid, &m.piID, &m.piFile, &m.wtp, &m.prNumber, &m.source, &m.title, &m.projectName)
+		return m, err
+	}
 	var piRoot string
 	piRootLoaded := false
-	canResumeTask := func(id int64, engine, cwd string, claudeID, openCodeID, piID sql.NullString) bool {
-		switch engine {
+	canResumeTask := func(m taskMeta) bool {
+		switch m.engine {
 		case "opencode":
-			return openCodeID.Valid
+			return m.ocsid.String != ""
 		case "codex":
-			return true
+			// In a shared checkout, --last may be somebody else's conversation.
+			return !m.adopted || m.cxid.String != ""
 		case "pi":
 			if !piRootLoaded {
 				piRoot, _ = pi.SessionRoot(a.db)
 				piRootLoaded = true
 			}
-			return pi.CanResume(piRoot, id, piID.String, cwd)
+			return pi.CanResume(piRoot, m.id, m.piID.String, m.wtp.String, m.piFile.String)
 		default:
-			return claudeID.Valid && transcriptAvailable(claudeID.String)
+			return m.csid.Valid && transcriptAvailable(m.csid.String)
 		}
-	}
-
-	type taskMeta struct {
-		projectID   int64
-		engine      string
-		csid        sql.NullString
-		ocsid       sql.NullString
-		cxid        sql.NullString
-		piID        sql.NullString
-		wtp         sql.NullString
-		prNumber    sql.NullInt64
-		source      string
-		title       string
-		projectName string
 	}
 
 	// prNumberOf converts a nullable PR number column into the *int64 the wire
@@ -127,7 +138,7 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 		for i, id := range order {
 			args[i] = id
 		}
-		rows, err := a.db.Query(`SELECT tasks.id, tasks.project_id, agents.engine, tasks.claude_session_id, tasks.opencode_session_id, tasks.codex_session_id, tasks.pi_session_id, tasks.worktree_path, tasks.pr_number, tasks.source, tasks.title, projects.name
+		rows, err := a.db.Query(`SELECT `+taskFields+`
 			FROM tasks
 			JOIN projects ON projects.id = tasks.project_id
 			JOIN task_agents ta ON ta.task_id = tasks.id
@@ -139,14 +150,13 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 		}
 		metas := make(map[int64]taskMeta, len(order))
 		for rows.Next() {
-			var id int64
-			var m taskMeta
-			if err := rows.Scan(&id, &m.projectID, &m.engine, &m.csid, &m.ocsid, &m.cxid, &m.piID, &m.wtp, &m.prNumber, &m.source, &m.title, &m.projectName); err != nil {
+			m, err := scanMeta(rows)
+			if err != nil {
 				rows.Close()
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			metas[id] = m
+			metas[m.id] = m
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
@@ -161,7 +171,7 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 			}
 			info := newest[tid]
 			resumable := info.AgentStatus == "exited" && m.wtp.Valid &&
-				canResumeTask(tid, m.engine, m.wtp.String, m.csid, m.ocsid, m.piID)
+				canResumeTask(m)
 			entries = append(entries, agentStatusEntry{
 				TaskID:         tid,
 				ProjectID:      m.projectID,
@@ -235,7 +245,7 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 	// migration. Emit ONLY when resumable — non-resumable past sessions get no
 	// dot and the plain pre-start state (D-57 only constrains resumable tasks).
 
-	rows, err := a.db.Query(`SELECT tasks.id, tasks.project_id, agents.engine, tasks.claude_session_id, tasks.opencode_session_id, tasks.codex_session_id, tasks.pi_session_id, tasks.worktree_path, tasks.pr_number, tasks.source, tasks.title, projects.name
+	rows, err := a.db.Query(`SELECT ` + taskFields + `
 		FROM tasks
 		JOIN projects ON projects.id = tasks.project_id
 		JOIN task_agents ta ON ta.task_id = tasks.id
@@ -245,27 +255,15 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	type persistedAgent struct {
-		id, pid                      int64
-		engine                       string
-		csid, ocsid, cxid, piID, wtp sql.NullString
-		prNumber                     sql.NullInt64
-		source, title, projectName   string
-	}
-	persisted := []persistedAgent{}
+	var persisted []taskMeta
 	for rows.Next() {
-		var id, pid int64
-		var engine string
-		var csid, ocsid, cxid, piID, wtp sql.NullString
-		var prNumber sql.NullInt64
-		var source string
-		var title, projectName string
-		if err := rows.Scan(&id, &pid, &engine, &csid, &ocsid, &cxid, &piID, &wtp, &prNumber, &source, &title, &projectName); err != nil {
+		m, err := scanMeta(rows)
+		if err != nil {
 			rows.Close()
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		persisted = append(persisted, persistedAgent{id, pid, engine, csid, ocsid, cxid, piID, wtp, prNumber, source, title, projectName})
+		persisted = append(persisted, m)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -274,12 +272,10 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 	}
 	rows.Close()
 	for _, meta := range persisted {
-		id, pid, engine, csid, ocsid, cxid, prNumber, source, title, projectName := meta.id, meta.pid, meta.engine, meta.csid, meta.ocsid, meta.cxid, meta.prNumber, meta.source, meta.title, meta.projectName
-
-		if _, hasManagerEntry := newest[id]; hasManagerEntry {
+		if _, hasManagerEntry := newest[meta.id]; hasManagerEntry {
 			continue // already covered by the manager-derived pass
 		}
-		if !canResumeTask(id, engine, meta.wtp.String, csid, ocsid, meta.piID) {
+		if !canResumeTask(meta) {
 			continue
 		}
 		// A post-restart PR-review session (github_pr task carrying a
@@ -287,18 +283,18 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 		// prNumber — that is correct and desired: the PR card's dot/border
 		// survive a restart (D-15).
 		entries = append(entries, agentStatusEntry{
-			TaskID:         id,
-			ProjectID:      pid,
+			TaskID:         meta.id,
+			ProjectID:      meta.projectID,
 			SessionID:      "",
 			Status:         "exited",
 			ExitCode:       nil,
 			StopRequested:  false,
 			Resumable:      true,
-			ResumeFallback: engine == "codex" && cxid.String == "",
-			PRNumber:       prNumberOf(prNumber),
-			Source:         source,
-			TaskTitle:      title,
-			ProjectName:    projectName,
+			ResumeFallback: meta.engine == "codex" && meta.cxid.String == "",
+			PRNumber:       prNumberOf(meta.prNumber),
+			Source:         meta.source,
+			TaskTitle:      meta.title,
+			ProjectName:    meta.projectName,
 		})
 	}
 	// Pass 2b — DB-derived post-restart global entry (GSESS-02): NO live
@@ -378,7 +374,7 @@ func (g globalResumeState) resumable(globRoot string, lookup ...func(string) boo
 	case "codex":
 		return true
 	case "pi":
-		return pi.CanResume(g.piRoot, 0, g.piID.String, g.rootPath)
+		return pi.CanResume(g.piRoot, 0, g.piID.String, g.rootPath, "")
 	}
 	if !g.csid.Valid {
 		return false

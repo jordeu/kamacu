@@ -113,7 +113,7 @@ function WorkspaceOverview({
       {
         onSuccess: (result) => {
           setLastMove({ task: result, from: task.status });
-          if (status === "done" && result.worktree_path) setCleanupTask(result);
+          if (status === "done" && result.worktree_path && !result.adopted) setCleanupTask(result);
         },
         onError: (error) =>
           setMoveError(`Couldn't move “${task.title}”: ${error.message}`),

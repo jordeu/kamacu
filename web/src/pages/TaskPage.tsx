@@ -708,7 +708,7 @@ function TaskPageContent({ task }: { task: Task }) {
                 <DropdownMenuSeparator />
                 {/* D-31 menu path: neutral item — it opens a gated dialog;
                     `Delete task` stays the menu's only red item. */}
-                {task.worktree_path && (
+                {task.worktree_path && !task.adopted && (
                   <>
                     <DropdownMenuItem onSelect={() => setCleanup("menu")}>
                       Clean up worktree
@@ -735,7 +735,7 @@ function TaskPageContent({ task }: { task: Task }) {
               there is nothing to clean up (a clean auto-removed PR has had its
               row deleted by the reaper so it never reaches here; a skipped one
               still has worktree_path set). Mirrors the non-PR menu's gate. */}
-          {isPR && task.worktree_path && (
+          {isPR && task.worktree_path && !task.adopted && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -764,7 +764,7 @@ function TaskPageContent({ task }: { task: Task }) {
               onMove={(task, status) => {
                 moveTask.mutate({ task, status }, {
                   onSuccess: (updated) => {
-                    if (updated.status === "done" && updated.worktree_path) setCleanup("done");
+                    if (updated.status === "done" && updated.worktree_path && !updated.adopted) setCleanup("done");
                   },
                 });
               }}
@@ -838,7 +838,7 @@ function TaskPageContent({ task }: { task: Task }) {
                   This PR was{" "}
                   {prDetail.state === "MERGED" ? "merged" : "closed"}.
                 </span>
-                {task.worktree_path && (
+                {task.worktree_path && !task.adopted && (
                   <button
                     type="button"
                     className="font-medium underline underline-offset-2 hover:no-underline"

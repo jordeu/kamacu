@@ -110,6 +110,7 @@ export interface Task {
   // (Retry); both null -> absent (Create worktree). Derived, no status enum.
   branch: string | null;
   worktree_path: string | null;
+  adopted?: boolean;
   worktree_error: string | null;
   // PR-review discriminator (Phase 12): a 'github_pr' task is a PR review
   // workspace, never a board card. pr_number/pr_base_ref are set only when

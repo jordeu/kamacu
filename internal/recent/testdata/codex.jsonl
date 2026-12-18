@@ -1,0 +1,4 @@
+{"timestamp":"2026-11-01T10:00:00Z","type":"session_meta","payload":{"id":"00000000-0000-4000-8000-000000000002","cwd":"/sample","source":"cli","git":{"branch":"topic"}}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions"},{"type":"input_text","text":"<environment_context>"}]}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Fix the wizard"}]}}
+{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Wizard ready"}}
