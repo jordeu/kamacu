@@ -51,6 +51,10 @@ type Status struct {
 
 const processingColumns = `id,status,created_at,updated_at,error,action_count,(SELECT count(*) FROM notification_batch_events e WHERE e.batch_id=notification_batches.id)`
 
+// Paused and retired sources keep their raw events outside the processing queue.
+const pendingEvent = `e.raw_status='pending' AND e.source_id IN (SELECT id FROM notification_sources WHERE ` + eligibleSource + `)`
+const pendingCountQuery = `SELECT count(*) FROM notification_events e WHERE ` + pendingEvent
+
 func scanProcessing(row interface{ Scan(...any) error }) (p Processing, err error) {
 	err = row.Scan(&p.ID, &p.Status, &p.CreatedAt, &p.UpdatedAt, &p.Error, &p.ActionCount, &p.NotificationCount)
 	return
@@ -62,7 +66,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 		return status, err
 	}
 	status.ModelConfigured = config.ProfileID != nil
-	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM notification_events WHERE raw_status='pending'`).Scan(&status.PendingCount); err != nil {
+	if err := s.DB.QueryRowContext(ctx, pendingCountQuery).Scan(&status.PendingCount); err != nil {
 		return status, err
 	}
 
@@ -78,7 +82,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	if p.Status == "failed" && status.PendingCount > 0 {
 		err = s.DB.QueryRowContext(ctx, `SELECT EXISTS(
 			SELECT 1 FROM notification_batch_events b JOIN notification_events e ON e.id=b.event_id
-			WHERE b.batch_id=? AND e.raw_status='pending' AND e.raw_revision=b.revision
+			WHERE b.batch_id=? AND e.raw_revision=b.revision AND `+pendingEvent+`
 		)`, p.ID).Scan(&status.FailedBatchPending)
 		if err != nil {
 			return status, err
@@ -90,10 +94,14 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 }
 func (s *Service) ListRaw(ctx context.Context, status string, offset int) (RawPage, error) {
 	page := RawPage{Items: []RawNotification{}}
-	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM notification_events WHERE raw_status='pending'`).Scan(&page.PendingCount); err != nil {
+	if err := s.DB.QueryRowContext(ctx, pendingCountQuery).Scan(&page.PendingCount); err != nil {
 		return page, err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,e.source_id,s.name,e.raw_status,e.raw_revision,e.created_at,e.payload,EXISTS(SELECT 1 FROM notification_batch_events m JOIN notification_batches b ON b.id=m.batch_id WHERE m.event_id=e.id AND b.status IN ('queued','running')) FROM notification_events e JOIN notification_sources s ON s.id=e.source_id WHERE e.raw_status=? ORDER BY e.id DESC LIMIT 51 OFFSET ?`, status, offset)
+	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,e.source_id,s.name,e.raw_status,e.raw_revision,e.created_at,e.payload,
+		EXISTS(SELECT 1 FROM notification_batch_events m JOIN notification_batches b ON b.id=m.batch_id WHERE m.event_id=e.id AND b.status IN ('queued','running'))
+		FROM notification_events e JOIN notification_sources s ON s.id=e.source_id
+		WHERE e.raw_status=? AND (e.raw_status!='pending' OR (`+eligibleSource+`))
+		ORDER BY e.id DESC LIMIT 51 OFFSET ?`, status, offset)
 	if err != nil {
 		return page, err
 	}
@@ -156,7 +164,7 @@ func (s *Service) SetRawStatus(ctx context.Context, id int64, status string) err
 	return tx.Commit()
 }
 
-// RequestProcessing records an exact snapshot of all pending notifications. A
+// RequestProcessing records an exact snapshot of eligible pending notifications. A
 // second click returns the active run, and later arrivals stay pending.
 func (s *Service) RequestProcessing(ctx context.Context) (Processing, error) {
 	config, err := s.Config(ctx)
@@ -188,7 +196,7 @@ func (s *Service) RequestProcessing(ctx context.Context) (Processing, error) {
 		return Processing{}, ErrNoActiveRules
 	}
 	var count int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM notification_events WHERE raw_status='pending'`).Scan(&count); err != nil {
+	if err = tx.QueryRowContext(ctx, pendingCountQuery).Scan(&count); err != nil {
 		return Processing{}, err
 	}
 	if count == 0 {
@@ -199,7 +207,7 @@ func (s *Service) RequestProcessing(ctx context.Context) (Processing, error) {
 	if _, err = tx.ExecContext(ctx, `INSERT INTO notification_batches(id,status,created_at,updated_at,rule_set_id,processor_config) VALUES(?,'queued',?,?,?,?)`, p.ID, now, now, rulesID.String, frozen); err != nil {
 		return p, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO notification_batch_events SELECT ?,id,raw_revision FROM notification_events WHERE raw_status='pending'`, p.ID); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO notification_batch_events SELECT ?,e.id,e.raw_revision FROM notification_events e WHERE `+pendingEvent, p.ID); err != nil {
 		return p, err
 	}
 	if err = inbox.CaptureNotificationBatchQuestions(ctx, tx, p.ID); err != nil {

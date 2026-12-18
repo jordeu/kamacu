@@ -49,7 +49,17 @@ func New(db *sql.DB, box *inbox.Service, model Model, tools Tools) *Service {
 	return &Service{DB: db, Inbox: box, Model: model, Tools: tools, Providers: map[string]Provider{"github": GitHub{DB: db}}}
 }
 
-const sourceColumns = `id,provider,name,config,enabled,account,checkpoint,next_poll,last_success,last_error,created_at,(SELECT count(*) FROM notification_events e WHERE e.source_id=notification_sources.id AND e.raw_status='pending'),COALESCE((SELECT last_error FROM notification_events e WHERE e.source_id=notification_sources.id AND e.raw_status='pending' AND e.last_error!='' ORDER BY e.id DESC LIMIT 1),'')`
+// Match the checks in inbox.ApplyNotificationBatch both when selecting work
+// and when rechecking a source during processing.
+const sourceActive = `enabled=1 AND retired=0`
+const sourceIntegrationEnabled = `(provider!='github' OR COALESCE((SELECT value FROM settings WHERE key='github_integration'),'on')='on')`
+const eligibleSource = sourceActive + ` AND ` + sourceIntegrationEnabled
+
+const sourceColumns = `id,provider,name,config,enabled,account,checkpoint,next_poll,last_success,last_error,created_at,
+	CASE WHEN ` + eligibleSource + ` THEN (SELECT count(*) FROM notification_events e
+		WHERE e.source_id=notification_sources.id AND e.raw_status='pending') ELSE 0 END,
+	COALESCE(CASE WHEN ` + eligibleSource + ` THEN (SELECT e.last_error FROM notification_events e
+		WHERE e.source_id=notification_sources.id AND e.raw_status='pending' AND e.last_error!='' ORDER BY e.id DESC LIMIT 1) END,'')`
 
 func scanSource(row interface{ Scan(...any) error }) (s Source, err error) {
 	var config string

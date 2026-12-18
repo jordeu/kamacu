@@ -105,10 +105,20 @@ func TestSourcePausedDuringRecordingRetryCannotPublishDecisions(t *testing.T) {
 	if provider.pauseErr != nil {
 		t.Fatal(provider.pauseErr)
 	}
-	status, _ := s.Status(ctx)
+	status, err := s.Status(ctx)
+	if err != nil || status.PendingCount != 0 || status.FailedBatchPending {
+		t.Fatal(status, err)
+	}
 	cards, err := s.Inbox.ListWithOrder(ctx, nil, false, 0, true)
-	if batch.Status != "failed" || !strings.Contains(batch.Error, "source is paused") || status.PendingCount != 1 || len(cards.Items) != 0 || len(model.prompts) != 1 || len(tools.calls) != 0 || err != nil {
+	if batch.Status != "failed" || !strings.Contains(batch.Error, "source is paused") || len(cards.Items) != 0 || len(model.prompts) != 1 || len(tools.calls) != 0 || err != nil {
 		t.Fatal(batch, status, cards, len(model.prompts), tools.calls, err)
+	}
+	if err := s.EnableSource(ctx, source.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	status, err = s.Status(ctx)
+	if err != nil || status.PendingCount != 1 || !status.FailedBatchPending {
+		t.Fatal("resuming should restore the failed revision", status, err)
 	}
 }
 

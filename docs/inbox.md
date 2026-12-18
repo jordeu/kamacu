@@ -245,8 +245,13 @@ The live corpus is opt-in and submits only synthetic fixtures to the current Cla
 
 Add a source under **Settings → GitHub → Notification sources**. Collection uses the server's bound
 `gh` account and repositories linked to registered projects. Polling, collection,
-and manual archiving do not invoke a model or change GitHub read state. Pausing a
-source retains its checkpoint; disconnecting retains its history.
+and manual archiving do not invoke a model or change GitHub read state.
+
+The **Pending** list, counts and processing runs include only notifications from
+active sources. Pausing a source keeps its checkpoint and holds its notifications
+until you resume it. Turning off the GitHub integration also holds GitHub
+notifications. Disconnecting a source keeps its history. Reconnecting creates
+a new source and leaves the old source's notifications out of future runs.
 
 Choose a notification processing model independently of terminal monitoring.
 **Process pending** captures the pending event revisions, rules and Inbox history.
