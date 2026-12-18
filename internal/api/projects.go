@@ -73,11 +73,8 @@ type projectHandlers struct {
 	tmuxClient tmux.Client
 }
 
-// validateRepoPath validates that p is an absolute path to an existing
-// directory containing a git repository (RESEARCH.md Pattern 5). A leading
-// "~/" is expanded to the user's home directory before validation. Returns
-// the cleaned absolute path.
-func validateRepoPath(p string) (string, error) {
+// validateDirectoryPath expands a leading ~/ and requires an existing absolute directory.
+func validateDirectoryPath(p string) (string, error) {
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -92,6 +89,14 @@ func validateRepoPath(p string) (string, error) {
 	info, err := os.Stat(abs)
 	if err != nil || !info.IsDir() {
 		return "", fmt.Errorf("not a directory: %s", abs)
+	}
+	return abs, nil
+}
+
+func validateRepoPath(p string) (string, error) {
+	abs, err := validateDirectoryPath(p)
+	if err != nil {
+		return "", err
 	}
 	// handles .git-as-directory AND .git-as-file (worktrees/submodules);
 	// arg array only — never sh -c

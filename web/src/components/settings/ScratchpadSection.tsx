@@ -155,7 +155,7 @@ function ChangeRootDialog({
 
   const [mode, setMode] = useState<Mode>("repo");
   const [ownerName, setOwnerName] = useState("");
-  const [repoPath, setRepoPath] = useState("");
+  const [folderPath, setFolderPath] = useState("");
   const [error, setError] = useState<{
     message: string;
     reasons?: ApiErrorReason[];
@@ -176,7 +176,7 @@ function ChangeRootDialog({
       // mode when it's off.
       setMode("repo");
       setOwnerName("");
-      setRepoPath("");
+      setFolderPath("");
       setError(null);
     }
   }
@@ -212,7 +212,7 @@ function ChangeRootDialog({
       await save.mutateAsync(
         activeMode === "repo"
           ? { repo: ownerName.trim() }
-          : { root_path: repoPath.trim() },
+          : { root_path: folderPath.trim() },
       );
       onOpenChange(false);
     } catch (err) {
@@ -239,7 +239,7 @@ function ChangeRootDialog({
     save.isPending ||
     (activeMode === "repo"
       ? ownerName.trim() === ""
-      : repoPath.trim() === "");
+      : folderPath.trim() === "");
 
   // Blocking clone-in-progress affordance (repo mode only): a muted spinner
   // + "Cloning <owner/name>…" while the synchronous repo PUT runs (D-06
@@ -310,18 +310,22 @@ function ChangeRootDialog({
           ) : (
             <div className="flex flex-col gap-1.5">
               <label htmlFor="scratchpad-root-path" className="text-xs font-medium">
-                Repository path
+                Folder path
               </label>
               <Input
                 id="scratchpad-root-path"
                 className="font-mono"
-                placeholder="/home/you/code/my-repo"
-                value={repoPath}
-                onChange={(event) => setRepoPath(event.target.value)}
+                placeholder="~/scratchpad"
+                value={folderPath}
+                onChange={(event) => setFolderPath(event.target.value)}
                 disabled={save.isPending}
                 autoFocus
               />
-              {errorBox}
+              {errorBox ?? (
+                <p className="text-xs text-muted-foreground">
+                  Choose an existing folder. Git is optional.
+                </p>
+              )}
             </div>
           )}
 

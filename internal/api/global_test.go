@@ -162,11 +162,12 @@ func readGlobalRow(t *testing.T, db *sql.DB) (string, sql.NullString, int64) {
 	return rootPath, repo, agentID
 }
 
-// TestPutGlobalFolder (GCONF-01): a validated git dir persists as the root
+// TestPutGlobalFolder (GCONF-01): a plain directory persists as the root
 // with github_repo NULL, root_exists true, and updated_at bumped.
 func TestPutGlobalFolder(t *testing.T) {
 	srv, _ := newGlobalTestServer(t)
-	root := gitRepo(t)
+	root := t.TempDir()
+	t.Setenv("PATH", t.TempDir()) // Saving a local folder must work without Git installed.
 	_, before := doJSON(t, "GET", srv.URL+"/api/global", nil)
 	// updated_at has millisecond resolution — sleep past it so the bump is
 	// deterministic, not a same-millisecond race.
@@ -193,35 +194,38 @@ func TestPutGlobalFolder(t *testing.T) {
 	}
 }
 
-// TestPutGlobalFootguns (D-07/D-26/D-27): the home dir (every spelling),
-// /, ~/.kamacu itself and children, and a non-git dir are all rejected 400
-// with the singleton row byte-identical before/after each reject. The
-// footgun dirs are git-initialized so the D-07/D-27 branches themselves
-// fire (a plain dir would stop at validateRepoPath's git check).
+// Invalid and reserved folder paths must leave the singleton unchanged.
 func TestPutGlobalFootguns(t *testing.T) {
 	srv, db := newGlobalTestServer(t)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatalf("UserHomeDir: %v", err)
 	}
-	for _, d := range []string{
-		home,
-		filepath.Join(home, ".kamacu"),
-		filepath.Join(home, ".kamacu", "repos", "foo"),
-	} {
-		if out, err := exec.Command("git", "init", d).CombinedOutput(); err != nil {
-			t.Fatalf("git init %s: %v\n%s", d, err, out)
-		}
+	if err := os.MkdirAll(filepath.Join(home, ".kamacu", "repos", "foo"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	plain := t.TempDir() // exists, but not a git repo
-	cases := []struct{ name, path string }{
+	file := filepath.Join(home, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	type pathCase struct{ name, path string }
+	cases := []pathCase{
 		{"home tilde spelling", "~"},
 		{"home tilde-slash spelling", "~/"},
 		{"home absolute spelling", home},
 		{"filesystem root", "/"},
 		{"kamacu base", filepath.Join(home, ".kamacu")},
 		{"kamacu child", filepath.Join(home, ".kamacu", "repos", "foo")},
-		{"non-git dir", plain},
+		{"regular file", file},
+		{"missing folder", "~/missing"},
+		{"relative path", "relative"},
+	}
+	for _, target := range []string{home, "/", filepath.Join(home, ".kamacu", "repos", "foo")} {
+		link := filepath.Join(t.TempDir(), "alias")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		cases = append(cases, pathCase{"alias of " + target, link})
 	}
 	beforeRoot, beforeRepo, beforeAgent := readGlobalRow(t, db)
 	for _, tc := range cases {
