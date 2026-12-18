@@ -10,17 +10,18 @@ const stages = {
   todo: { Icon: CircleDashed, color: "text-slate-400", empty: "Planned tasks go here" },
   in_progress: { Icon: CircleDot, color: "text-sky-400", empty: "Move tasks here as you start work" },
   in_review: { Icon: GitPullRequest, color: "text-violet-400", empty: "Move changes here for review" },
-  done: { Icon: CircleCheck, color: "text-emerald-400", empty: "Completed tasks go here" },
+  done: { Icon: CircleCheck, color: "text-emerald-400", empty: "No tasks completed in this period. Search to find older tasks." },
 };
 
 interface ColumnProps {
   status: Status;
   tasks: Task[];
+  headerAction?: ReactNode;
   /** Optional content rendered above the cards. */
   topSlot?: ReactNode;
 }
 
-export function Column({ status, tasks, topSlot }: ColumnProps) {
+export function Column({ status, tasks, headerAction, topSlot }: ColumnProps) {
   const { Icon, color, empty } = stages[status];
   // Namespaced droppable id: empty columns accept drops and column ids never
   // collide with task ids.
@@ -39,6 +40,7 @@ export function Column({ status, tasks, topSlot }: ColumnProps) {
         <span className="rounded-md bg-muted px-1.5 text-xs leading-5 text-muted-foreground tabular-nums">
           {ordinary.length}
         </span>
+        {headerAction}
       </div>
       <SortableContext
         items={[...ordinary, ...recurrent, ...snoozed].map((t) => t.id)}

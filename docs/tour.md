@@ -10,7 +10,8 @@ Open a project in the left sidebar. Each card shows its task number and assigned
 
 ![Atlas Maps board with the active sessions bar expanded to show tasks across repositories](images/sessions.png)
 
-- **Find a task** by title, branch name or task ID in the search box. You can combine search and **Needs input**. Select **Clear filters** to get back to the full board and reorder cards.
+- **Find a task** by title, branch name or task ID in the search box. Search includes older Done tasks. You can combine search and **Needs input**. Select **Clear filters** to return to the board and reorder cards.
+- **Filter Done** by completion date. The column defaults to **Last week** (7 days). Choose **Last 24h** or **Last month** (30 days) in its header. Your browser remembers the choice for each project.
 - **Track progress** by dragging a card between columns. With the keyboard, focus a card and press **Enter** to open it. To move it, press **Space**, use the arrow keys, then press **Space** to drop or **Esc** to cancel. Press **N** to add work. Starting an agent on a To Do task moves it into progress.
 - **Set work aside** with **Snooze** on an In Progress or In Review task. Look under **Snoozed** in To Do until it returns. For repeated work, choose **⋯ → Make task recurrent**. Moving that task to Done creates its successor.
 - **Switch sessions** with the bottom bar. Expand the counts to see live agents across projects. Use **What’s pending?** to ask eligible agents for a progress update. This sends prompts and can resume conversations. [Read the selection rules](operations.md#session-checks-and-usage).

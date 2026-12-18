@@ -46,6 +46,7 @@ type Task struct {
 	Position      float64             `json:"position"`
 	CreatedAt     string              `json:"created_at"`
 	UpdatedAt     string              `json:"updated_at"`
+	DoneAt        *string             `json:"done_at"`
 	Branch        *string             `json:"branch"`
 	WorktreePath  *string             `json:"worktree_path"`
 	Adopted       bool                `json:"adopted"`
@@ -78,7 +79,7 @@ type taskHandlers struct {
 	tmuxClient tmux.Client
 }
 
-const taskColumns = `id, project_id, title, description, status, position, created_at, updated_at, branch, worktree_path, worktree_error, source, pr_number, pr_base_ref, issue_repo, issue_number, issue_url, recurrent, snoozed_until, snoozed_from, agent_id, model, workspace_agent_id, context_error, adopted_root IS NOT NULL`
+const taskColumns = `id, project_id, title, description, status, position, created_at, updated_at, done_at, branch, worktree_path, worktree_error, source, pr_number, pr_base_ref, issue_repo, issue_number, issue_url, recurrent, snoozed_until, snoozed_from, agent_id, model, workspace_agent_id, context_error, adopted_root IS NOT NULL`
 
 // Select the inherited agent in the INSERT so it reflects the configuration
 // at creation time. Projects with a pinned agent retain their existing behavior.
@@ -89,7 +90,7 @@ const newTaskWorkspaceAgent = `(SELECT w.agent_id FROM projects p
 func scanTask(row interface{ Scan(...any) error }, extraColumns ...any) (Task, error) {
 	var t Task
 	destinations := []any{
-		&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Position, &t.CreatedAt, &t.UpdatedAt,
+		&t.ID, &t.ProjectID, &t.Title, &t.Description, &t.Status, &t.Position, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt,
 		&t.Branch, &t.WorktreePath, &t.WorktreeError, &t.Source, &t.PRNumber, &t.PRBaseRef,
 		&t.IssueRepo, &t.IssueNumber, &t.IssueURL, &t.Recurrent, &t.SnoozedUntil, &t.SnoozedFrom,
 		&t.AgentID, &t.Model, &t.WorkspaceAgentID, &t.ContextError, &t.Adopted,

@@ -1141,6 +1141,9 @@ func TestMoveStampsDoneAt(t *testing.T) {
 	if !ok || got == "" {
 		t.Fatalf("done_at = %q ok=%v, want non-NULL ISO timestamp after move to done", got, ok)
 	}
+	if done := columnTasks(t, srv, pid, "done"); len(done) != 1 || done[0]["done_at"] != got {
+		t.Fatalf("board tasks = %v, want one task with done_at %q", done, got)
+	}
 }
 
 // TestMoveStampsEnteredStatusOnly (D-90): moving to in_progress stamps
