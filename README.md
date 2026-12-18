@@ -24,6 +24,8 @@ installer=$(mktemp) &&
 
 Open [127.0.0.1:7333](http://127.0.0.1:7333). Leave the server running while you work.
 
+When Kamacu offers a newer release, open **What’s new** to read the changes or select **Update** to install it. Kamacu restarts the server and refreshes the page automatically. [How updates work](docs/operations.md#in-app-updates)
+
 Prefer a [manual download, update or source build](docs/getting-started.md#installation-options)? An [agent-assisted install](docs/install.md) also covers starting Kamacu at login.
 
 ## Your first task

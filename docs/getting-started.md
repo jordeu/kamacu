@@ -164,7 +164,11 @@ The **Agent actions** menu is at the top right of the terminal. On a phone, look
 
 ## Update and troubleshoot
 
-Run the installer again for the same destination. The current source keeps new agents and plain shells running during [server restarts](operations.md#restart-with-live-sessions). If you are upgrading from a version that owns terminals inside the server, finish those sessions before the first restart. If you installed elsewhere, check `command -v kamacu` and use the [update guide](install.md) to avoid a second copy. Back up important work and your local state before upgrading. Keep `~/.kamacu` when replacing the binary.
+When a newer stable release is available, a notice at the top of the app shows the version and a preview of the changes. Open **What’s new** for the release notes. Select **Update** when you’re ready for this page to refresh.
+
+Kamacu downloads and verifies the release, replaces the binary and restarts the server. Your running agents and plain shells stay open. Once the new version is ready, the dialog shows **Done** and the same page reloads with the new web app. [How updates work](operations.md#in-app-updates)
+
+For older releases without the update notice, run the installer again for the same destination and [restart the server](operations.md#restart-with-live-sessions). Finish any terminals started by a version without session workers first. If you installed elsewhere, check `command -v kamacu` and use the [update guide](install.md) to avoid a second copy. Keep `~/.kamacu` when replacing the binary.
 
 | What you see | What to check |
 | --- | --- |

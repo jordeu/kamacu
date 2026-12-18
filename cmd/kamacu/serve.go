@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -40,6 +41,7 @@ import (
 	"kamacu/internal/store"
 	"kamacu/internal/telegram"
 	"kamacu/internal/tmux"
+	"kamacu/internal/update"
 	"kamacu/internal/worktree"
 	"kamacu/internal/ws"
 	"kamacu/web"
@@ -50,6 +52,7 @@ import (
 // a thin dispatcher; this Command is the explicit `kamacu serve` subcommand
 // (D-01..D-05).
 type serveCmd struct {
+	supervisor          *os.File
 	debug               bool
 	addr                string
 	db                  string
@@ -93,6 +96,17 @@ func (c *serveCmd) SetFlags(f *flag.FlagSet) {
 }
 
 func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subcommands.ExitStatus {
+	// Validate before the supervisor binds. Invalid addresses go through the
+	// normal startup diagnostics below, without opening a socket.
+	var bindErr error
+	if !c.insecureAllowRemote {
+		bindErr = ensureLoopback(c.addr)
+	}
+	if bindErr == nil && c.supervisor == nil && update.Enabled(version) && flag.Arg(0) == c.Name() {
+		return supervise(ctx, c.addr, flag.Args()[1:])
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	logDir, err := settings.ExpandHome("~/.kamacu")
 	if err != nil {
 		slog.Error("resolving log directory", "error", err)
@@ -104,21 +118,37 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 		return subcommands.ExitFailure
 	}
 	defer closeLogs()
-	slog.Info("server starting", "debug", c.debug, "log_dir", logDir)
+	slog.Info("server starting", "version", version, "debug", c.debug, "log_dir", logDir)
 
-	// D-21: localhost-only is enforced, not aspirational. The opt-in
-	// --insecure-allow-remote escape hatch bypasses the bind gate (and the
-	// hostCheck / WS Origin layers below); with the flag absent, behavior is
-	// byte-for-byte unchanged.
-	if !c.insecureAllowRemote {
-		if err := ensureLoopback(c.addr); err != nil {
-			slog.Error("refusing to start", "error", err)
-			return subcommands.ExitFailure
-		}
-	} else {
+	if bindErr != nil {
+		slog.Error("refusing to start", "error", bindErr)
+		return subcommands.ExitFailure
+	}
+	if c.insecureAllowRemote {
 		// SAFE BY DEFAULT is the headline invariant; this is the one loud,
 		// unmistakable line announcing the user opted out of it.
 		slog.Warn("SECURITY: kamacu is listening with NO authentication via --insecure-allow-remote — anyone who can reach this address gets a shell on this host", "addr", c.addr)
+	}
+
+	var listener net.Listener
+	if c.supervisor != nil {
+		listener, err = inheritedListener()
+		if err != nil {
+			slog.Error("inheriting server listener", "error", err)
+			return subcommands.ExitFailure
+		}
+		defer listener.Close()
+		if !c.insecureAllowRemote {
+			if err := ensureLoopback(listener.Addr().String()); err != nil {
+				slog.Error("refusing inherited listener", "error", err)
+				return subcommands.ExitFailure
+			}
+		}
+		// Local hooks and WebSocket origins need the OS-assigned port.
+		if host, port, _ := net.SplitHostPort(c.addr); port == "0" {
+			_, actualPort, _ := net.SplitHostPort(listener.Addr().String())
+			c.addr = net.JoinHostPort(host, actualPort)
+		}
 	}
 
 	if warning := checkGitVersion(ctx); warning != "" {
@@ -466,10 +496,19 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	// no worktrees exist for the global scope.
 	api.GlobalRoutes(mux, db, mgr, tmuxClient)
 	mux.Handle("GET /api/sessions/{id}/ws", ws.NewHandler(mgr, originPatterns, c.insecureAllowRemote, presenceTracker))
+	restart := make(chan struct{})
+	updates := update.New(version, func(replacement update.Replacement) error {
+		if err := json.NewEncoder(c.supervisor).Encode(replacement); err != nil {
+			return err
+		}
+		close(restart)
+		return nil
+	})
+	api.UpdateRoutes(ctx, mux, updates)
 	mux.HandleFunc("GET /api/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"ok"}`))
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "version": version})
 	})
 
 	// SPA fallback: serve the embedded Vite build; deep links get index.html,
@@ -511,14 +550,10 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	//      its row deleted (D-07), gated conservatively (dirty/unpushed/stash/
 	//      session) and NEVER forced (force=false, stopSessions=false, D-05).
 	//      ghSvc is the SAME *github.Service the PR routes use — no new construction.
-	// No graceful shutdown exists — process death stops it — so context.Background()
-	// is the correct process-lifetime scope. *session.Manager satisfies the
-	// reaper's SessionStopper; *github.Service satisfies its PRStateGetter via PRState.
 	go api.RunTaskSnoozer(ctx, db)
-	go reaper.NewWithPR(db, mgr, wtSvc, tmuxClient, ghSvc, folders).Run(context.Background())
+	go reaper.NewWithPR(db, mgr, wtSvc, tmuxClient, ghSvc, folders).Run(ctx)
 	slog.Info("session reaper started (Done-TTL + PR reconcile)")
 
-	slog.Info("kamacu listening", "url", "http://"+c.addr)
 	// hostCheck (DNS-rebinding defense) wraps the mux by default; the opt-in
 	// --insecure-allow-remote path serves the mux directly so non-loopback
 	// Host headers are accepted.
@@ -536,12 +571,14 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 		handler = guarded
 	}
 	handler = debugRequests(handler)
-	listener, err := net.Listen("tcp", c.addr)
-	if err != nil {
-		slog.Error("server stopped", "error", err)
-		return subcommands.ExitFailure
+	if listener == nil {
+		listener, err = net.Listen("tcp", c.addr)
+		if err != nil {
+			slog.Error("server stopped", "error", err)
+			return subcommands.ExitFailure
+		}
+		defer listener.Close()
 	}
-	defer listener.Close()
 	telegramService.Start()
 	defer telegramService.Close()
 	// Recovered actions use local HTTP tools. Bind the listener before their
@@ -550,11 +587,31 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	actionDone := make(chan struct{})
 	go func() { defer close(actionDone); notificationService.Run(actionCtx) }()
 	defer func() { cancelActions(); <-actionDone }()
-	if err := http.Serve(listener, handler); err != nil {
+	slog.Info("kamacu listening", "url", "http://"+listener.Addr().String())
+	if c.supervisor != nil {
+		if err := json.NewEncoder(c.supervisor).Encode(version); err != nil {
+			slog.Error("notifying supervisor", "error", err)
+			return subcommands.ExitFailure
+		}
+	}
+	server := &http.Server{Handler: handler, BaseContext: func(net.Listener) context.Context { return ctx }}
+	stopped := make(chan error, 1)
+	go func() { stopped <- server.Serve(listener) }()
+	select {
+	case err := <-stopped:
 		slog.Error("server stopped", "error", err)
 		return subcommands.ExitFailure
+	case <-restart:
+		slog.Info("restarting Kamacu for update")
+		cancel() // stop background work and long-lived event streams
+		drain, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if err := server.Shutdown(drain); err != nil {
+			slog.Warn("draining requests for update", "error", err)
+			_ = server.Close()
+		}
+		return subcommands.ExitSuccess
 	}
-	return subcommands.ExitSuccess
 }
 
 func inboxSessionLookup(mgr *session.Manager) inbox.Lookup {

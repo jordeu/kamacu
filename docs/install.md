@@ -1,6 +1,8 @@
 # Installing the Kamacu app
 
 For a manual installation or a first task, follow the [quick start](getting-started.md).
+If Kamacu already shows an update notice, select **What’s new** to read the
+changes or **Update** to [install and restart automatically](operations.md#in-app-updates).
 
 This guide is for a coding agent installing or updating Kamacu. Follow the
 steps in order, run the checks yourself and report the results. Substitute

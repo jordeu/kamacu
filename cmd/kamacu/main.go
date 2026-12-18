@@ -29,8 +29,13 @@ func main() {
 		}
 		return
 	}
+	serve := &serveCmd{}
+	if len(os.Args) > 1 && os.Args[1] == "__serve" {
+		os.Args[1] = "serve"
+		serve.supervisor = supervisorSocket()
+	}
 	subcommands.Register(subcommands.HelpCommand(), "")
-	subcommands.Register(&serveCmd{}, "")
+	subcommands.Register(serve, "")
 	subcommands.Register(mcpCmd{}, "")
 	subcommands.Register(integrationCmd{}, "")
 
