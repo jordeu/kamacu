@@ -48,6 +48,7 @@ async function run() {
 [ -t 0 ] || exit 0
 stty -echo
 echo "$$" >> "$HOME/launches"
+printf '%s' "$PWD" > "$HOME/agent-folder"
 printf '%s' "$KAMACU_HOOK_TOKEN" > "$HOME/credential"
 printf '❯ '
 IFS= read -rt 60 first || exit 1
@@ -239,9 +240,68 @@ while IFS= read -rt 60 more; do echo "$more" >> "$HOME/received"; done
     }
     assert.equal((await read("sessions/" + agent.id)).status, "exited");
     assert.equal((await fetch(base + "/api/presence", { headers })).status, 401);
+
+    // Start from scratch without a checkout, including after switching
+    // away from a partially filled local path.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await button("Add project").click();
+    const add = page.getByRole("dialog", { name: "Add project" });
+    await add.getByLabel("Repository path").fill(repo);
+    const scratch = add.getByRole("radio", { name: "From scratch" });
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("ArrowRight");
+    assert.ok(await scratch.isChecked());
+    assert.ok(await scratch.evaluate((radio) => document.activeElement === radio));
+    await page.keyboard.press("ArrowLeft");
+    assert.equal(await add.getByLabel("Repository path").inputValue(), repo);
+    await scratch.check();
+    assert.equal(await add.getByLabel("Repository path").count(), 0);
+    const name = add.getByLabel("Name", { exact: true });
+    assert.ok(await name.evaluate((input) => document.activeElement === input));
+    assert.equal(await name.inputValue(), "");
+    await name.fill("   ");
+    const create = add.getByRole("button", { name: "Add project" });
+    assert.ok(await create.isDisabled());
+    await name.fill("  My prototype  ");
+    const [request] = await Promise.all([
+      page.waitForRequest((r) => r.url().endsWith("/api/projects") && r.method() === "POST"),
+      create.click(),
+    ]);
+    assert.equal(request.postDataJSON().repo_path, undefined);
+    assert.equal(request.postDataJSON().repo, undefined);
+    await button("Create your first task").click();
+    const project = (await read("projects")).find((p) => p.name === "My prototype");
+    assert.equal(path.dirname(project.repo_path), path.join(home, ".kamacu", "projects"));
+    assert.ok(!existsSync(path.join(project.repo_path, ".git")));
+    await page.getByPlaceholder("Task title").fill("Sketch the idea");
+    await button("Create & Start").click();
+    await page.getByText("Shared folder", { exact: true }).waitFor();
+    await button("Agent actions").waitFor();
+    const agentFolder = () => readFileSync(path.join(home, "agent-folder"), "utf8");
+    for (let i = 0; i < 50 && agentFolder() !== project.repo_path; i++) await delay(100);
+    assert.equal(agentFolder(), project.repo_path);
+    assert.ok(await page.getByRole("tab", { name: "Diff" }).isDisabled());
+    assert.ok(await button("New bash session").isEnabled());
+
+    // A server restart should recover the original terminal even though the
+    // task has no worktree and another task can use this same directory.
+    const [sketch] = await read("projects/" + project.id + "/tasks");
+    const sessionsURL = "sessions?task_id=" + sketch.id;
+    const [before] = await read(sessionsURL);
+    const sketchURL = page.url();
+    await page.goto("about:blank");
+    await stop("SIGKILL");
+    await start();
+    const [after] = await read(sessionsURL);
+    assert.equal(after.id, before.id);
+    assert.equal(after.status, "running");
+    await page.goto(sketchURL);
+    await button("Agent actions").waitFor();
+    await button("Copy path to project folder").waitFor();
+    assert.equal(await button("Create worktree").count(), 0);
     assert.deepEqual(errors, []);
     console.log(
-      "First run, draft recovery, save only, mobile status changes, worktree retention, live agent recovery after a crash and one-time prompt delivery passed.",
+      "First run, draft recovery, save only, mobile status changes, worktree retention, live agent recovery, prompt delivery and projects from scratch passed.",
     );
   } finally {
     await browser?.close();

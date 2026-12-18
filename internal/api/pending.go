@@ -108,7 +108,7 @@ type pendingCandidate struct {
 // index shared across all cards. No per-card subprocesses or frontend fan-out.
 func (h *sessionHandlers) pendingCandidates(f pendingFilter, taskID int64) ([]pendingCandidate, error) {
 	piRoot, _ := pi.SessionRoot(h.db)
-	rows, err := h.db.Query(`SELECT t.id, t.project_id, t.title, p.name, t.status, t.worktree_path, a.engine, COALESCE(t.pi_import_file,''),
+	rows, err := h.db.Query(`SELECT t.id, t.project_id, t.title, p.name, t.status, t.working_dir, a.engine, COALESCE(t.pi_import_file,''),
  CASE a.engine WHEN 'claude' THEN COALESCE(t.claude_session_id,'') WHEN 'codex' THEN COALESCE(t.codex_session_id,'') WHEN 'opencode' THEN COALESCE(t.opencode_session_id,'') WHEN 'pi' THEN COALESCE(t.pi_session_id,'') ELSE '' END,
  EXISTS(SELECT 1 FROM inbox_questions q WHERE q.task_id=t.id AND q.publishing=0 AND q.status='pending')
  FROM tasks t JOIN projects p ON p.id=t.project_id JOIN task_agents ta ON ta.task_id=t.id JOIN agents a ON a.id=ta.agent_id

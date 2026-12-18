@@ -221,7 +221,7 @@ func TestBundledNewTaskUpgradePreservesCustomizations(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(dir, "SKILL.md")
-	for _, version := range []string{"v1", "v2", "v3", "v4"} {
+	for _, version := range []string{"v1", "v2", "v3", "v4", "v5"} {
 		t.Run(version, func(t *testing.T) {
 			previous, err := os.ReadFile("testdata/new-task-" + version + ".md")
 			if err != nil {

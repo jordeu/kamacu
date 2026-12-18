@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,6 +93,7 @@ type SpawnOpts struct {
 	PiSessionID     string
 	ProjectID       int64
 	Cwd             string // "" -> user home (preserves Phase 2 /terminal dev behavior)
+	ProjectFolder   bool   // cwd is a project's shared folder, which may have no Git repository
 	TaskID          int64  // 0 -> unscoped dev session, label "bash #N" (global counter)
 	Kind            Kind   // zero value = KindBash (full Phase 2/3 backward compatibility)
 	ResumeSessionID string // agent-only: spawn `claude --resume <id>` instead of minting a new --session-id (RCVR-02, D-55)
@@ -191,7 +193,7 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve home dir: %w", err)
 	}
-	// Agents always run in a task worktree — fail before any PTY work.
+	// Agents require a working directory before any PTY work.
 	if kind == KindAgent && opts.Cwd == "" {
 		return nil, fmt.Errorf("agent sessions require a working directory")
 	}
@@ -423,6 +425,18 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 			"LANG=" + os.Getenv("LANG"),
 			"USER=" + os.Getenv("USER"),
 			"SHELL=" + shell,
+		}
+	}
+
+	// An empty project can sit under a Git-managed home directory. Stop Git's
+	// repository search above the project while still allowing git init here.
+	if opts.ProjectFolder {
+		ceiling := "GIT_CEILING_DIRECTORIES=" + filepath.Dir(dir)
+		if opts.TmuxName != "" {
+			// A running tmux server has its own environment.
+			cmd.Args = append(cmd.Args, "-e", ceiling)
+		} else {
+			cmd.Env = append(cmd.Env, ceiling)
 		}
 	}
 

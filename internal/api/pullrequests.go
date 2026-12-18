@@ -276,7 +276,8 @@ func PullRequestRoutes(mux *http.ServeMux, db *sql.DB, svc *github.Service, wtSv
 		// GATE 2: project not linked / unknown -> 409, never spawn gh.
 		var repo sql.NullString
 		var repoPath string
-		qerr := db.QueryRow(`SELECT github_repo, repo_path FROM projects WHERE id = ?`, pid).Scan(&repo, &repoPath)
+		var fromScratch bool
+		qerr := db.QueryRow(`SELECT github_repo, repo_path, from_scratch FROM projects WHERE id = ?`, pid).Scan(&repo, &repoPath, &fromScratch)
 		if errors.Is(qerr, sql.ErrNoRows) {
 			writeError(w, http.StatusConflict, "project is not linked to a GitHub repo")
 			return
@@ -288,6 +289,12 @@ func PullRequestRoutes(mux *http.ServeMux, db *sql.DB, svc *github.Service, wtSv
 		if !repo.Valid || strings.TrimSpace(repo.String) == "" {
 			writeError(w, http.StatusConflict, "project is not linked to a GitHub repo")
 			return
+		}
+		if fromScratch {
+			if ready, _ := projectHasCommit(r.Context(), repoPath); !ready {
+				writeError(w, http.StatusConflict, "the project folder needs a Git commit before you can open a review")
+				return
+			}
 		}
 		ghRepo := repo.String
 
@@ -506,12 +513,4 @@ func writeReview(w http.ResponseWriter, t Task, d github.PRDetail) {
 		"task": t,
 		"pr":   prWireFrom(d),
 	})
-}
-
-// recordWorktreeError stamps a provisioning failure on the task (D-25 Retry
-// path) without failing the surrounding handler on the UPDATE itself.
-func recordWorktreeError(db *sql.DB, taskID int64, cause error) {
-	if _, err := db.Exec(`UPDATE tasks SET worktree_error = ? WHERE id = ?`, cause.Error(), taskID); err != nil {
-		slog.Error("recording PR worktree error on task", "task", taskID, "error", err)
-	}
 }

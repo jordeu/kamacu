@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [Visual tour](tour.md) · [Settings](settings.md)
 
-You’ll use a local Git repository, start one coding agent, and check its work. A GitHub account is optional.
+You’ll start a project, run a coding agent, and check its work. You can start with just a project name. A GitHub account is optional.
 
 ## Installation options
 
@@ -70,7 +70,7 @@ Check the version printed above. If you [built from source](operations.md#develo
 
 ### First launch
 
-On a fresh install, **Welcome to Kamacu** opens a two-step setup wizard. You can choose **Skip setup** and add a repository by hand, or bring your existing conversations onto the board.
+On a fresh install, **Welcome to Kamacu** opens a two-step setup wizard. Choose **Skip setup** to [start from scratch](#start-a-project-from-scratch) or [add a repository](#add-a-repository). You can also bring your existing conversations onto the board.
 
 1. **Choose a default coding agent.** Kamacu looks for Claude Code, Codex, OpenCode and Pi on the server’s PATH and checks their local history. **Last used** shows the last activity found, even for an older session. **History** defaults to seven days. Kamacu suggests the installed agent with the most conversations in the selected period.
 
@@ -126,6 +126,14 @@ Choose a provider you trust with the text shown in your terminal, including any 
 
 ![Global monitoring model set to the saved Codex profile](images/monitoring.png)
 
+## Start a project from scratch
+
+Select **Add project → From scratch**, enter a name and choose **Add project**. Kamacu creates a new, empty folder under `~/.kamacu/projects/` on the computer running the server. You can find its full path in **Project settings** or use **Copy path** beside **Shared folder** in a task.
+
+**Tasks share files in this folder.** Agents and shells see each other’s edits immediately. Avoid having two agents edit the same file at once. Completing a task or deleting the project leaves your files on disk.
+
+To use Git later, run `git init` in the project folder and commit the files you want new tasks to see. After the first commit, new tasks get separate Git worktrees and a **Diff** tab. Earlier tasks continue in the shared folder.
+
 ## Add a repository
 
 Find the full path by running this command inside your checkout.
@@ -134,7 +142,7 @@ Find the full path by running this command inside your checkout.
 git rev-parse --show-toplevel
 ```
 
-Choose **Add project**, paste the path into **Repository path** and check the suggested name. If GitHub integration is on, choose **Local folder** first. Use a path on the computer running Kamacu. Under **Coding agent**, choose the CLI you signed in to or follow the workspace default. Select **Add project** to open its board.
+Choose **Add project → Local folder**, paste the path into **Repository path** and check the suggested name. Use a path on the computer running Kamacu. Under **Coding agent**, choose the CLI you signed in to or follow the workspace default. Select **Add project** to open its board.
 
 ![Adding a local checkout with the display name Atlas Maps](images/project.png)
 
@@ -144,7 +152,7 @@ To clone a repository instead, sign in with `gh auth login`, enable [GitHub inte
 
 ## Start a task and verify it
 
-Press **N** on the board or click **New task**. Give it a title such as “Document how to run tests”. Try this as the description.
+Press **N** on the board or click **New task**. In an empty project, try “Draft a README” and describe what you want to build. In an existing repository, try “Document how to run tests” with this description.
 
 > Add a “Running tests” section to the README. Check the command against the project’s build files. Show me the diff and leave the changes uncommitted.
 
@@ -153,8 +161,8 @@ Press **N** on the board or click **New task**. Give it a title such as “Docum
 1. Select an installed **Agent**. **Agent default** lets the CLI pick its model. This choice is independent of monitoring.
 2. To use your description as the first prompt, check **Send description on Create & Start**. It starts unchecked and resets if you change the agent or model. **Create task** always saves the task for later. **Create & Start** opens the agent terminal. Pressing Enter in the title field also starts the agent when setup is complete.
 3. If you checked the box, watch for the delivery status. Kamacu waits for an empty prompt and attempts to send the description once. If delivery is unconfirmed, check the terminal before sending it again. For a manual start, type your prompt or choose **Agent actions → Send description** to submit the saved text immediately.
-4. Open **Diff** and read the changed lines. Use **+** for a shell in the task’s worktree, then run `git status --short` to confirm which files changed. Use **Copy path** beside the branch to open the same folder in your editor.
-5. Commit or otherwise preserve changes you want to keep. Use the status menu under the task title or drag the card to **Done** on the board. **Keep worktree** defers removal until [automatic cleanup](settings.md#cleanup).
+4. Use **+** for a shell in the task’s folder or **Copy path** to open it in your editor. For a Git worktree, open **Diff** to read the changed lines and run `git status --short` to confirm which files changed.
+5. Commit or otherwise preserve changes you want to keep. Use the status menu under the task title or drag the card to **Done** on the board. For Git tasks, **Keep worktree** defers removal until [automatic cleanup](settings.md#cleanup).
 
 The **Agent actions** menu is at the top right of the terminal. On a phone, look for **⋯**. On [release 1.15.0](#release-1150), use **⋯ → Insert description** and press **Enter** after reviewing the text.
 

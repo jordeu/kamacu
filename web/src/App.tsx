@@ -78,16 +78,16 @@ function RedirectToWorkspaceProject() {
           {projects?.length ? "Add a project to this workspace" : "Welcome to Kamacu"}
         </h1>
         <p className="mt-3 text-base leading-relaxed text-muted-foreground">
-          Run coding agents side by side. Each project gets a board, and each task can run in its own Git
-          worktree.
+          Run coding agents side by side. Each project gets a board. In Git projects, each task gets
+          its own worktree.
         </p>
         <ol className="my-7 divide-y rounded-xl border bg-card/60 px-5">
           {(
             [
               [
                 FolderGit2,
-                "Add a repository",
-                "Use a local Git checkout. Commit the files your agent will need.",
+                "Add a project",
+                "Start from scratch with just a name or use an existing Git repository.",
               ],
               [
                 GitBranch,
@@ -97,7 +97,7 @@ function RedirectToWorkspaceProject() {
               [
                 ListChecks,
                 "Review the result",
-                "Answer questions in the Inbox and inspect the changes in Diff.",
+                "Answer questions in the Inbox and review the files your agent changed.",
               ],
             ] as const
           ).map(([Icon, title, detail]) => (

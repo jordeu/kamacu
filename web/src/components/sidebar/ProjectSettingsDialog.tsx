@@ -6,6 +6,7 @@ import { useProjectGithubOrigin } from "@/api/queries";
 import { useSettings } from "@/api/settings";
 import { useAgents } from "@/api/queries";
 import type { Project } from "@/api/types";
+import { CopyPath } from "@/components/CopyPath";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -181,6 +182,21 @@ export function ProjectSettingsDialog({
           <div className="flex justify-center">
             <ProjectAvatar size="rail" letters={letters} color={color} />
           </div>
+
+          {project.from_scratch && (
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium">Project folder</span>
+                <CopyPath path={project.repo_path} target="project folder" />
+              </div>
+              <code className="select-all break-all rounded-md bg-muted px-2 py-1.5 text-xs">
+                {project.repo_path}
+              </code>
+              <p className="text-xs text-muted-foreground">
+                After the first Git commit here, new tasks use separate worktrees.
+              </p>
+            </div>
+          )}
 
           <div className="flex flex-col gap-2">
             <Label

@@ -44,9 +44,9 @@ to step 6 with its task ID.
    `[]` only when the user’s choices leave no context.
 5. Call `create_task` with `project_id`, `title` and `description`, including
    `context` only as directed in step 4. Report the task ID, title, project,
-   `worktree_path` or `worktree_error`, and any `context_error`. If creation
-   is uncertain, check the board before retrying. Stop here unless the user
-   asks to start work.
+   and any `context_error`. Report the shared `project_folder` when present,
+   otherwise report `worktree_path` or `worktree_error`. If creation is uncertain,
+   check the board before retrying. Stop here unless the user asks to start work.
 6. Only when asked to start work, call `start_task_agent` once with
    `task_id` and `send_description: true`. If the description is blank,
    ask for it. Claim delivery only for `prompt_delivery: delivered`.

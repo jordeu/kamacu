@@ -17,10 +17,8 @@ import (
 //   - list_projects (MCPPROJ-01, Plan 01): GET /api/projects with optional
 //     ?workspace_id=N.
 //   - get_project (MCPPROJ-02, Plan 03): GET /api/projects/{id}.
-//   - create_project (MCPPROJ-03, Plan 03, D-04 two-arg fork): POST /api/projects
-//     with {name, repo_path, repo, workspace_id?} sent as-is — Kamacu's
-//     create handler dispatches on `repo != ""` (managed checkout) vs folder
-//     path; the bridge does ZERO type detection.
+//   - create_project: POST /api/projects with {name, repo_path, repo, workspace_id?}.
+//     The server chooses between a new folder, local checkout, and managed clone.
 //   - update_project (MCPPROJ-04, Plan 03, D-03 partial-PATCH): PATCH
 //     /api/projects/{id} with the supplied fields only. D-03 EXCLUDES
 //     workspace_id and agent_id from the InputSchema and from the args struct
@@ -93,17 +91,17 @@ func registerProjectTools(s *mcp.Server, b *bridge) {
 		},
 	)
 
-	// 3. create_project (MCPPROJ-03, D-04 two-arg fork).
+	// 3. create_project.
 	s.AddTool(
 		&mcp.Tool{
 			Name:        "create_project",
-			Description: "Create a new Kamacu project. Two creation modes share this tool (Kamacu's fork dispatches on whether `repo` is non-empty): supply `repo_path` (absolute path to a local git checkout) for a folder project Kamacu never touches on delete; OR supply `repo` (GitHub owner/name) for a managed checkout Kamacu gh-validates, clones into ~/.kamacu/repos/<owner>/<name>, and gated-removes on delete. Returns the raw JSON object from POST /api/projects (201 on success). Clone failures (auth/network/bad repo) surface inline without leaving a half-created project.",
+			Description: "Create a Kamacu project. Supply only a name to start from scratch in a new empty folder under ~/.kamacu/projects/. Tasks share the folder until the first Git commit, then new tasks use worktrees. To use an existing Git checkout, include repo_path. To clone a managed GitHub repository, include repo. Deleting a project keeps new and existing local folders. Returns the project with its absolute repo_path.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"name": map[string]any{
 						"type":        "string",
-						"description": "Project name. When omitted on the folder path, Kamacu defaults to filepath.Base(repo_path); on the managed path, defaults to the repo name.",
+						"description": "Project name. Omit both repo_path and repo to start from scratch.",
 					},
 					"repo_path": map[string]any{
 						"type":        "string",
@@ -242,14 +240,8 @@ func (b *bridge) getProject(ctx context.Context, req *mcp.CallToolRequest) (*mcp
 	return b.call(ctx, http.MethodGet, fmt.Sprintf("/api/projects/%d", args.ProjectID), nil)
 }
 
-// createProject is the body of the create_project tool handler (MCPPROJ-03,
-// D-04 two-arg fork). It POSTs {name, repo_path, repo, workspace_id?} to
-// /api/projects. ALL four fields are sent as-is — Kamacu's create handler
-// dispatches on `strings.TrimSpace(req.Repo) != ""` (managed checkout via gh
-// clone) vs the folder path (validateRepoPath + INSERT). The bridge does ZERO
-// type detection (D-04): no `if args.Repo != ""` branch, no validation of
-// repo_path syntax, no canonicalization of the repo ref. Kamacu is the
-// validator (invalid path → 400; clone failure → 400/500 with no row created).
+// createProject forwards both source fields as-is. The server validates them
+// and allocates an empty project folder when both are blank.
 //
 // WorkspaceID is a *int64 so omitted = nil (Kamacu falls back to the default
 // Personal workspace); when supplied it is included in the body so Kamacu
@@ -269,10 +261,6 @@ func (b *bridge) createProject(ctx context.Context, req *mcp.CallToolRequest) (*
 	if err := json.Unmarshal(req.Params.Arguments, &args); err != nil {
 		return nil, fmt.Errorf("create_project: invalid arguments: %w", err)
 	}
-	// D-04: send all four fields as-is. Kamacu's create handler dispatches on
-	// whether `repo` is non-empty; the bridge does not branch. workspace_id is
-	// the lone optional — only included when supplied (matches Kamacu's *int64
-	// decode where omitted = default fallback).
 	body := map[string]any{
 		"name":      args.Name,
 		"repo_path": args.RepoPath,
