@@ -2,6 +2,9 @@ package api
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"kamacu/internal/github"
@@ -31,5 +34,31 @@ func TestGithubStatus(t *testing.T) {
 	}
 	if want := github.Available(); avail != want {
 		t.Errorf("gh_available = %v, want %v (github.Available())", avail, want)
+	}
+}
+
+func TestGithubStatusExplicitCheck(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	dir := t.TempDir()
+	const script = `#!/bin/sh
+case "$*" in
+ "--version") echo "gh version 2.1.0" ;;
+ "api --help") echo "--paginate" ;;
+ *) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	endpoint := srv.URL + "/api/github/status"
+	_, basic := doJSON(t, http.MethodGet, endpoint, nil)
+	if basic["gh_available"] != true || len(basic) != 1 {
+		t.Fatalf("basic status: %v", basic)
+	}
+	status, body := doJSON(t, http.MethodGet, endpoint+"?check=1", nil)
+	warning, _ := body["warning"].(string)
+	if status != 200 || body["gh_available"] != true || body["version"] != "2.1.0" || !strings.Contains(warning, "Upgrade GitHub CLI") {
+		t.Fatalf("checked status: %d %v", status, body)
 	}
 }

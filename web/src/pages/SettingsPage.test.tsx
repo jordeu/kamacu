@@ -4,11 +4,15 @@ import { describe, expect, it, vi } from "vitest";
 import SettingsPage from "./SettingsPage";
 
 vi.mock("@/components/settings/TelegramSection", () => ({ TelegramSection: () => <div>Telegram inbox</div> }));
+const github = vi.hoisted(() => ({
+  enabled: "off",
+  status: vi.fn(() => ({ data: { gh_available: true, version: "", warning: "" } })),
+}));
 vi.mock("@/api/settings", () => ({
-  useSettings: () => ({ data: { github_integration: { value: "off" } } }),
+  useSettings: () => ({ data: { github_integration: { value: github.enabled } } }),
   useSaveSetting: () => ({}),
 }));
-vi.mock("@/api/queries", () => ({ useGithubStatus: () => ({ data: { gh_available: true } }) }));
+vi.mock("@/api/queries", () => ({ useGithubStatus: github.status }));
 vi.mock("@/components/settings/SettingsField", () => ({ SettingsField: ({ label }: { label: string }) => <div>{label}</div> }));
 vi.mock("@/components/settings/AgentsSection", () => ({ AgentsSection: () => <div>Agent controls</div> }));
 vi.mock("@/components/settings/AgentIntegrations", () => ({ AgentIntegrations: () => <div>Integration controls</div> }));
@@ -87,4 +91,19 @@ describe("settings categories", () => {
   it("falls back to workspace for an unknown category", () => {
     expect(panel(render("?section=missing"), "workspace")).toContain('data-state="active"');
   });
+});
+
+it("requests a fresh check when GitHub is enabled and displays its warning", () => {
+  render("?section=github");
+  expect(github.status).toHaveBeenLastCalledWith(true, false);
+  github.enabled = "on";
+  github.status.mockReturnValueOnce({
+    data: { gh_available: true, version: "2.1.0", warning: "Upgrade GitHub CLI" },
+  });
+  const html = render("?section=github");
+  github.enabled = "off";
+  expect(github.status).toHaveBeenLastCalledWith(true, true);
+  expect(html).toContain("GitHub CLI 2.1.0");
+  expect(html).toContain("Upgrade GitHub CLI");
+  expect(html).toContain("Check again");
 });

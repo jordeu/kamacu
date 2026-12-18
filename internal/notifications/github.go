@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"kamacu/internal/github"
 	"kamacu/internal/store"
 	"net/http"
 	"net/url"
@@ -75,6 +76,8 @@ var (
 func githubCLIError(err error, stderr string) error {
 	msg := strings.ToLower(stderr)
 	switch {
+	case github.UnsupportedCLI(stderr):
+		return errors.New(github.UpgradeAdvice)
 	case errors.Is(err, exec.ErrNotFound):
 		return errors.New("GitHub CLI (gh) was not found on Kamacu’s PATH.")
 	case strings.Contains(msg, "gh auth login"), strings.Contains(msg, "not logged"):

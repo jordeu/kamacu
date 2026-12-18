@@ -50,8 +50,8 @@ const WORKTREE_HELP = `New task worktrees are created under this directory. Exis
 const SHELL_HELP = `Used when opening a new bash tab.`;
 const BRANCH_HELP = `Combine {slug}, {id} and {title} to name new branches. For example, task/fix-login-42.`;
 const DONE_TTL_HELP = `Stop idle sessions for completed tasks after a duration like 24h or 90m. Enter never to keep sessions open. This leaves worktrees in place.`;
-const GITHUB_INTEGRATION_HELP = `Run gh auth login on the Kamacu host to clone repositories, import issues and review pull requests.`;
-const GITHUB_GH_MISSING_HELP = `Install the GitHub CLI (gh), sign in with gh auth login and restart Kamacu to enable GitHub features.`;
+const GITHUB_INTEGRATION_HELP = `Kamacu uses the GitHub CLI on its host to clone repositories, import issues and review pull requests.`;
+const GITHUB_GH_MISSING_HELP = `Install the GitHub CLI (gh) on the Kamacu host and sign in with gh auth login. Then check again.`;
 const PR_REVIEW_SEED_HELP = `Choose Agent actions → Send review prompt in the terminal to send this text. Use <n> for the PR number and <title> for the PR title. Leave blank to hide the action.`;
 
 /**
@@ -63,17 +63,16 @@ const PR_REVIEW_SEED_HELP = `Choose Agent actions → Send review prompt in the 
  * canonical error renders under the row. This section stays available in the
  * GitHub tab even when integration is off, so users can enable it again.
  *
- * The toggle is gh-aware: it reads useGithubStatus() (GET /api/github/status).
- * When gh is unavailable on the host, the EFFECTIVE checked state is forced off
- * (never shown on, even if a stale stored row says "on"), and an enable attempt
- * is blocked — instead of flipping on, it surfaces install-gh guidance. A
- * still-loading or errored status query is treated as "not available" so the
- * toggle never falsely shows on before availability is known.
+ * Selecting the enabled query starts a fresh CLI check after saving.
  */
-function GithubSection({ enabled, settings }: { enabled: boolean; settings: Settings }) {
+function GithubSection({ active, enabled, settings }: { active: boolean; enabled: boolean; settings: Settings }) {
   const save = useSaveSetting("github_integration");
   const [error, setError] = useState<string | null>(null);
-  const { data: ghStatus } = useGithubStatus();
+  const status = useGithubStatus(active, enabled);
+  const ghStatus = status.data;
+  const warning = status.isError
+    ? "Couldn’t check GitHub CLI. Try again."
+    : ghStatus?.gh_available === false ? GITHUB_GH_MISSING_HELP : ghStatus?.warning;
   const ghAvailable = ghStatus?.gh_available === true;
   const effectiveEnabled = enabled && ghAvailable;
 
@@ -83,14 +82,10 @@ function GithubSection({ enabled, settings }: { enabled: boolean; settings: Sett
       <div className="flex items-center gap-2">
         <Switch
           id="github-integration"
-          disabled={save.isPending}
+          disabled={save.isPending || !ghAvailable}
           aria-label={`GitHub integration`}
           checked={effectiveEnabled}
           onCheckedChange={(checked) => {
-            if (checked && !ghAvailable) {
-              setError(GITHUB_GH_MISSING_HELP);
-              return;
-            }
             save.mutate(checked ? "on" : "off", {
               onSuccess: () => setError(null),
               onError: () => setError(`Couldn't save. Try again.`),
@@ -101,13 +96,23 @@ function GithubSection({ enabled, settings }: { enabled: boolean; settings: Sett
           {`GitHub integration`}
         </Label>
       </div>
-      {error !== null ? (
-        <p className="text-xs text-destructive">{error}</p>
-      ) : (
-        <p className="text-xs text-muted-foreground">
-          {ghAvailable ? GITHUB_INTEGRATION_HELP : GITHUB_GH_MISSING_HELP}
-        </p>
-      )}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      <div className="flex items-start gap-3 text-xs">
+        <div className="flex-1 space-y-1">
+          <p className="text-muted-foreground">{GITHUB_INTEGRATION_HELP}</p>
+          {status.isFetching ? (
+            <p role="status">Checking GitHub CLI…</p>
+          ) : (
+            <>
+              {ghStatus?.version && <p>GitHub CLI {ghStatus.version}</p>}
+              {warning && <p role="alert" className="text-amber-500">{warning}</p>}
+            </>
+          )}
+        </div>
+        <Button size="sm" variant="outline" disabled={status.isFetching || save.isPending} onClick={() => void status.refetch()}>
+          Check again
+        </Button>
+      </div>
       {/* PR review prompt (12-07 fix #7): the configurable seed bound to
           pr_review_seed. Lives in the section the toggle controls, so it only
           shows while integration is enabled. Default-prefilled from the stored
@@ -338,6 +343,7 @@ export default function SettingsPage() {
                   {SETTINGS_GROUPS.find((group) => group.id === "github")?.description}
                 </p>
                 <GithubSection
+                  active={activeGroup === "github"}
                   enabled={settings.github_integration?.value === "on"}
                   settings={settings}
                 />

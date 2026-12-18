@@ -65,6 +65,12 @@ export function useProjectGithubOrigin(projectId: number, enabled: boolean) {
   });
 }
 
+interface GithubStatus {
+  gh_available: boolean;
+  version?: string;
+  warning?: string;
+}
+
 /**
  * Whether the host has the `gh` CLI installed (GET /api/github/status, always
  * 200). Gates the GitHub integration toggle's default/enable behavior so the
@@ -72,10 +78,19 @@ export function useProjectGithubOrigin(projectId: number, enabled: boolean) {
  * (GHSET-01/GHSET-03). Call-time on the server, so install/uninstall is picked
  * up on the next fetch with no restart.
  */
-export function useGithubStatus() {
-  return useQuery({
-    queryKey: ["github-status"],
-    queryFn: () => get<{ gh_available: boolean }>("/api/github/status"),
+export function useGithubStatus(active: boolean, check: boolean) {
+  return useQuery<GithubStatus>({
+    queryKey: ["github-status", check],
+    placeholderData: (previous) => previous ? { gh_available: previous.gh_available } : undefined,
+    enabled: active,
+    retry: false,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+    queryFn: ({ signal }) =>
+      get<GithubStatus>(
+        check ? "/api/github/status?check=1" : "/api/github/status",
+        { signal },
+      ),
   });
 }
 

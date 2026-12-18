@@ -337,6 +337,8 @@ func TestClassifyGhListError(t *testing.T) {
 		stderr string
 		want   string
 	}{
+		{"unsupported flag", plainErr, "unknown flag: --slurp", "gh_outdated"},
+		{"unsupported field", plainErr, "Unknown JSON field: headRefOid", "gh_outdated"},
 		// auth_required paths
 		{"exit code 4 alone", exitErrOf(t, 4), "", "auth_required"},
 		{"exit code 4 with stderr", exitErrOf(t, 4), "could not authenticate: forbidden", "auth_required"},

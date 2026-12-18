@@ -1,3 +1,4 @@
+import { githubUpgradeHelp } from "@/lib/github";
 import { useState } from "react";
 import {
   ChevronDown,
@@ -17,6 +18,15 @@ import {
 } from "@/api/pullRequests";
 import { ReviewPRPicker } from "./ReviewPRPicker";
 import { PRCard } from "./PRCard";
+
+const reviewProblems = {
+  no_gh: "GitHub CLI not found. Install gh on the Kamacu host.",
+  gh_outdated: githubUpgradeHelp,
+  auth_required: "GitHub not connected. Run gh auth login on the Kamacu host.",
+  error: "Couldn’t load reviews. Check repository access, connectivity and gh auth status. Verify the CLI in Settings → GitHub.",
+  ok: null,
+  disabled: null,
+};
 
 /**
  * The Review column — a self-gating, collapsible sibling of the status columns,
@@ -67,7 +77,10 @@ function ReviewColumnInner({ projectId }: { projectId: number }) {
     });
 
   // --- Data — poll (60s, visibility-paused) + manual refresh (GHCOL-04). ---
-  const { data } = usePullRequests(projectId);
+  const { data, isError } = usePullRequests(projectId);
+  const problem = isError
+    ? "Kamacu couldn’t refresh reviews. Check your connection and try again."
+    : data && reviewProblems[data.state];
   const refresh = useRefreshPullRequests(projectId);
   const [visibility, setVisibility] = useState("visible");
   const matches = (pr: import("@/api/pullRequests").PRSummary) =>
@@ -79,14 +92,15 @@ function ReviewColumnInner({ projectId }: { projectId: number }) {
   // count only when the server reports a clean read; null while loading/degraded
   // so the header/badge never shows a fabricated 0 (D-07). The header count stays
   // the AWAITING count — reviewed never rolls into it (UI-SPEC §Recently Reviewed).
-  const count = data?.state === "ok" ? prs.length : null;
+  const count = !problem && data?.state === "ok" ? prs.length : null;
 
   // --- Collapsed rail (GHCOL-06) — a slim w-10 strip, clickable to expand. ---
   if (collapsed) {
     return (
       <div
         role="button"
-        aria-label={`Expand review column (${count ?? 0} PRs)`}
+        aria-label={problem ? `Expand review column. ${problem}` : `Expand review column (${count ?? 0} PRs)`}
+        title={problem ?? undefined}
         onClick={toggle}
         className="flex w-10 shrink-0 flex-col items-center gap-2 rounded-md bg-sidebar p-2"
       >
@@ -105,6 +119,7 @@ function ReviewColumnInner({ projectId }: { projectId: number }) {
         <span className="text-xs uppercase tracking-wide text-muted-foreground [writing-mode:vertical-rl] rotate-180">
           Review
         </span>
+        {problem && <TriangleAlert className="size-4 text-amber-400" />}
         {count !== null && (
           <span className="rounded-full bg-card px-1.5 text-xs font-medium text-muted-foreground">
             {count}
@@ -160,7 +175,14 @@ function ReviewColumnInner({ projectId }: { projectId: number }) {
         </Select>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto rounded-xl border border-white/5 bg-sidebar p-2">
+        {problem && (
+          <div role="alert" className="flex items-start gap-2 text-xs">
+            <TriangleAlert className="size-3.5 shrink-0 text-amber-400" />
+            <div>{problem}</div>
+          </div>
+        )}
         <ReviewStates
+          failed={!!problem}
           data={data}
           prs={prs}
           reviewed={reviewed}
@@ -178,12 +200,14 @@ function ReviewColumnInner({ projectId }: { projectId: number }) {
  * stale per UI-SPEC §States and §Copywriting Contract.
  */
 function ReviewStates({
+  failed,
   data,
   prs,
   reviewed,
   projectId,
   visibility,
 }: {
+  failed: boolean;
   data: ReturnType<typeof usePullRequests>["data"];
   prs: import("@/api/pullRequests").PRSummary[];
   reviewed: import("@/api/pullRequests").PRSummary[];
@@ -193,6 +217,7 @@ function ReviewStates({
   // Loading — first fetch unresolved. Quiet skeletons, no spinner, no overlay.
   // (reviewed is [] here, so reviewedSection below yields null — no shimmer.)
   if (data === undefined) {
+    if (failed) return null;
     return (
       <>
         <Skeleton className="h-14 w-full" />
@@ -201,7 +226,7 @@ function ReviewStates({
     );
   }
 
-  const stale = data.stale === true;
+  const stale = data.stale || (failed && data.fetchedAt);
   const staleFooter = stale ? (
     <div className="text-xs text-amber-400">
       Couldn’t refresh.{data.fetchedAt && ` Last updated ${formatDateTime(data.fetchedAt)}.`}
@@ -230,48 +255,10 @@ function ReviewStates({
       </>
     ) : null;
 
-  // Degraded — gh missing / unauthenticated / error, AND no cached prs to show.
-  // (`disabled` never reaches here — the render gate returns null first.) A
-  // quiet inline amber note; the refresh button stays active.
-  const degraded =
-    data.state === "no_gh" ||
-    data.state === "auth_required" ||
-    data.state === "error";
-  if (degraded && prs.length === 0) {
-    let heading: string;
-    let body: React.ReactNode;
-    switch (data.state) {
-      case "no_gh":
-        heading = "GitHub CLI not found.";
-        body = "Install gh to see review requests.";
-        break;
-      case "auth_required":
-        heading = "GitHub not connected.";
-        body = <>Run `gh auth login` to see review requests.</>;
-        break;
-      default:
-        heading = "Couldn't reach GitHub.";
-        body = "Try refresh.";
-    }
-    return (
-      <>
-        <div className="flex items-start gap-2 text-xs text-muted-foreground">
-          <TriangleAlert className="size-3.5 shrink-0 text-amber-400" />
-          <div>
-            <div>{heading}</div>
-            <div>{body}</div>
-          </div>
-        </div>
-        {staleFooter}
-        {reviewedSection}
-      </>
-    );
-  }
-
   // Empty — clean read, zero AWAITING PRs. The "caught up" copy STAYS even when
   // reviewed has items (UI-SPEC §State Matrix: do NOT suppress the empty block);
   // the reviewedSection renders below it (quiet-omitted if reviewed is empty too).
-  if (data.state === "ok" && prs.length === 0) {
+  if (!failed && !stale && data.state === "ok" && prs.length === 0) {
     if (visibility === "hidden" && reviewed.length > 0) return reviewedSection;
     return (
       <>
@@ -290,14 +277,12 @@ function ReviewStates({
 
   // List — server order is already most-recently-updated first (D-14); do NOT
   // re-sort, and do NOT locally retain reviewed PRs (self-emptying, PITFALL 2).
-  // When stale-with-cache, still render the prs above the amber stale footer —
-  // the column never goes blank just because a refresh failed.
   return (
     <>
+      {staleFooter}
       {prs.map((pr) => (
         <PRCard key={pr.number} pr={pr} projectId={projectId} allowHiding />
       ))}
-      {staleFooter}
       {reviewedSection}
     </>
   );

@@ -128,7 +128,7 @@ export interface Task {
 // ---------------------------------------------------------------------------
 
 /**
- * The reviews-done rollup state. The 6 string literals mirror
+ * The reviews-done rollup state. The string literals mirror
  * rollupReviewState in activity_helpers.go:129. `auth_required` IS included
  * (gh installed but not logged in) — CONTEXT D-12 omits it but the backend
  * emits it (Phase 11 RESEARCH Pitfall 2).
@@ -137,6 +137,7 @@ export type ActivityReviewState =
   | "ok"
   | "partial"
   | "error"
+  | "gh_outdated"
   | "auth_required"
   | "no_gh"
   | "disabled";

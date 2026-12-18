@@ -54,6 +54,8 @@ Under **Prompts → Add prompt**, give a frequent instruction a short name such 
 3. For an existing checkout, open the project’s **⋯ → Project settings → GitHub repository** and confirm the detected origin or enter `owner/name`. Save.
 4. Use the arrow beside **New task** to import an issue. Use the board’s **Review** column for incoming pull requests.
 
+When you enable GitHub or open its settings while enabled, Kamacu checks the host’s `gh` version, required pull request features and active GitHub account. If reviews stop refreshing, open **Settings → GitHub**. Upgrade `gh` on the Kamacu host if required, or run `gh auth login` there to sign in. Select **Check again**, then refresh the review column. The account check does not verify access to individual repositories.
+
 ![Project settings with a coding agent, avatar and GitHub repository](images/project-settings.png)
 
 For event collection, choose **GitHub → Notification sources → Add GitHub source**. Select a model in **Agents → Notifications** before processing events. Use **Automations** for board-specific triage and reply rules. [Learn how processing and replies work](inbox.md#notifications-and-replies).

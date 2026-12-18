@@ -145,7 +145,7 @@ func rollupReviewState(states []string) string {
 	if hasOK {
 		return "partial"
 	}
-	for _, prio := range []string{"error", "auth_required", "no_gh"} {
+	for _, prio := range []string{"gh_outdated", "error", "auth_required", "no_gh"} {
 		for _, s := range states {
 			if s == prio {
 				return prio
