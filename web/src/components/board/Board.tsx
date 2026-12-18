@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -18,6 +18,7 @@ import { arrayMove, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { useMoveTask } from "@/api/mutations";
 import { STATUSES, type Status, type Task } from "@/api/types";
 import { CleanupWorktreeDialog } from "@/components/task/CleanupWorktreeDialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { orderColumnTasks, sameTaskSection } from "./taskOrder";
 import { Column } from "./Column";
 import { ReviewColumn } from "./ReviewColumn";
@@ -48,14 +49,18 @@ const boardCollisionDetection: CollisionDetection = (args) => {
   return cardHit ? [cardHit] : pointerHits;
 };
 
-function groupTasks(tasks: Task[]): Record<Status, Task[]> {
+function groupTasks(tasks: Task[], doneSince: number): Record<Status, Task[]> {
   const columns: Record<Status, Task[]> = {
     todo: [],
     in_progress: [],
     in_review: [],
     done: [],
   };
-  for (const task of [...tasks].sort((a, b) => a.position - b.position)) {
+  // Filter before sorting so drag positions and counts match the visible cards.
+  const visible = tasks.filter(
+    (task) => task.status !== "done" || Date.parse(task.done_at ?? task.updated_at) >= doneSince,
+  );
+  for (const task of visible.sort((a, b) => a.position - b.position)) {
     columns[task.status].push(task);
   }
   columns.todo = orderColumnTasks("todo", columns.todo);
@@ -91,9 +96,24 @@ export function Board({ tasks, projectId }: BoardProps) {
     status: Status;
     index: number;
   } | null>(null);
+
+  // Keep the full project list available to search when it replaces the board.
+  const storageKey = `kamacu:done-days:${projectId}`;
+  const [doneDays, setDoneDays] = useState(() => {
+    const saved = localStorage.getItem(storageKey);
+    return saved === "1" || saved === "30" ? saved : "7";
+  });
+  // Age cards out even when polling returns unchanged tasks.
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const doneSince = now - Number(doneDays) * 86_400_000;
+  const board = useMemo(() => groupTasks(tasks, doneSince), [tasks, doneSince]);
+
   // Capture a preview only while dragging or saving a move. Otherwise use
   // query data directly so refreshes and failed moves never paint stale cards.
-  const board = useMemo(() => groupTasks(tasks), [tasks]);
   const [preview, setColumns] = useState(board);
   const columns = activeTask || moveTask.isPending ? preview : board;
 
@@ -247,9 +267,35 @@ export function Board({ tasks, projectId }: BoardProps) {
           Could not move task. {moveTask.error.message}
         </p>
       )}
-      <div className="flex h-full min-h-0 flex-1 snap-x snap-proximity gap-3 overflow-x-auto overscroll-x-contain px-3 pb-3 [scroll-padding-inline:0.75rem] md:snap-none md:gap-4 md:px-6 md:pb-6">
+      <div className="-mt-2 flex h-full min-h-0 flex-1 pt-2 snap-x snap-proximity gap-3 overflow-x-auto overscroll-x-contain px-3 pb-3 [scroll-padding-inline:0.75rem] md:snap-none md:gap-4 md:px-6 md:pb-6">
         {STATUSES.map((status) => (
-          <Column key={status} status={status} tasks={columns[status]} />
+          <Column
+            key={status}
+            status={status}
+            tasks={columns[status]}
+            headerAction={status === "done" && (
+              <Select
+                value={doneDays}
+                onValueChange={(days) => {
+                  setDoneDays(days);
+                  localStorage.setItem(storageKey, days);
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  aria-label="Filter Done by completion date"
+                  className="ml-auto -my-1 px-1.5 text-xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1">Last 24h</SelectItem>
+                  <SelectItem value="7">Last week</SelectItem>
+                  <SelectItem value="30">Last month</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+          />
         ))}
         {/* Review column — sibling of the status columns, to the RIGHT of Done.
             NOT a dnd droppable (D-13). Self-gates to null when integration is

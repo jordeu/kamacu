@@ -258,6 +258,7 @@ function applyMove(
       return {
         ...t,
         status,
+        ...(status === "done" ? { done_at: new Date().toISOString() } : {}),
         ...(status !== "todo" ? { snoozed_until: null, snoozed_from: null } : {}),
         position: newPositions.get(id)!,
       };
