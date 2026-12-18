@@ -7,7 +7,6 @@
   <title>Kamacu — A Kanban board for coding agents</title>
   <meta name="description" content="Run coding agents in parallel on a local Kanban board. Spot blocked sessions, answer questions, and review changes without losing context.">
   <link rel="icon" href="assets/favicon.svg">
-  <link rel="preload" href="assets/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/valley.webp" as="image">
   <link rel="stylesheet" href="style.css">
   <script defer src="site.js"></script>
@@ -24,16 +23,19 @@
   <header class="wrap">
     <a class="brand" href="#top"><img alt="" src="assets/favicon.svg" width="36" height="36">Kamacu</a>
     <nav aria-label="Main">
-      <a href="#workflow">Workflow</a>
-      <a href="#features">Features</a>
-      <a href="https://github.com/jordeu/kamacu/tree/master/docs">Docs<svg aria-hidden="true"><use href="#out"/></svg></a>
+      <a href="#features">Task view</a>
+      <a href="#inbox">Inbox</a>
+      <a href="#reviews">PR reviews</a>
+      <a href="#workflow">Kanban</a>
+      <a href="#sessions">Sessions</a>
     </nav>
+    <a class="docs" href="https://github.com/jordeu/kamacu/tree/master/docs">Docs<svg aria-hidden="true"><use href="#out"/></svg></a>
     <a class="button github" href="https://github.com/jordeu/kamacu"><svg aria-hidden="true"><use href="#github"/></svg>GitHub</a>
   </header>
   <main>
     <section class="hero" aria-labelledby="headline">
       <h1 id="headline">Run agents in parallel.<br><span>Keep work flowing.</span></h1>
-      <p>Kamacu puts your coding agents on one local Kanban board. Spot bottlenecks and switch sessions without losing context.</p>
+      <p>A local Kanban board for coding agents. Each task has its own worktree and session. Questions from every project reach one Inbox.</p>
       <div class="actions">
         <a class="button primary" href="#install">Get started <svg aria-hidden="true"><use href="#arrow"/></svg></a>
         <a class="button" href="#features"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path fill="currentColor" stroke="none" d="M10 7.8v8.4l6.5-4.2Z"/></svg>Take a tour</a>
@@ -41,87 +43,190 @@
     </section>
 
     <div class="board wrap">
-      <a class="shot" href="assets/board.png" aria-label="View full Kanban board with two working agents and one waiting for input">
+      <a class="shot" href="assets/board.png" data-title="Project board" aria-label="View full Atlas Maps board with separate task and pull request columns">
         <picture>
           <source media="(max-width: 560px)" srcset="assets/board-phone.png" width="780" height="1050">
-          <img src="assets/board.png" width="2720" height="1120" fetchpriority="high" alt="Atlas Maps Kanban board. Codex needs a decision on offline trails while two other agents work and two tasks await review.">
+          <img src="assets/board.png" width="3300" height="1288" fetchpriority="high" alt="Atlas Maps board with a waiting Codex task, two working agents, two tasks in review and two incoming pull requests.">
         </picture>
         <svg aria-hidden="true"><use href="#expand"/></svg>
       </a>
     </div>
+    <p class="note wrap">Follow the waiting agent in Atlas Maps. All screenshots use fictional projects, sessions and GitHub activity.</p>
 
-    <section id="workflow" class="wrap" aria-labelledby="flow-title">
+    <section class="wrap chapter" id="features" aria-labelledby="task-title">
       <div class="intro">
-        <div class="eyebrow">The Kanban workflow</div>
-        <h2 id="flow-title">What needs you next?</h2>
-        <p>When agents work in parallel, your review queue can fill up fast. Before starting another task, look for work you can unblock or finish.</p>
+        <div class="eyebrow">Task view</div>
+        <h2 id="task-title">Pick up any task where you left off.</h2>
+        <p>Open the offline maps card and you’re back in its Git worktree. Switch between the agent, Bash terminals, diff and artifacts without leaving the task.</p>
       </div>
-      <div class="flow">
-        <article>
-          <h3>Spot a waiting agent</h3>
-          <p>In Atlas Maps, Codex needs a decision about offline downloads. Filter by <strong>Needs input</strong> and reply while the other two agents keep working.</p>
-        </article>
-        <article>
-          <h3>Clear the review queue</h3>
-          <p>Two changes are already in review. Check the patch and linked pull request, then move the card to Done when you’re satisfied.</p>
-        </article>
-        <article>
-          <h3>Pull in the next task</h3>
-          <p>Reorder To Do as priorities shift. When you have room, start the next agent. Kamacu moves the card to In Progress and opens its terminal.</p>
-        </article>
-      </div>
-    </section>
-
-    <section class="wrap" id="features" aria-labelledby="feature-title">
-      <div class="eyebrow">Product tour</div>
-      <h2 id="feature-title">One task, from start to review.</h2>
       <div class="tour">
         <div class="steps">
           <details name="tour">
-            <summary><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>Parallel sessions</summary>
-            <p>Codex works on offline maps while Claude Code speeds up tile loading. Each task has its own Git worktree. Use the sessions bar to return to the same live terminal, even after closing the browser tab.</p>
-            <a class="shot" href="assets/sessions.png"><img alt="Expanded sessions bar showing six agents across Atlas Maps and Route API" width="2880" height="1680" loading="lazy" src="assets/sessions.png"><svg aria-hidden="true"><use href="#expand"/></svg></a>
+            <summary>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3m6 0h4"/></svg>
+              <span>Agent session<small>Return to the live terminal or resume a saved conversation with its history intact.</small></span>
+            </summary>
+            <a class="shot" href="assets/agent.png" data-title="Agent session">
+              <img src="assets/agent.png" alt="A Codex session with offline test results and a question about Wi-Fi downloads." width="1952" height="1476" loading="lazy">
+              <svg aria-hidden="true"><use href="#expand"/></svg>
+            </a>
           </details>
           <details name="tour">
-            <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h12a2 2 0 0 1 2 2v12H7a2 2 0 0 0 0 4h12M5 19V3m4 5h6m-6 4h4"/></svg>Project context</summary>
-            <p>The Atlas Maps team tests offline with a mock tile server. Save that rule in project memory and share it with each new session through the agent integration. Check the Context tab to see which instructions and skills apply.</p>
-            <a class="shot" href="assets/context.png"><img alt="Task context showing project memory, offline map tests and a review skill" width="2880" height="1680" loading="lazy" src="assets/context.png"><svg aria-hidden="true"><use href="#expand"/></svg></a>
+            <summary>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16v13H4zM7 21h10M8 9l2 2-2 2m5 0h3"/></svg>
+              <span>Bash terminals<small>Run tests in one shell and keep a dev server running in another, both in the task’s worktree.</small></span>
+            </summary>
+            <a class="shot" href="assets/bash.png" data-title="Bash terminals">
+              <img src="assets/bash.png" alt="Bash 1 shows Git changes and 12 passing tests next to the Dev server tab." width="1952" height="1476" loading="lazy">
+              <svg aria-hidden="true"><use href="#expand"/></svg>
+            </a>
           </details>
           <details name="tour" open>
-            <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 13 3-9h12l3 9v6H3zm0 0h5l2 3h4l2-3h5"/></svg>Agent inbox</summary>
-            <p>Map tiles add 40 MB per trip. Should downloads wait for Wi-Fi? With monitoring enabled, the question comes to your Inbox. Answer there or jump back to the terminal.</p>
-            <a class="shot" href="assets/sidebar.png"><img alt="Codex test results alongside an Inbox question with two download policies" width="1440" height="840" loading="lazy" src="assets/sidebar.png"><svg aria-hidden="true"><use href="#expand"/></svg></a>
+            <summary>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16v16H4zm8 0v16M6 12h4m4 0h4m-2-2v4"/></svg>
+              <span>Diff and feedback<small>Filter files, compare changes side by side and send inline notes to your agent in one prompt. Select <strong>Updated</strong> to see its follow-up edits.</small></span>
+            </summary>
+            <a class="shot" href="assets/diff.png" data-title="Diff and feedback">
+              <img src="assets/diff.png" alt="A change request on line 12 asks the agent to check whether the cached route is current." width="1952" height="1476" loading="lazy">
+              <svg aria-hidden="true"><use href="#expand"/></svg>
+            </a>
           </details>
           <details name="tour">
-            <summary><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.1M10 6.5h.1"/></svg>Interactive previews</summary>
-            <p>Ask an agent to build a storage calculator with the optional MCP integration. Open the HTML artifact inside the task and try different trip counts before deciding.</p>
-            <a class="shot" href="assets/artifact.png"><img alt="Storage estimate preview comparing route sizes with and without map tiles" width="2880" height="1680" loading="lazy" src="assets/artifact.png"><svg aria-hidden="true"><use href="#expand"/></svg></a>
+            <summary>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.1M10 6.5h.1"/></svg>
+              <span>Interactive artifacts<small>With the MCP integration, agents can add HTML previews like this calculator for offline map storage.</small></span>
+            </summary>
+            <a class="shot" href="assets/artifact.png" data-title="Interactive artifact">
+              <img src="assets/artifact.png" alt="An HTML artifact compares the storage needed for five saved routes with and without map tiles." width="1952" height="1476" loading="lazy">
+              <svg aria-hidden="true"><use href="#expand"/></svg>
+            </a>
           </details>
           <details name="tour">
-            <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4v10m-3-3 3 3 3-3m9 9V10m-3 3 3-3 3 3M3 19h6m6-14h6"/></svg>Diff review</summary>
-            <p>Compare the cache change and its regression test against the base branch. Mark each file as viewed. If the agent edits it again, Kamacu flags it for another look.</p>
-            <a class="shot" href="assets/diff.png"><img alt="Diff of the offline route cache implementation and its regression test" width="2880" height="1680" loading="lazy" src="assets/diff.png"><svg aria-hidden="true"><use href="#expand"/></svg></a>
+            <summary>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3h12a2 2 0 0 1 2 2v12H7a2 2 0 0 0 0 4h12M5 19V3m4 5h6m-6 4h4"/></svg>
+              <span>Project context<small>See the project instructions and skills your agent uses to test maps offline.</small></span>
+            </summary>
+            <a class="shot" href="assets/context.png" data-title="Project context">
+              <img src="assets/context.png" alt="Project memory and skills for testing maps offline and reviewing changes." width="1952" height="1476" loading="lazy">
+              <svg aria-hidden="true"><use href="#expand"/></svg>
+            </a>
           </details>
         </div>
       </div>
-      <p class="note">Screenshots show the current source build with fictional projects and sessions.</p>
     </section>
 
-    <section class="wrap" id="insights" aria-labelledby="insights-title">
-      <div class="eyebrow">Across projects</div>
-      <h2 id="insights-title">See where work slows down.</h2>
-      <div class="insights">
+    <section id="inbox" class="wrap chapter split" aria-labelledby="inbox-title">
+      <div class="copy">
+        <div class="eyebrow">Inbox and automations</div>
+        <h2 id="inbox-title">One Inbox to unblock your agents.</h2>
+        <p class="lead">Agent questions, completed work and GitHub feedback arrive as messages. Reply from the sidebar, open the task or use <strong>Catch up</strong> to review them one at a time.</p>
+        <h3>Answer a waiting agent</h3>
+        <p>While you work elsewhere, Kamacu’s monitoring model detects questions in terminal output and adds context and reply options. Map tiles take 40 MB per trip. Choose <strong>Use Wi-Fi only</strong> to send your answer straight to Codex.</p>
+        <h3>Triage GitHub notifications</h3>
+        <p>Write rules in plain language to filter notifications, group them and decide what to ask. Here, two review comments become one message asking whether to send both to the agent working on GPX export.</p>
+        <a class="example" href="assets/triage.png" data-title="GitHub triage rules" data-alt="Atlas Maps rules group review comments by pull request and skip successful CI runs.">See the triage rules <svg aria-hidden="true"><use href="#expand"/></svg></a>
+        <h3>Automate routine replies</h3>
+        <p>Tell the Inbox agent exactly when and how to reply. If Atlas Maps asks which tests to run after a cache change, it can answer “Run the offline suite first.” Ambiguous matches and terminal permissions stay with you. Each archived reply shows why the rule applied.</p>
+        <a class="example" href="assets/auto-reply.png" data-title="Automatic reply" data-alt="An archived response to a test question with its explanation and the matching rule.">Inspect an automatic reply <svg aria-hidden="true"><use href="#expand"/></svg></a>
+      </div>
+      <a class="shot inbox-shot" href="assets/sidebar.png" data-title="Inbox beside a task">
+        <img src="assets/sidebar.png" width="2960" height="1888" loading="lazy" alt="Inbox sidebar showing a Wi-Fi decision from Codex and a GitHub message about two GPX review comments.">
+        <svg aria-hidden="true"><use href="#expand"/></svg>
+      </a>
+    </section>
+
+    <section id="reviews" class="wrap chapter split" aria-labelledby="review-title">
+      <div class="copy">
+        <div class="eyebrow">Pull request reviews</div>
+        <h2 id="review-title">Your PRs and theirs, side by side.</h2>
+        <h3 class="own">In Review <span>Your work</span></h3>
+        <p>Your GPX export stays in <strong>In Review</strong> while teammates review it. Check the linked pull request, test results and feedback directly on the task card.</p>
+        <h3 class="incoming">Review <span>Incoming requests</span></h3>
+        <p>Alex asks you to review new trail markers. Open the PR from the separate <strong>Review</strong> column and work on it like a task, with its own worktree, agent, terminals and diff. It never counts toward your work in progress.</p>
+        <a class="example" href="assets/review.png" data-title="Pull request workspace" data-alt="The trail markers PR has its own description, Git branches, agent, diff and context tabs.">Open the review example <svg aria-hidden="true"><use href="#expand"/></svg></a>
+      </div>
+      <figure>
+        <a class="shot" href="assets/overview.png" data-title="Workspace overview">
+          <picture>
+            <source media="(max-width: 760px)" srcset="assets/overview-phone.png" width="684" height="1214">
+            <img loading="lazy" src="assets/overview.png" width="2304" height="1608" alt="Workspace overview separates incoming PRs such as Simplify trail markers from tasks in progress and in review.">
+          </picture>
+          <svg aria-hidden="true"><use href="#expand"/></svg>
+        </a>
+        <figcaption>Expand Workspace overview to compare all three columns across repositories.</figcaption>
+      </figure>
+    </section>
+
+    <section class="wrap chapter" id="workflow" aria-labelledby="flow-title">
+      <div class="intro">
+        <div class="eyebrow">Kanban workflow</div>
+        <h2 id="flow-title">Keep work in progress under control.</h2>
+        <p>When reviews pile up, finish one before starting another agent. Keep your active columns clear by setting aside work that has to wait.</p>
+      </div>
+      <div class="examples">
         <article>
-          <a class="shot" href="assets/overview.png"><img loading="lazy" src="assets/overview.png" width="2880" height="1680" alt="Workspace overview with active tasks, changes in review and incoming GitHub requests"><svg aria-hidden="true"><use href="#expand"/></svg></a>
-          <h3>Check all your repositories</h3>
-          <p>Workspace overview puts active tasks, changes in review and incoming GitHub review requests side by side. Find the next review even when it’s in another project.</p>
+          <h3>Recurrent tasks</h3>
+          <p>Mark any regular task as recurrent. Move it to <strong>Done</strong> and Kamacu adds the date to its title and creates a copy under <strong>Recurrent tasks</strong> in To Do. Resume the same saved agent session in a fresh worktree.</p>
+          <div class="demo">
+            <div class="demo-content" aria-live="polite">
+              <div class="before">
+                <div class="sample-task"><span class="in-progress">In Progress</span><div>Audit trail data<small>Claude Code · Recurrent</small></div></div>
+              </div>
+              <div class="after" hidden>
+                <div class="sample-task"><span class="done">Done</span>Audit trail data - Dec 18</div>
+                <div class="sample-task"><span>Recurrent tasks</span><div>Audit trail data<small>Same session ready to resume</small></div></div>
+              </div>
+            </div>
+            <button type="button" class="example" data-next="Reset example" hidden>Move to Done</button>
+          </div>
         </article>
         <article>
-          <a class="shot" href="assets/activity.png"><img loading="lazy" src="assets/activity.png" width="2880" height="1680" alt="Weekly activity showing completed tasks, cycle time and time spent in each stage"><svg aria-hidden="true"><use href="#expand"/></svg></a>
-          <h3>Track time in each stage</h3>
-          <p>Compare cycle time with time spent in progress and in review. If changes keep waiting for review, try finishing one before starting another agent.</p>
+          <h3>Snooze a task</h3>
+          <p>Snooze a task in <strong>In Progress</strong> or <strong>In Review</strong> for a few hours, until tomorrow or until next week. It waits under <strong>Snoozed</strong> in To Do and returns to the top of its original column when it’s due.</p>
+          <div class="demo">
+            <div class="demo-content" aria-live="polite">
+              <div class="before">
+                <div class="sample-task"><span class="own">In Review</span><div>Write a guide to offline maps<small>Waiting for feedback</small></div></div>
+              </div>
+              <div class="after" hidden>
+                <div class="sample-task"><span class="paused">Snoozed</span><div>Write a guide to offline maps<small>Returns to In Review in 3 hours</small></div></div>
+              </div>
+            </div>
+            <button type="button" class="example" data-next="Reactivate now" hidden>Snooze for 3 hours</button>
+          </div>
         </article>
       </div>
+    </section>
+
+    <section class="wrap chapter" id="sessions" aria-labelledby="sessions-title">
+      <div class="intro">
+        <div class="eyebrow">Active sessions</div>
+        <h2 id="sessions-title">Six sessions. One needs an answer.</h2>
+        <p>Expand the bottom bar from any project. See which agents are waiting, working or idle, and jump straight back to any terminal.</p>
+      </div>
+      <a class="shot sessions-shot" href="assets/sessions.png" data-title="Active sessions">
+        <picture>
+          <source media="(max-width: 760px)" srcset="assets/sessions-phone.png" width="780" height="734">
+          <img loading="lazy" src="assets/sessions.png" width="2080" height="574" alt="One waiting session at the top, three working and two idle across Atlas Maps and Route API.">
+        </picture>
+        <svg aria-hidden="true"><use href="#expand"/></svg>
+      </a>
+      <div class="states" id="insights">
+        <article>
+          <h3 class="paused">Waiting</h3>
+          <p>When an agent needs input while you’re away, its question lands in the Inbox. Reply there so it can keep moving.</p>
+        </article>
+        <article>
+          <h3 class="done">Working</h3>
+          <p>Three agents are still working. Leave them running while you review another task. Select any session to see its live output.</p>
+        </article>
+        <article>
+          <h3 class="idle">Idle</h3>
+          <p>Idle means the terminal has gone quiet. When the agent finishes, an Inbox message can suggest moving the task to <strong>In Review</strong> or <strong>Done</strong> and closing the session. You can resume the saved conversation later.</p>
+          <a class="example" href="assets/completion.png" data-title="Completion message" data-alt="After the offline tests pass, Kamacu recommends moving the task to review and closing its session.">See the suggested move <svg aria-hidden="true"><use href="#expand"/></svg></a>
+        </article>
+      </div>
+      <p class="activity">Reviews piling up? Compare cycle time and time spent in each stage in <a class="example" href="assets/activity.png" data-title="Activity" data-alt="Weekly tasks and reviews with cycle time and time in progress and review.">Activity <svg aria-hidden="true"><use href="#expand"/></svg></a></p>
     </section>
 
     <section id="install" aria-labelledby="install-title">

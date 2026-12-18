@@ -220,10 +220,21 @@ Open [website/index.html](../website/index.html) locally or run
 repository root. The static site needs no build or running Kamacu server.
 Keep asset paths relative so they also work under `/kamacu/`.
 
-To refresh the nine website screenshots, use the Vite preview and Playwright
-setup in [Refresh the screenshots](#refresh-the-screenshots), then run this
-from the repository root. The tour supplies fictional Atlas Maps data and
-captures both desktop and phone layouts at double resolution.
+Run the website checks with the Playwright installation from
+[Refresh the screenshots](#refresh-the-screenshots). They open the local HTML
+file and exercise the task tabs, sample cards and screenshot viewer at desktop
+and phone widths. Optionally pass a preview URL as the first argument.
+
+```sh
+KAMACU_PLAYWRIGHT_PACKAGE="$tools/node_modules/playwright" \
+  KAMACU_AXE_SCRIPT="$tools/node_modules/axe-core/axe.min.js" \
+  node scripts/website-browser-check.cjs
+```
+
+To refresh the website screenshots, start the Vite preview as described above,
+then run this from the repository root. The [website tour](../scripts/website-tour.cjs)
+uses fictional Atlas Maps data and a fixed date to match the sample cards.
+It captures both desktop and phone layouts at double resolution.
 
 ```sh
 KAMACU_PLAYWRIGHT_PACKAGE="$tools/node_modules/playwright" \

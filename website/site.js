@@ -2,7 +2,7 @@ const viewer = document.querySelector("dialog");
 const viewport = viewer.querySelector(".viewport");
 const preview = viewer.querySelector("img");
 const [previous, next, zoom, dismiss] = viewer.querySelectorAll("button");
-const shots = [...document.querySelectorAll(".shot")];
+const shots = [...document.querySelectorAll(".shot, a.example")];
 let current;
 
 function setZoom(enlarged, x = 0.5, y = 0.5) {
@@ -15,8 +15,8 @@ function show(index) {
   current = (index + shots.length) % shots.length;
   const link = shots[current];
   preview.src = link.href;
-  preview.alt = link.querySelector("img").alt;
-  viewer.querySelector("span").textContent = `${current + 1} / ${shots.length}`;
+  preview.alt = link.dataset.alt || link.querySelector("img").alt;
+  viewer.querySelector("span").textContent = `${current + 1} / ${shots.length} · ${link.dataset.title}`;
   if (!viewer.open) viewer.showModal();
   setZoom(false);
 }
@@ -37,7 +37,7 @@ preview.addEventListener("click", event => {
   setZoom(zoom.getAttribute("aria-pressed") !== "true", event.offsetX / preview.width, event.offsetY / preview.height);
 });
 viewer.addEventListener("click", event => {
-  if (event.target === viewer) viewer.close();
+  if (event.target === viewer || event.target === viewport) viewer.close();
 });
 viewer.addEventListener("keydown", event => {
   if (zoom.getAttribute("aria-pressed") === "true") return;
@@ -69,3 +69,17 @@ for (const panel of panels) {
   });
 }
 syncTour();
+
+// These examples change only the sample cards on this page.
+for (const demo of document.querySelectorAll(".demo")) {
+  const button = demo.querySelector("button");
+  const before = demo.querySelector(".before");
+  const after = demo.querySelector(".after");
+  const action = button.textContent;
+  button.hidden = false;
+  button.addEventListener("click", () => {
+    before.hidden = !before.hidden;
+    after.hidden = !before.hidden;
+    button.textContent = before.hidden ? button.dataset.next : action;
+  });
+}
