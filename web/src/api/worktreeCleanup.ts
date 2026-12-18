@@ -40,9 +40,12 @@ export interface WorktreeRow {
   dirty: number;
   unpushed: number | null;
   stash: number;
+  locked: boolean;
+  detached: boolean;
   blocked: boolean;
   blocked_path: string | null;
   sessions: number;
+  sessions_unavailable?: boolean;
 }
 
 /** A project's worktrees, grouped for the panel's per-project sections. */
@@ -58,6 +61,10 @@ export interface ProjectGroup {
 export interface WorktreeListResponse {
   projects: ProjectGroup[];
   counts: { total: number; orphaned: number };
+  unregistered?: {
+    path: string;
+    reason: "missing_metadata" | "broken_link";
+  }[];
 }
 
 /** POST /api/worktrees/remove request body. */

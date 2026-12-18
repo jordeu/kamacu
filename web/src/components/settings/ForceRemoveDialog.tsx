@@ -25,8 +25,7 @@ interface ForceRemoveDialogProps {
 
 /**
  * The WTREE-02 / D-03 force-remove confirm. It mirrors CleanupWorktreeDialog:
- * it names EXACTLY what will be destroyed (sessions / dirty / unpushed / stash)
- * before committing, always keeps the branch (last line of every variant, D-02),
+ * it names the work at risk and explains which Git data will survive,
  * and type-gates when the worktree is dirty (uncommitted work at risk, D-33).
  *
  * The row already carries a point-in-time snapshot; per Pitfall 8 the SERVER
@@ -133,26 +132,16 @@ function ForceRemoveBody({
                 </span>
               </div>
             )}
-            {unpushed !== null && unpushed > 0 && (
+            {row.locked && <p>This overrides the Git worktree lock.</p>}
+            {row.detached || !branch ? (
+              <p>No branch is checked out. Save any commits you need before removing this worktree.</p>
+            ) : (
               <p>
-                {unpushed === 1
-                  ? `1 unpushed commit will be lost.`
-                  : `${unpushed} unpushed commits will be lost.`}
+                The branch <span className="break-all font-mono">{branch}</span> is kept
+                {unpushed ? `, including ${unpushed} unpushed ${unpushed === 1 ? "commit" : "commits"}` : ""}.
               </p>
             )}
-            {stash > 0 && (
-              <p>
-                {stash === 1
-                  ? `1 stash entry will be lost.`
-                  : `${stash} stash entries will be lost.`}
-              </p>
-            )}
-            {/* Branch-kept reassurance — last line of EVERY variant (D-02/D-34). */}
-            <p>
-              {`The branch `}
-              <span className="font-mono">{branch}</span>
-              {` is kept.`}
-            </p>
+            {stash > 0 && <p>Repository stashes are kept.</p>}
           </div>
         </AlertDialogDescription>
       </AlertDialogHeader>

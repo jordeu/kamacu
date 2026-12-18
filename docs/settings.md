@@ -64,10 +64,18 @@ For event collection, choose **GitHub → Notification sources → Add GitHub so
 
 ## Cleanup
 
-**Done session timeout** controls how long idle sessions on completed tasks stay open. The default is `24h`. Use `never` to disable the timeout. Stopping idle sessions leaves worktrees on disk.
+Kamacu checks completed tasks at startup and every 10 minutes. **Done session timeout** measures time since the task entered Done. At the next check after the timeout, Kamacu stops the task’s agents and terminals, including detached tmux sessions. The default is `24h`. Use a shorter duration such as `15m` to release sessions sooner, or `never` to leave them open. Moving a task out of Done cancels the timeout.
+
+Worktree cleanup runs separately. As soon as a Done task has no running sessions, Kamacu can remove its clean, unlocked worktree on a named branch. It keeps the task, saved conversation IDs, Git branches and repository stashes. **Keep worktree** in the Done dialog defers immediate removal. Move the task out of Done or lock the worktree in Git if you need it to stay on disk.
+
+Deleting a task also stops its sessions and attempts the same safe worktree cleanup before removing the task record. Imported directories are always protected.
+
+If Kamacu can’t verify terminal sessions, check that the server can run tmux. If cleanup is blocked by file permissions, check the owner and permissions of the directory shown, then refresh the list. Kamacu checks ignored directories too, including caches created in containers.
 
 ![Cleanup settings showing worktree paths, dirty files and unpushed commit warnings](images/cleanup.png)
 
-Refresh the list and review the path, task and warnings. **Dirty** indicates local changes. **Unpushed** means commits may exist only on this computer. Check stashes too. Preserve your work before removing anything.
+**Dirty** means there are uncommitted changes or untracked files. **Unpushed** means some commits are missing from both the base and all locally known remote branches. A pushed feature branch can qualify even after a squash merge. Kamacu checks local Git references, so fetching an out-of-date remote can clear a warning. A shared stash never blocks Done cleanup.
 
-**Clean eligible** opens a preview. Review the selection and exclusions before confirming. **Remove** targets one worktree. Removing a worktree keeps its branch, but uncommitted files can be lost. **Clear pointer** removes a stale link when the directory is already gone.
+**Clean eligible** opens a preview. Uncheck any worktrees you want to keep. Review orphan paths carefully, including worktrees created outside Kamacu. Running sessions, Git locks and detached checkouts block bulk cleanup. Including dirty worktrees discards uncommitted changes and untracked files. Git-ignored files can be lost even in a clean worktree.
+
+**Remove** targets one worktree. Save any commits on a detached HEAD before forcing removal. **Clear pointer** clears a stale task link. Folders with missing or broken Git metadata appear separately for manual inspection. Kamacu can’t verify their contents and never deletes them through this list.

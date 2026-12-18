@@ -193,16 +193,19 @@ func (s *Session) waitExit() {
 		code = 128 + int(ws.Signal())
 	}
 	if s.tmuxName != "" && s.tmuxClient != nil {
-		// Exit vs detach (TMUX-06): the attach client exits 0 in every case —
-		// inner exit, kill-session, AND detach — so has-session is the only
-		// discriminator. alive ⇒ manual detach (Ctrl+B d, D-81 keeps the
-		// prefix): record it for Phase 9's resume reconcile and fall through
-		// to the honest exited banner (Open Q1: no auto-reattach in Phase 8).
-		// A probe ERROR (tmux binary broken/hung) also falls through to
-		// exited — the documented Pitfall-6 choice, never a silent state.
+		// tmux exits 0 on both exit and detach. Preserve a manual detach.
+		// For an explicit stop, new-session -A can race the first kill and
+		// recreate the shell. Once the attach client is gone, it can no
+		// longer recreate it. Retry only if the exact name is still alive.
 		if alive, err := s.tmuxClient.HasSession(context.Background(), s.tmuxName); err == nil && alive {
 			s.mu.Lock()
-			s.detachedAlive = true
+			stopping := s.stopRequested
+			s.mu.Unlock()
+			if stopping {
+				alive = s.tmuxClient.KillSession(context.Background(), s.tmuxName) != nil
+			}
+			s.mu.Lock()
+			s.detachedAlive = alive
 			s.mu.Unlock()
 		}
 	}

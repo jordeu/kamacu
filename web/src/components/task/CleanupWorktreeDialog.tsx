@@ -78,7 +78,7 @@ export function CleanupWorktreeDialog({
 
   // The gate (D-33): exact, case-sensitive match required while dirty.
   const gateOpen = dirty === 0 || confirmText === target;
-  const confirmDisabled = loading || cleanup.isPending || !gateOpen;
+  const confirmDisabled = loading || state.data?.sessions_unavailable || cleanup.isPending || !gateOpen;
 
   function handleConfirm() {
     if (!state.data || cleanup.isPending) return;
@@ -116,7 +116,10 @@ export function CleanupWorktreeDialog({
           ) : (
             <AlertDialogDescription asChild>
               <div className="space-y-2 text-left">
-                {sessions === 0 && dirty === 0 && (
+                {state.data?.sessions_unavailable && (
+                  <p>Kamacu can’t verify terminal sessions. Check that tmux is available and try again.</p>
+                )}
+                {!state.data?.sessions_unavailable && sessions === 0 && dirty === 0 && (
                   <p>{`The worktree for "${taskTitle}" will be removed.`}</p>
                 )}
                 {sessions > 0 && (
@@ -137,11 +140,17 @@ export function CleanupWorktreeDialog({
                     </span>
                   </div>
                 )}
-                {/* Branch-kept reassurance — last line of EVERY variant (D-34). */}
-                <p>
-                  The branch <span className="font-mono">{branch}</span>
-                  {" is kept."}
-                </p>
+                {trigger === "done" && (
+                  <p>
+                    If you keep this worktree now, Kamacu can still remove it
+                    once it’s clean, has no running sessions and has no local-only commits.
+                  </p>
+                )}
+                {branch ? (
+                  <p>The branch <span className="break-all font-mono">{branch}</span> is kept.</p>
+                ) : (
+                  <p>Save any commits without a branch before removing this worktree.</p>
+                )}
               </div>
             </AlertDialogDescription>
           )}

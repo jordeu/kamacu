@@ -27,6 +27,10 @@ const REASON_LABEL: Record<EligibleItem["reason"], string> = {
   pr_closed: "PR closed",
 };
 
+function itemKey(item: EligibleItem) {
+  return JSON.stringify([item.repo, item.path, item.task_id]);
+}
+
 export function CleanEligibleDialog({
   open,
   onOpenChange,
@@ -62,6 +66,7 @@ function CleanEligibleBody({
   const queryClient = useQueryClient();
   const [includeUnpushed, setIncludeUnpushed] = useState(false);
   const [includeDirty, setIncludeDirty] = useState(false);
+  const [excluded, setExcluded] = useState(() => new Set<string>());
   const [cleaning, setCleaning] = useState(false);
   const [progress, setProgress] = useState<CleanupProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,11 +76,12 @@ function CleanEligibleBody({
   };
   const preview = useCleanEligiblePreview(options, !cleaning && !progress);
   const items = preview.data?.items ?? [];
+  const selected = items.filter((item) => !excluded.has(itemKey(item)));
   const finished = progress?.done === true;
   const ready =
     !preview.isFetching &&
     !preview.isError &&
-    items.length > 0 &&
+    selected.length > 0 &&
     !cleaning &&
     !progress;
 
@@ -85,14 +91,14 @@ function CleanEligibleBody({
     setCleaning(true);
     onCleaningChange(true);
     setProgress({
-      total: items.length,
+      total: selected.length,
       completed: 0,
       removed: 0,
       skipped: 0,
       done: false,
     });
     try {
-      await cleanEligible(options, items, setProgress);
+      await cleanEligible(options, selected, setProgress);
     } catch (err) {
       setError(
         err instanceof Error
@@ -124,8 +130,8 @@ function CleanEligibleBody({
         </AlertDialogTitle>
         <AlertDialogDescription>
           Remove worktrees for completed tasks, merged or closed PRs, and
-          worktrees without a task. Running sessions are always skipped. Tasks
-          and Git branches are kept.
+          worktrees without a task. Running sessions, locked worktrees and
+          detached checkouts are skipped. Tasks, branches and stashes are kept.
         </AlertDialogDescription>
       </AlertDialogHeader>
 
@@ -142,14 +148,14 @@ function CleanEligibleBody({
               />
               <span>
                 <span className="font-medium">
-                  Worktrees with unpushed commits or stashes
+                  Worktrees with unpushed commits
                 </span>
                 <span
                   id="cleanup-unpushed-hint"
                   className="mt-1 block text-muted-foreground"
                 >
-                  Local commits stay on their branches. Repository stashes are
-                  kept.
+                  Local commits stay on their branches. This also includes
+                  worktrees whose commit history couldn’t be verified.
                 </span>
               </span>
             </label>
@@ -208,24 +214,37 @@ function CleanEligibleBody({
             ) : (
               <>
                 <p role="status" className="mb-2 text-sm font-medium">
-                  {items.length} {items.length === 1 ? "worktree" : "worktrees"}{" "}
+                  {selected.length} {selected.length === 1 ? "worktree" : "worktrees"}{" "}
                   to remove
                 </p>
                 <ul className="max-h-48 divide-y overflow-y-auto">
                   {items.map((item) => (
-                    <li
-                      key={`${item.repo}:${item.path}`}
-                      className="py-2 text-sm"
-                    >
-                      <div className="flex flex-wrap justify-between gap-x-3 gap-y-1">
-                        <span className="font-medium">{item.project_name}</span>
-                        <span className="text-muted-foreground">
-                          {REASON_LABEL[item.reason]}
+                    <li key={itemKey(item)} className="py-2 text-sm">
+                      <label className="flex cursor-pointer items-start gap-3">
+                        <Checkbox
+                          className="mt-0.5"
+                          checked={!excluded.has(itemKey(item))}
+                          onCheckedChange={(checked) => {
+                            setExcluded((previous) => {
+                              const next = new Set(previous);
+                              if (checked) next.delete(itemKey(item));
+                              else next.add(itemKey(item));
+                              return next;
+                            });
+                          }}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap justify-between gap-x-3 gap-y-1">
+                            <span className="font-medium">{item.project_name}</span>
+                            <span className="text-muted-foreground">
+                              {REASON_LABEL[item.reason]}
+                            </span>
+                          </span>
+                          <span className="mt-1 block break-all font-mono text-xs text-muted-foreground">
+                            {item.path}
+                          </span>
                         </span>
-                      </div>
-                      <p className="mt-1 break-all font-mono text-xs text-muted-foreground">
-                        {item.path}
-                      </p>
+                      </label>
                     </li>
                   ))}
                 </ul>
@@ -301,7 +320,7 @@ function CleanEligibleBody({
               void handleConfirm();
             }}
           >
-            {`Remove ${items.length} ${items.length === 1 ? "worktree" : "worktrees"}`}
+            {`Remove ${selected.length} ${selected.length === 1 ? "worktree" : "worktrees"}`}
           </AlertDialogAction>
         )}
       </AlertDialogFooter>

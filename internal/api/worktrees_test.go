@@ -20,10 +20,8 @@ import (
 
 // newWorktreeServer wires the full backend surface the worktree endpoints
 // need: task routes (provisioning), session routes, and the worktree routes,
-// all sharing one DB, one worktree.Service, and one session.Manager. The
-// worktree routes get a zero-value tmux.Client — on an unconfigured socket
-// HasSession errs for every name, so liveTmuxNames collects nothing, which is
-// exactly the tmux-absent behavior the non-tmux tests want.
+// all sharing one DB, one worktree.Service, and one session.Manager.
+// Tests that exercise detached terminals supply a dedicated tmux client.
 func newWorktreeServer(t *testing.T) (*httptest.Server, *testWorktreeEnv) {
 	t.Helper()
 	return newWorktreeServerWithTmux(t, tmux.Client{})

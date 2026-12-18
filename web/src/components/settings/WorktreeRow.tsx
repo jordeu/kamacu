@@ -43,7 +43,7 @@ function removalHint(root: string, blocked: string | null) {
  * `[classification] [path (flex-1, truncate)] [flag chips] [association] [action]`.
  *
  * Classification badge is muted for Referenced/Orphan/Stale and red only for
- * Blocked (UI-SPEC § Color). Flag chips (Dirty/Unpushed/Stash) render only when
+ * Blocked (UI-SPEC § Color). Flag chips for cleanup blockers render only when
  * their count > 0 — a pristine row is quiet. The Remove action opens the
  * force-remove confirm; a `blocked` remove degrades to the inline D-01 banner
  * with a COPYABLE `sudo rm -rf <path>` hint — the app never runs the command
@@ -52,13 +52,10 @@ function removalHint(root: string, blocked: string | null) {
 export function WorktreeRow({ row }: WorktreeRowProps) {
   const clearPointer = useClearPointer();
 
-  // Blocked is seeded from the server row and can also become true after a
-  // remove attempt returns {outcome:"blocked"} (tracked here so the banner
-  // shows without a full refetch round-trip).
-  const [blocked, setBlocked] = useState(row.blocked);
-  const [blockedPath, setBlockedPath] = useState<string | null>(
-    row.blocked_path,
-  );
+  // A failed attempt can add a warning before the refreshed inventory arrives.
+  const [failure, setFailure] = useState<{ row: WorktreeRowData; path: string | null }>();
+  const blocked = row.blocked || failure?.row === row;
+  const blockedPath = failure?.row === row ? failure.path : row.blocked_path;
   const [removeOpen, setRemoveOpen] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
@@ -68,7 +65,7 @@ export function WorktreeRow({ row }: WorktreeRowProps) {
   const classificationBadge = blocked ? (
     <Badge variant="destructive">{`Blocked`}</Badge>
   ) : row.classification === "referenced" ? (
-    <Badge variant="secondary">{`Referenced`}</Badge>
+    <Badge variant="secondary">{row.pr_state ? "PR review" : "Done"}</Badge>
   ) : row.classification === "orphan" ? (
     <Badge variant="outline" className="text-muted-foreground">
       {`Orphan`}
@@ -117,12 +114,21 @@ export function WorktreeRow({ row }: WorktreeRowProps) {
             {`Dirty`}
           </Badge>
         )}
-        {row.unpushed === null ? (
-          <Badge variant="outline">{`Unpushed?`}</Badge>
-        ) : (
-          row.unpushed > 0 && <Badge variant="outline">{`Unpushed`}</Badge>
+        {row.sessions > 0 && (
+          <Badge variant="outline">
+            {row.sessions} {row.sessions === 1 ? "session" : "sessions"} running
+          </Badge>
         )}
-        {row.stash > 0 && <Badge variant="outline">{`Stash`}</Badge>}
+        {row.sessions_unavailable && (
+          <Badge variant="outline">Can’t verify terminal sessions</Badge>
+        )}
+        {row.locked && <Badge variant="outline">Locked</Badge>}
+        {row.detached && <Badge variant="outline">Detached HEAD</Badge>}
+        {!isStale && !row.detached && (row.unpushed === null ? (
+          <Badge variant="outline">History unavailable</Badge>
+        ) : (
+          row.unpushed > 0 && <Badge variant="outline">Unpushed</Badge>
+        ))}
 
         {/* Association: Task/PR text for referenced rows; nothing for orphans. */}
         {row.association && (
@@ -134,7 +140,7 @@ export function WorktreeRow({ row }: WorktreeRowProps) {
 
         {/* Row action: Remove (referenced/orphan) / Clear pointer (stale). A
             blocked row has no active Remove — the banner below is the action. */}
-        {!blocked &&
+        {!blocked && !row.sessions_unavailable &&
           (isStale ? (
             <Button
               variant="outline"
@@ -160,27 +166,32 @@ export function WorktreeRow({ row }: WorktreeRowProps) {
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
           <div className="min-w-0 space-y-2">
             <p className="text-sm">
-              Kamacu couldn’t remove this directory. Check its ownership and save any files you need.
-              {command && " Review the full path before using this command. It permanently deletes the directory and its contents."}
+              Kamacu needs permission to remove files here. Check the directory’s
+              ownership and permissions, then refresh the list.
             </p>
-            <div className="flex items-center gap-2">
-              <code className="min-w-0 flex-1 select-all whitespace-pre-wrap break-all font-mono text-xs">
-                {command ?? blockedPath ?? row.path}
-              </code>
-              {command && <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={copyState === "copied" ? "Command copied" : "Copy command"}
-                onClick={() => void copyHint()}
-              >
-                {copyState === "copied" ? (
-                  <Check className="size-4" />
-                ) : (
-                  <Copy className="size-4" />
-                )}
-              </Button>}
-            </div>
-            {copyState === "failed" && <p role="status" className="text-sm">Select the command above and copy it manually.</p>}
+            <code className="block select-all whitespace-pre-wrap break-all font-mono text-xs">
+              {blockedPath ?? row.path}
+            </code>
+            {command && (
+              <details className="space-y-2 text-sm">
+                <summary className="cursor-pointer">Show manual deletion command</summary>
+                <p>Review the full path first. This command permanently deletes the directory and its contents.</p>
+                <div className="flex items-center gap-2">
+                  <code className="min-w-0 flex-1 select-all whitespace-pre-wrap break-all font-mono text-xs">
+                    {command}
+                  </code>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={copyState === "copied" ? "Command copied" : "Copy command"}
+                    onClick={() => void copyHint()}
+                  >
+                    {copyState === "copied" ? <Check className="size-4" /> : <Copy className="size-4" />}
+                  </Button>
+                </div>
+                {copyState === "failed" && <p role="status">Select the command above and copy it manually.</p>}
+              </details>
+            )}
           </div>
         </div>
       )}
@@ -191,10 +202,7 @@ export function WorktreeRow({ row }: WorktreeRowProps) {
           open={removeOpen}
           onOpenChange={setRemoveOpen}
           row={row}
-          onBlocked={(path) => {
-            setBlocked(true);
-            setBlockedPath(path);
-          }}
+          onBlocked={(path) => setFailure({ row, path })}
         />
       )}
 
@@ -205,7 +213,8 @@ export function WorktreeRow({ row }: WorktreeRowProps) {
             <AlertDialogHeader>
               <AlertDialogTitle>{`Clear stale pointer?`}</AlertDialogTitle>
               <AlertDialogDescription>
-                {`The task's worktree link points to a directory that no longer exists. This clears the link and prunes the stale git registration. The task and its branch are kept.`}
+                Git no longer lists this checkout. Clearing the link keeps the
+                task, its branch and any remaining files.
               </AlertDialogDescription>
             </AlertDialogHeader>
             {clearPointer.isError && (

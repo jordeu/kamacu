@@ -406,7 +406,7 @@ func TestSessionImportProtectsLinkedCheckoutAfterDeletion(t *testing.T) {
 	}
 	e.request(t, "DELETE", path, nil, 204)
 	e.request(t, "POST", "worktrees/remove", force, 404)
-	removed, reason, err := CleanupWorktreeGated(t.Context(), e.db, e.wt, e.mgr, tmux.Client{}, nil, 0, repo, linked, 0, true, true)
+	removed, reason, err := CleanupWorktreeGated(t.Context(), e.db, e.wt, e.mgr, tmux.Client{}, 0, repo, linked, true, true)
 	if removed || err != nil || reason != adoptedReason {
 		t.Fatalf("orphan force cleanup = %v %q %v", removed, reason, err)
 	}

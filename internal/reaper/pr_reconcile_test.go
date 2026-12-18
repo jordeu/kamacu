@@ -155,7 +155,7 @@ func countTasks(t *testing.T, db *sql.DB, id int64) int {
 
 // newReconciler builds the production-shaped reaper (NewWithPR) with a real empty
 // *session.Manager (no PTYs — the clean case has no sessions), a real worktree
-// service, a zero tmux.Client (Socket=="" -> liveTmuxNames returns nil), and the
+// service, a zero tmux.Client, and the
 // spy.
 func newReconciler(db *sql.DB, spy *spyPRState) *Reaper {
 	return NewWithPR(db, session.NewManager(), worktree.NewService(""), tmux.Client{}, spy)
@@ -353,7 +353,7 @@ func TestReconcileManualNeverTouched(t *testing.T) {
 }
 
 func TestCleanupDoneWorktrees(t *testing.T) {
-	for _, state := range []string{"clean", "dirty", "local-commit", "adopted"} {
+	for _, state := range []string{"clean", "dirty", "local-commit", "adopted", "detached", "locked", "running"} {
 		keep := state != "clean"
 		t.Run(state, func(t *testing.T) {
 			db := newReaperDB(t)
@@ -363,14 +363,26 @@ func TestCleanupDoneWorktrees(t *testing.T) {
 			if _, err := db.Exec(`UPDATE tasks SET status='done' WHERE id=1`); err != nil {
 				t.Fatal(err)
 			}
-			if state == "adopted" {
+			r := newReconciler(db, nil)
+			switch state {
+			case "adopted":
 				if _, err := db.Exec("INSERT INTO adopted_directories(path) VALUES (?)", fx.wtPath); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := db.Exec("UPDATE tasks SET adopted_root=worktree_path WHERE id=1"); err != nil {
 					t.Fatal(err)
 				}
-			} else if keep {
+			case "detached":
+				gitT(t, fx.wtPath, "switch", "--detach")
+			case "locked":
+				gitT(t, fx.repoDir, "worktree", "lock", fx.wtPath)
+			case "running":
+				sess, err := r.sessionMgr.Spawn(session.SpawnOpts{TaskID: 1, Cwd: fx.wtPath, Shell: "/bin/sh"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer sess.Stop()
+			case "dirty", "local-commit":
 				if err := os.WriteFile(filepath.Join(fx.wtPath, "local.txt"), []byte("keep"), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -379,7 +391,10 @@ func TestCleanupDoneWorktrees(t *testing.T) {
 				gitT(t, fx.wtPath, "add", "local.txt")
 				gitT(t, fx.wtPath, "commit", "-m", "unpublished work")
 			}
-			newReconciler(db, nil).cleanupDoneOnce(context.Background())
+			r.cleanupDoneOnce(t.Context())
+			if state == "running" && r.sessionMgr.ListByTask(1)[0].Status != session.StatusRunning {
+				t.Fatal("cleanup stopped a live session")
+			}
 			_, err := os.Stat(fx.wtPath)
 			if keep && err != nil {
 				t.Fatalf("protected tree removed: %v", err)
@@ -434,5 +449,60 @@ func TestPRCleanupSkipsReusedTaskID(t *testing.T) {
 	}
 	if _, err := os.Stat(fx.wtPath); err != nil {
 		t.Fatal("replacement worktree removed", err)
+	}
+}
+
+func TestDoneCleanupKeepsPublishedBranchStashAndTaskHistory(t *testing.T) {
+	db := newReaperDB(t)
+	fx := makePRFixture(t, 42)
+	linkProjectRepo(t, db, fx.repoDir)
+	insertManualTask(t, db, 1, fx.wtPath)
+	if _, err := db.Exec("UPDATE tasks SET status='done', codex_session_id='keep' WHERE id=1"); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, fx.wtPath, "commit", "--allow-empty", "-m", "published topic")
+	gitT(t, fx.wtPath, "push", "-u", "origin", "HEAD:refs/heads/topic")
+	head := gitT(t, fx.wtPath, "rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(fx.repoDir, "file.txt"), []byte("main checkout WIP"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	gitT(t, fx.repoDir, "stash", "push")
+	stash := gitT(t, fx.repoDir, "rev-parse", "refs/stash")
+
+	r := newReconciler(db, nil)
+	r.cleanupDoneOnce(t.Context())
+	r.cleanupDoneOnce(t.Context())
+	if _, err := os.Stat(fx.wtPath); !os.IsNotExist(err) {
+		t.Fatalf("published worktree remains: %v", err)
+	}
+	if gitT(t, fx.repoDir, "rev-parse", "refs/heads/pr/42") != head || gitT(t, fx.repoDir, "rev-parse", "refs/stash") != stash {
+		t.Fatal("cleanup changed a branch or stash")
+	}
+	var kept bool
+	if err := db.QueryRow("SELECT worktree_path IS NULL AND branch IS NULL AND codex_session_id='keep' FROM tasks WHERE id=1").Scan(&kept); err != nil || !kept {
+		t.Fatal("expected resumable task without checkout", err)
+	}
+}
+
+func TestDoneCleanupRejectsStaleScan(t *testing.T) {
+	db := newReaperDB(t)
+	fx := makePRFixture(t, 42)
+	linkProjectRepo(t, db, fx.repoDir)
+	insertManualTask(t, db, 1, fx.wtPath)
+	r := newReconciler(db, nil)
+	snapshot := doneTask{id: 1, repo: fx.repoDir, path: fx.wtPath}
+	for _, update := range []string{
+		"status='in_progress'",
+		"status='done', done_at='2026-12-17T00:00:00.000Z'",
+		"done_at=NULL, context_key=lower(hex(randomblob(16)))",
+		"context_key=NULL, worktree_path=NULL",
+	} {
+		if _, err := db.Exec("UPDATE tasks SET " + update + " WHERE id=1"); err != nil {
+			t.Fatal(err)
+		}
+		r.cleanupDoneTask(t.Context(), snapshot)
+		if _, err := os.Stat(fx.wtPath); err != nil {
+			t.Fatalf("removed checkout after %s: %v", update, err)
+		}
 	}
 }

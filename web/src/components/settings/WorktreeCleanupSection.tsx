@@ -12,8 +12,8 @@ import { ProjectAvatar } from "@/components/ui/ProjectAvatar";
 import { WorktreeRow } from "@/components/settings/WorktreeRow";
 import { CleanEligibleDialog } from "@/components/settings/CleanEligibleDialog";
 
-const SECTION_HELP = `Every git worktree across all projects. Removing a worktree never deletes its branch.`;
-const EMPTY = `No worktrees to clean up. Every task and PR worktree is accounted for.`;
+const SECTION_HELP = "Every 10 minutes, Kamacu removes clean Done worktrees with no running sessions or local-only commits. Git branches and stashes are kept.";
+const EMPTY = "No registered worktrees need cleanup.";
 
 /**
  * The WTREE-01..04 cleanup panel — one more Settings <section> in the 640px
@@ -33,6 +33,7 @@ export function WorktreeCleanupSection() {
 
   const total = data?.counts.total ?? 0;
   const orphaned = data?.counts.orphaned ?? 0;
+  const folders = data?.unregistered ?? [];
 
   return (
     <section id="worktree-cleanup" tabIndex={-1} className="flex scroll-mt-28 flex-col gap-3">
@@ -110,6 +111,27 @@ export function WorktreeCleanupSection() {
         </div>
       )}
 
+      {folders.length > 0 && (
+        <details className="rounded-lg border px-3 py-2 text-sm">
+          <summary className="cursor-pointer font-medium">
+            {folders.length} {folders.length === 1 ? "folder" : "folders"} with missing Git metadata
+          </summary>
+          <p className="my-2 text-xs text-muted-foreground">
+            These may be leftovers from earlier cleanups. Kamacu can’t check them
+            for local changes and won’t remove them. Review the files on disk.
+          </p>
+          <ul className="max-h-64 divide-y overflow-y-auto">
+            {folders.map(({ path, reason }) => (
+              <li key={path} className="space-y-1 py-2">
+                <p className="select-all break-all font-mono text-xs">{path}</p>
+                <p className="text-xs text-muted-foreground">
+                  {reason === "broken_link" ? "Broken .git link" : "Missing .git file"}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <CleanEligibleDialog open={cleanOpen} onOpenChange={setCleanOpen} />
     </section>
   );

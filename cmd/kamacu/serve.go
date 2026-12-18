@@ -538,21 +538,12 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	// only become orphaned through paths Kamacu already controls, D-99).
 	sweepOrphanTmux(context.Background(), db, tmuxClient)
 
-	// Background reaper (REAP-01 + GHCLN-01/02): the app's background goroutine.
-	// It runs TWO passes per tick:
-	//   1. Done-TTL: kills bash + tmux + agent sessions of tasks left in Done
-	//      past the configured done_session_ttl, clocked from done_at, keeping
-	//      each agent resumable (claude_session_id/transcript untouched, D-96)
-	//      and never touching worktrees (D-87).
-	//   2. PR reconcile (13-02): for each source='github_pr' task that still
-	//      owns a worktree, read the PR's state via ghSvc (the PRStateGetter);
-	//      a MERGED/CLOSED PR with a pristine, idle worktree is auto-removed and
-	//      its row deleted (D-07), gated conservatively (dirty/unpushed/stash/
-	//      session) and NEVER forced (force=false, stopSessions=false, D-05).
-	//      ghSvc is the SAME *github.Service the PR routes use — no new construction.
+	// Each sweep expires Done sessions, reclaims idle Done worktrees
+	// independently of the session timeout, then checks merged/closed PRs.
+	// Only PR reconciliation can delete a task row.
 	go api.RunTaskSnoozer(ctx, db)
 	go reaper.NewWithPR(db, mgr, wtSvc, tmuxClient, ghSvc, folders).Run(ctx)
-	slog.Info("session reaper started (Done-TTL + PR reconcile)")
+	slog.Info("reaper started for Done sessions, worktrees and PR reviews")
 
 	// hostCheck (DNS-rebinding defense) wraps the mux by default; the opt-in
 	// --insecure-allow-remote path serves the mux directly so non-loopback

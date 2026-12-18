@@ -66,7 +66,7 @@ Check the version printed above. If you [built from source](operations.md#develo
 2. Select **Test connection**, then **Save**. Choose the saved model under **Global default (including Scratchpad)**.
 3. Use **Add project → Local folder**. If GitHub integration is off, the path field appears immediately. Enter the path printed by `git rev-parse --show-toplevel` in your local repository and select **Add project**. Next to the project in the sidebar, open **⋯ → Project settings → Agent**, choose your installed CLI and select **Save changes**.
 4. Choose **New task**, give it a title and description, and select **Create & Start**. When the CLI is ready, select **⋯ → Insert description**. This pastes the text into the prompt. Review it and press **Enter** to submit.
-5. Inspect the changes in **Diff** and preserve any work you want to keep. Drag the card to **Done** on the board. Select **Keep worktree** to keep the files.
+5. Inspect the changes in **Diff** and preserve any work you want to keep. Drag the card to **Done** on the board. **Keep worktree** defers removal until [automatic cleanup](settings.md#cleanup).
 
 ### First launch
 
@@ -154,7 +154,7 @@ Press **N** on the board or click **New task**. Give it a title such as “Docum
 2. To use your description as the first prompt, check **Send description on Create & Start**. It starts unchecked and resets if you change the agent or model. **Create task** always saves the task for later. **Create & Start** opens the agent terminal. Pressing Enter in the title field also starts the agent when setup is complete.
 3. If you checked the box, watch for the delivery status. Kamacu waits for an empty prompt and attempts to send the description once. If delivery is unconfirmed, check the terminal before sending it again. For a manual start, type your prompt or choose **Agent actions → Send description** to submit the saved text immediately.
 4. Open **Diff** and read the changed lines. Use **+** for a shell in the task’s worktree, then run `git status --short` to confirm which files changed. Use **Copy path** beside the branch to open the same folder in your editor.
-5. Commit or otherwise preserve changes you want to keep. Use the status menu under the task title or drag the card to **Done** on the board. Choose **Keep worktree** if you need the files.
+5. Commit or otherwise preserve changes you want to keep. Use the status menu under the task title or drag the card to **Done** on the board. **Keep worktree** defers removal until [automatic cleanup](settings.md#cleanup).
 
 The **Agent actions** menu is at the top right of the terminal. On a phone, look for **⋯**. On [release 1.15.0](#release-1150), use **⋯ → Insert description** and press **Enter** after reviewing the text.
 
