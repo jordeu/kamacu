@@ -69,7 +69,7 @@ exec /bin/cat
 	RoutesWithProjectContext(mux, e.db, e.wt, e.mgr, tmux.Client{}, folders)
 	SessionRoutes(mux, e.mgr, e.db, tmux.Client{})
 	AgentRoutes(mux, e.mgr, e.db)
-	DiffRoutes(mux, e.db, e.wt)
+	DiffRoutes(mux, e.db, e.wt, e.mgr)
 	WorktreeRoutes(mux, e.db, e.wt, e.mgr, tmux.Client{})
 	WorktreeCleanupRoutes(mux, e.db, e.wt, e.mgr, tmux.Client{}, nil)
 	e.srv = httptest.NewServer(mux)

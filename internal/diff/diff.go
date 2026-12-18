@@ -49,7 +49,7 @@ func run(ctx context.Context, dir string, args ...string) (string, error) {
 func runNoIndex(ctx context.Context, dir, relpath string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", "-C", dir,
 		"-c", "core.quotePath=false",
-		"diff", "--no-index", "--no-color", "--no-ext-diff", "/dev/null", relpath)
+		"diff", "--no-index", "--no-color", "--no-ext-diff", "--full-index", "/dev/null", relpath)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
@@ -108,7 +108,7 @@ func Compute(ctx context.Context, wt, base string) (*Diff, error) {
 		return nil, err
 	}
 	patchOut, err := run(ctx, wt, "-c", "core.quotePath=false",
-		"diff", "--no-color", "--no-ext-diff", mb)
+		"diff", "--no-color", "--no-ext-diff", "--full-index", mb)
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +130,7 @@ func Compute(ctx context.Context, wt, base string) (*Diff, error) {
 			f.Status = sec.Status
 			f.Binary = sec.Binary
 			f.OldPath = sec.OldPath
+			f.metadata = sec.metadata
 			f.Hunks = sec.Hunks
 		}
 		if rec.Binary {
@@ -207,9 +208,11 @@ func Compute(ctx context.Context, wt, base string) (*Diff, error) {
 	// left at its zero value here — Compute is DB-free; the API handler fills it.
 	for i := range files {
 		files[i].Hash = hashFile(files[i])
+		sum := sha256.Sum256([]byte(files[i].Hash + files[i].metadata))
+		files[i].ReviewHash = hex.EncodeToString(sum[:])
 	}
 
-	d := &Diff{Files: files}
+	d := &Diff{Files: files, MergeBase: mb}
 	if d.Files == nil {
 		d.Files = []File{} // D-63 empty state: never null
 	}
@@ -355,8 +358,8 @@ func refExists(ctx context.Context, wt, ref string) bool {
 // Binary files carry a content-invariant header and NO hunks, so their hash is
 // stable regardless of the underlying bytes. A binary whose bytes change without
 // a status/path/header change keeps its hash and thus its Viewed state — this is
-// the accepted, documented strict-D-01 limitation (blob OIDs are intentionally
-// NOT captured in parse.go); do NOT "fix" it by folding in index <oid>..<oid>.
+// the accepted, documented strict-D-01 limitation. Only ReviewHash includes
+// the blob OIDs and mode metadata.
 func hashFile(f File) string {
 	h := sha256.New()
 	ws := func(s string) { fmt.Fprintf(h, "%d:", len(s)); io.WriteString(h, s) }

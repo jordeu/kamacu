@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { FileText } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { useTaskDiffContent, type DiffFile } from "@/api/diffs";
+import { useTaskDiffContent, type Comparison, type DiffFile } from "@/api/diffs";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -31,8 +31,8 @@ import { UnifiedDiffBody } from "@/components/task/UnifiedDiffBody";
  * the document still reads in order. FileTree row clicks stay SCROLL-ONLY
  * (UI-SPEC Decision 1) — this control is the only entry point.
  *
- * A "rendered / source" switch (MDV-02) falls back to the existing unified
- * diff via the same UnifiedDiffBody the file section renders. Loud diff color
+ * A "rendered / source" switch (MDV-02) falls back to the original unified
+ * patch via UnifiedDiffBody. Loud diff color
  * stays inside the diff content (the rendered document / unified body); the
  * dialog chrome stays neutral popover/ring (05-UI-SPEC Layout & Color).
  */
@@ -185,15 +185,18 @@ function rehypeMdv(opts: {
 export function MarkdownDiffDialog({
   taskId,
   file,
+  comparison,
 }: {
   taskId: number;
   file: DiffFile;
+  comparison: Comparison;
 }) {
   const [open, setOpen] = useState(false);
   // Fetch only while the dialog is open (MDV-01 data source gating).
   const { data, isPending, isError, error, refetch } = useTaskDiffContent(
     taskId,
-    file.path,
+    file,
+    comparison,
     open,
   );
 

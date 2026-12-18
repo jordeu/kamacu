@@ -2,18 +2,19 @@ package diff
 
 import (
 	"context"
+	"crypto/sha1"
+	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io/fs"
+	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"strconv"
 	"strings"
 )
 
-// Content size cap. The Markdown viewer renders prose documents; anything past
-// 2 MiB of text is not a document a human reads in a popup, and unbounded
-// reads would let a pathological file balloon the JSON response.
+// Bound each side independently. Extra context, full file and Markdown
+// views all share this limit, and the original patch remains accessible.
 const maxContentBytes = 2 << 20
 
 // ErrNotInDiff reports that the requested path is not part of the task's diff
@@ -25,8 +26,11 @@ var ErrNotInDiff = errors.New("path not in diff")
 // ErrTooLarge reports one of the texts exceeded maxContentBytes.
 var ErrTooLarge = errors.New("file is too large to render")
 
+// ErrContentChanged covers both stale requests and writes during the read.
+var ErrContentChanged = errors.New("file changed since this diff was loaded, refresh the diff to read its context")
+
 // FileContent is the full two-sided text of ONE file's diff — the payload of
-// GET /api/tasks/{id}/diff/content (the Diff tab's Markdown viewer). The
+// GET /api/tasks/{id}/diff/content (extra context and full-file views). The
 // hunks in the main diff response carry only ±3 context lines, so the NEW
 // document (and the OLD text of a between-hunks deletion) cannot be
 // reconstructed client-side; this supplies both sides whole and lets the
@@ -38,9 +42,11 @@ var ErrTooLarge = errors.New("file is too large to render")
 //	          staged + unstaged + untracked vs the merge-base is exactly the
 //	          working tree); nil for deleted files.
 type FileContent struct {
-	Status  string  `json:"status"` // modified | new | deleted | renamed
-	OldText *string `json:"oldText"`
-	NewText *string `json:"newText"`
+	Status     string  `json:"status"` // modified | new | deleted | renamed
+	ReviewHash string  `json:"reviewHash"`
+	MergeBase  string  `json:"mergeBase"`
+	OldText    *string `json:"oldText"`
+	NewText    *string `json:"newText"`
 }
 
 // Content returns the two full texts for one file in the worktree wt vs base
@@ -56,15 +62,6 @@ func Content(ctx context.Context, wt, base, path string) (*FileContent, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The old side of `git diff <mb>` is the MERGE-BASE version, not the
-	// base ref's tip (three-dot semantics — base movement is excluded), so
-	// resolve the merge-base sha the same way Compute does.
-	mbOut, err := run(ctx, wt, "merge-base", base, "HEAD")
-	if err != nil {
-		return nil, err
-	}
-	mb := strings.TrimSpace(mbOut)
-
 	var f *File
 	for i := range d.Files {
 		if d.Files[i].Path == path {
@@ -76,7 +73,7 @@ func Content(ctx context.Context, wt, base, path string) (*FileContent, error) {
 		return nil, ErrNotInDiff
 	}
 
-	fc := &FileContent{Status: f.Status}
+	fc := &FileContent{Status: f.Status, ReviewHash: f.ReviewHash, MergeBase: d.MergeBase}
 
 	// Old side: the merge-base blob of the old path for renames.
 	if f.Status != "new" {
@@ -84,9 +81,16 @@ func Content(ctx context.Context, wt, base, path string) (*FileContent, error) {
 		if f.OldPath != nil {
 			oldPath = *f.OldPath
 		}
-		rev := mb + ":" + oldPath
+		rev := d.MergeBase + ":" + oldPath
 		if objectExists(ctx, wt, rev) {
-			s, err := run(ctx, wt, "show", rev)
+			size, err := run(ctx, wt, "cat-file", "-s", rev)
+			if err != nil {
+				return nil, err
+			}
+			if n, err := strconv.Atoi(strings.TrimSpace(size)); err != nil || n > maxContentBytes {
+				return nil, ErrTooLarge
+			}
+			s, err := run(ctx, wt, "cat-file", "blob", rev)
 			if err != nil {
 				return nil, err
 			}
@@ -97,16 +101,17 @@ func Content(ctx context.Context, wt, base, path string) (*FileContent, error) {
 		}
 	}
 
-	// New side: the worktree file on disk. path is pre-validated by the
-	// handler (relative, no .., bounded), so Join cannot escape wt.
-	if b, err := os.ReadFile(filepath.Join(wt, path)); err == nil {
-		if len(b) > maxContentBytes {
-			return nil, ErrTooLarge
+	if f.Status != "deleted" {
+		s, err := worktreeText(wt, path)
+		if err != nil {
+			return nil, err
 		}
-		s := string(b)
+		// The agent may write between git diff and our read. Only show lines
+		// from the exact new blob that produced this patch.
+		if !matchesBlob(f.metadata, s, fc.OldText) {
+			return nil, ErrContentChanged
+		}
 		fc.NewText = &s
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
 
 	// Defensive: a diff file always has at least one side; neither means the
@@ -117,6 +122,60 @@ func Content(ctx context.Context, wt, base, path string) (*FileContent, error) {
 	}
 
 	return fc, nil
+}
+
+// Read the link text that Git diffs, never the target of a symlink.
+func worktreeText(wt, path string) (string, error) {
+	root, err := os.OpenRoot(wt)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	info, err := root.Lstat(path)
+	if err != nil {
+		return "", ErrContentChanged
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return root.Readlink(path)
+	}
+	if !info.Mode().IsRegular() {
+		return "", ErrNotInDiff
+	}
+	if info.Size() > maxContentBytes {
+		return "", ErrTooLarge
+	}
+	file, err := root.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	b, err := io.ReadAll(io.LimitReader(file, maxContentBytes+1))
+	if len(b) > maxContentBytes {
+		return "", ErrTooLarge
+	}
+	return string(b), err
+}
+
+func matchesBlob(metadata, text string, old *string) bool {
+	// Pure renames and mode-only changes have no index line.
+	for line := range strings.SplitSeq(metadata, "\n") {
+		if !strings.HasPrefix(line, "index ") {
+			continue
+		}
+		_, next, _ := strings.Cut(line, "..")
+		oid, _, _ := strings.Cut(next, " ")
+		matches := func(s string) bool {
+			h := sha1.New() // Git's default object format
+			if len(oid) == sha256.Size*2 {
+				h = sha256.New()
+			}
+			fmt.Fprintf(h, "blob %d\x00", len(s))
+			io.WriteString(h, s)
+			return fmt.Sprintf("%x", h.Sum(nil)) == oid
+		}
+		return matches(text) || strings.Contains(text, "\r\n") && matches(strings.ReplaceAll(text, "\r\n", "\n"))
+	}
+	return old != nil && (*old == text || *old == strings.ReplaceAll(text, "\r\n", "\n")) || old == nil && text == ""
 }
 
 // objectExists is a quiet, network-free check that rev (e.g. "<ref>:<path>")

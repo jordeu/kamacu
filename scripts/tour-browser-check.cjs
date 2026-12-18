@@ -361,12 +361,14 @@ async function run() {
             : [],
         "tasks/104/diff": {
           base: "main",
+          mergeBase: "baseline",
           totals: { files: 2, additions: 7, deletions: 1, uncommitted: 2, unpushed: 0 },
           files: [
             {
               path: "src/trails.ts",
               status: "modified",
               hash: "abc",
+              reviewHash: "abc",
               additions: 3,
               deletions: 1,
               uncommitted: true,
@@ -374,12 +376,12 @@ async function run() {
                 {
                   header: "@@ -10,3 +10,5 @@",
                   lines: [
-                    { kind: "context", text: "export async function openTrail(id: string) {" },
-                    { kind: "del", text: "  return fetchTrail(id);" },
-                    { kind: "add", text: "  const saved = await trailStore.get(id);" },
-                    { kind: "add", text: "  if (saved) return saved;" },
-                    { kind: "add", text: "  return fetchTrail(id);" },
-                    { kind: "context", text: "}" },
+                    { kind: "context", text: " export async function openTrail(id: string) {" },
+                    { kind: "del", text: "-  return fetchTrail(id);" },
+                    { kind: "add", text: "+  const saved = await trailStore.get(id);" },
+                    { kind: "add", text: "+  if (saved) return saved;" },
+                    { kind: "add", text: "+  return fetchTrail(id);" },
+                    { kind: "context", text: " }" },
                   ],
                 },
               ],
@@ -388,6 +390,7 @@ async function run() {
               path: "src/trails.test.ts",
               status: "modified",
               hash: "def",
+              reviewHash: "def",
               additions: 4,
               deletions: 0,
               uncommitted: true,
@@ -395,11 +398,11 @@ async function run() {
                 {
                   header: "@@ -18,1 +18,5 @@",
                   lines: [
-                    { kind: "context", text: 'describe("saved trails", () => {' },
-                    { kind: "add", text: '  it("opens a saved trail offline", async () => {' },
-                    { kind: "add", text: "    await trailStore.set(trail.id, trail);" },
-                    { kind: "add", text: "    expect(await openTrail(trail.id)).toEqual(trail);" },
-                    { kind: "add", text: "  });" },
+                    { kind: "context", text: ' describe("saved trails", () => {' },
+                    { kind: "add", text: '+  it("opens a saved trail offline", async () => {' },
+                    { kind: "add", text: "+    await trailStore.set(trail.id, trail);" },
+                    { kind: "add", text: "+    expect(await openTrail(trail.id)).toEqual(trail);" },
+                    { kind: "add", text: "+  });" },
                   ],
                 },
               ],

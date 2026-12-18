@@ -64,7 +64,7 @@ func newRecoveryProcess(t *testing.T, mgr *session.Manager, db *sql.DB, wt *work
 	mux.HandleFunc("GET /api/agents/status", ah.status)
 
 	// The wired diff path (ADD DiffRoutes vs the Phase 4 harness).
-	DiffRoutes(mux, db, wt)
+	DiffRoutes(mux, db, wt, mgr)
 
 	srv := httptest.NewServer(mux)
 	mgr.SetAgentConfig(session.AgentConfig{

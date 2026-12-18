@@ -23,14 +23,18 @@
 //   - `\ No newline at end of file` markers are dropped, never rendered.
 package diff
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 // Diff is the response shape GET /api/tasks/{id}/diff returns — the EXACT
 // contract the 05-04 frontend renders against (05-RESEARCH.md Pattern 4).
 type Diff struct {
-	Base   string `json:"base"`
-	Totals Totals `json:"totals"`
-	Files  []File `json:"files"`
+	Base      string `json:"base"`
+	MergeBase string `json:"mergeBase"`
+	Totals    Totals `json:"totals"`
+	Files     []File `json:"files"`
 }
 
 // Totals is the "N files changed, +A −B" header data. Uncommitted/Unpushed
@@ -54,10 +58,14 @@ type File struct {
 	// therefore no matching Viewed row. Base movement that leaves a file's hunks
 	// untouched leaves its hash unchanged (D-01). Binary files hash a
 	// content-invariant "Binary file changed" header (no hunks); the underlying
-	// blob OIDs are intentionally NOT captured (strict D-01, rendered-only), so a
+	// blob OIDs are intentionally excluded from Hash (strict D-01), so a
 	// binary whose bytes change without a status/path/header change keeps its
 	// hash — an accepted, documented limitation, not a bug.
 	Hash string `json:"hash"`
+	// ReviewHash also covers the blob IDs and modes. A binary replacement or
+	// an EOF-only edit must invalidate a note even when Viewed stays the same.
+	ReviewHash string `json:"reviewHash"`
+	metadata   string
 	// Viewed reflects whether this exact rendered diff (task+path+Hash) is marked
 	// reviewed. Populated by the API handler from the diff_viewed store; it is the
 	// zero value (false) here because Compute is DB-free.
@@ -228,22 +236,26 @@ func parsePatch(out string) []File {
 // applyHeader updates the current File from one pre-hunk header line.
 func applyHeader(f *File, line string) {
 	switch {
+	case strings.HasPrefix(line, "index "), strings.HasPrefix(line, "old mode "), strings.HasPrefix(line, "new mode "):
+		f.metadata += line + "\n"
 	case strings.HasPrefix(line, "Binary files "):
 		f.Binary = true
 	case strings.HasPrefix(line, "new file mode"):
+		f.metadata += line + "\n"
 		f.Status = "new"
 	case strings.HasPrefix(line, "deleted file mode"):
+		f.metadata += line + "\n"
 		f.Status = "deleted"
 	case strings.HasPrefix(line, "rename from "):
 		f.Status = "renamed"
-		old := strings.TrimPrefix(line, "rename from ")
+		old := unquotePath(strings.TrimPrefix(line, "rename from "))
 		f.OldPath = &old
 	case strings.HasPrefix(line, "rename to "):
 		f.Status = "renamed"
-		f.Path = strings.TrimPrefix(line, "rename to ")
+		f.Path = unquotePath(strings.TrimPrefix(line, "rename to "))
 	case strings.HasPrefix(line, "--- "):
 		// Source path; for deletions +++ is /dev/null so this is the only path.
-		if p, ok := patchPath(line, "--- "); ok && f.Path == "" {
+		if p, ok := patchPath(line, "--- "); ok {
 			f.Path = p
 		}
 	case strings.HasPrefix(line, "+++ "):
@@ -257,11 +269,23 @@ func applyHeader(f *File, line string) {
 
 // pathFromDiffGit extracts a path from a `diff --git a/<p> b/<p>` header. It
 // returns the b-side path (always present, identical to a-side except for
-// renames where the rename headers override). Paths with spaces are rare in
-// this app and git quotes them only when core.quotePath is on (we force it
-// off); the heuristic takes the b/ token to end-of-line.
+// renames where the rename headers override). Binary and mode-only changes
+// have no ---/+++ pair to use instead.
 func pathFromDiffGit(line string) (string, bool) {
 	rest := strings.TrimPrefix(line, "diff --git ")
+	if strings.HasPrefix(rest, `"`) {
+		first, err := strconv.QuotedPrefix(rest)
+		if err != nil {
+			return "", false
+		}
+		dst := unquotePath(strings.TrimPrefix(rest[len(first):], " "))
+		return strings.CutPrefix(dst, "b/")
+	}
+	// A repeated path can itself contain a " b/" directory component.
+	if mid := len(rest) / 2; len(rest)%2 == 1 && mid >= 2 && rest[mid] == ' ' &&
+		strings.HasPrefix(rest, "a/") && strings.HasPrefix(rest[mid+1:], "b/") && rest[2:mid] == rest[mid+3:] {
+		return rest[2:mid], true
+	}
 	idx := strings.Index(rest, " b/")
 	if idx < 0 {
 		return "", false
@@ -269,15 +293,31 @@ func pathFromDiffGit(line string) (string, bool) {
 	return rest[idx+len(" b/"):], true
 }
 
+// Even with core.quotePath=false Git C-quotes names containing tabs, double
+// quotes or control characters. Match the literal paths from --numstat -z.
+func unquotePath(name string) string {
+	if strings.HasPrefix(name, `"`) {
+		if decoded, err := strconv.Unquote(name); err == nil {
+			return decoded
+		}
+	}
+	return name
+}
+
 // patchPath extracts the path from a "--- a/<path>" or "+++ b/<path>" line,
 // returning ok=false for /dev/null. The a/ or b/ prefix is stripped.
 func patchPath(line, marker string) (string, bool) {
 	rest := strings.TrimPrefix(line, marker)
+	// Git terminates unquoted paths containing spaces with a tab.
+	rest = unquotePath(strings.TrimSuffix(rest, "\t"))
 	if rest == "/dev/null" {
 		return "", false
 	}
-	rest = strings.TrimPrefix(rest, "a/")
-	rest = strings.TrimPrefix(rest, "b/")
+	if marker == "--- " {
+		rest = strings.TrimPrefix(rest, "a/")
+	} else {
+		rest = strings.TrimPrefix(rest, "b/")
+	}
 	return rest, true
 }
 
