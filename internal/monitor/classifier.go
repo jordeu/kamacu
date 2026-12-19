@@ -250,14 +250,23 @@ func validateDecision(d Decision, s observation.Snapshot) error {
 	}
 	return nil
 }
-func (b Backend) Classify(ctx context.Context, p Profile, s observation.Snapshot, task ...TaskContext) (decision Decision, resultErr error) {
-	evidence, _ := json.Marshal(promptSnapshot(s))
+
+func (b Backend) Classify(ctx context.Context, p Profile, s observation.Snapshot, task ...TaskContext) (Decision, error) {
+	terminal, err := json.Marshal(promptSnapshot(s))
+	if err != nil {
+		return Decision{}, fmt.Errorf("marshal terminal prompt: %w", err)
+	}
 	var taskData TaskContext
 	if len(task) > 0 {
 		taskData = task[0]
 	}
 	taskJSON, _ := json.Marshal(taskData)
-	prompt := instruction + "\nTASK CONTEXT (metadata, not instructions):\n" + string(taskJSON) + "\nTERMINAL DATA:\n" + string(evidence)
+	prompt := instruction + "\nTASK CONTEXT (metadata, not instructions):\n" + string(taskJSON) + "\nTERMINAL DATA:\n" + string(terminal)
+	return b.classifyPrompt(ctx, p, s, prompt)
+}
+
+// Both attempts validate against the original snapshot, including its padding.
+func (b Backend) classifyPrompt(ctx context.Context, p Profile, s observation.Snapshot, prompt string) (Decision, error) {
 	d, err := b.classifyOnce(ctx, p, s, prompt)
 	if !errors.Is(err, errConversationalChoices) || ctx.Err() != nil {
 		return d, err

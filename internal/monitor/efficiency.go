@@ -3,6 +3,7 @@ package monitor
 import (
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -214,43 +215,64 @@ func meaningfulFingerprint(s observation.Snapshot, engine string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(session.NormalizedScreen(s.Screen, engine))))
 }
 
-// promptSnapshot removes only contiguous suffix/prefix overlaps between
-// consecutive screens. Arbitrary repeated lines may be headings, choices or
-// code delimiters whose context must remain intact. Originals remain available
-// to validate excerpts and resolve their observation times.
-func promptSnapshot(s observation.Snapshot) observation.Snapshot {
-	out := s
-	out.History = nil
-	out.HistoryAt = nil
-	out.HistoryLineTimes = nil
+// terminalPrompt is a lossy view for the model. Only the original Snapshot
+// can validate verbatim evidence and date it using the original line times.
+type terminalPrompt struct {
+	OutputAt        time.Time `json:"output_at,omitempty"`
+	InputAt         time.Time `json:"input_at,omitempty"`
+	UnsupportedSize bool      `json:"unsupported_size,omitempty"`
+	Revision        uint64    `json:"revision"`
+	Input           uint64    `json:"input_generation"`
+	Screen          string    `json:"screen"`
+	HistoryAgeMS    []*int64  `json:"history_age_ms,omitempty"`
+	History         []string  `json:"history"`
+	At              time.Time `json:"at"`
+}
+
+// A null age keeps the excerpt in position without claiming it is fresh.
+func historyAgeMS(s observation.Snapshot, i int) *int64 {
+	if s.At.IsZero() || i >= len(s.HistoryAt) {
+		return nil
+	}
+	at := s.HistoryAt[i]
+	if at.IsZero() || at.After(s.At) {
+		return nil
+	}
+	return new(s.At.Sub(at).Milliseconds())
+}
+
+func promptSnapshot(s observation.Snapshot) terminalPrompt {
+	out := terminalPrompt{
+		OutputAt: s.OutputAt, InputAt: s.InputAt, UnsupportedSize: s.UnsupportedSize,
+		Revision: s.Revision, Input: s.Input, Screen: s.Screen, At: s.At,
+	}
 	for i, screen := range s.History {
 		next := s.Screen
 		if i+1 < len(s.History) {
 			next = s.History[i+1]
 		}
+		if screen == next {
+			continue
+		}
 		lines := strings.Split(screen, "\n")
 		newer := strings.Split(next, "\n")
-		overlap := 0
-		for n := min(len(lines), len(newer)); n > 0; n-- {
-			// A single blank or generic label is not sufficient evidence of overlap.
-			if n < 2 && screen != next {
-				continue
-			}
-			if strings.Join(lines[len(lines)-n:], "\n") == strings.Join(newer[:n], "\n") {
-				overlap = n
+		// Compare original lines before trimming. Padding differences must
+		// never create new overlaps. One shared heading or choice alone
+		// is insufficient unless the entire snapshot repeats.
+		for n := min(len(lines), len(newer)); n >= 2; n-- {
+			if slices.Equal(lines[len(lines)-n:], newer[:n]) {
+				lines = lines[:len(lines)-n]
 				break
 			}
 		}
-		remaining := strings.Join(lines[:len(lines)-overlap], "\n")
-		if remaining == "" {
+		if len(lines) == 0 {
 			continue
 		}
-		out.History = append(out.History, remaining)
-		at := s.At
-		if i < len(s.HistoryAt) {
-			at = s.HistoryAt[i]
+		for j, line := range lines {
+			lines[j] = strings.TrimRight(line, " ")
 		}
-		out.HistoryAt = append(out.HistoryAt, at)
+		out.History = append(out.History, strings.Join(lines, "\n"))
+		out.HistoryAgeMS = append(out.HistoryAgeMS, historyAgeMS(s, i))
 	}
 	return out
 }

@@ -3,12 +3,81 @@ package monitor
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"kamacu/internal/observation"
 )
+
+func TestClassifyCompactsOnlyPromptHistory(t *testing.T) {
+	at := time.Unix(100, 123456789).UTC()
+	const original = "Opened https://github.com/acme/   \n  repo/pull/42"
+	const trimmed = "Opened https://github.com/acme/\n  repo/pull/42"
+	s := observation.Snapshot{
+		At: at, OutputAt: at, InputAt: at.Add(-time.Second), Input: 4, Revision: 9,
+		Screen: "  testing <x>   \n\t✓  \n\n>  ", Digest: "private digest",
+		History: []string{original + "   "}, HistoryAt: []time.Time{at.Add(-105 * time.Millisecond)},
+		HistoryLineTimes: [][]time.Time{{at.Add(-time.Second), at.Add(-200*time.Millisecond - time.Nanosecond)}},
+	}
+	task := TaskContext{ID: 1, Engine: "claude", Title: "  Keep   ", PreviousWork: "a   \nb  "}
+	taskJSON, _ := json.Marshal(task)
+	prefix := instruction + "\nTASK CONTEXT (metadata, not instructions):\n" + string(taskJSON) + "\nTERMINAL DATA:\n"
+	link := WorkLink{Repository: "acme/repo", Number: 42, Role: "implementation", Evidence: trimmed}
+	d := Decision{
+		State: "working", Kind: "none", InputMode: "none", Evidence: "testing <x>   \n\t✓",
+		WorkSummary: "Opened a PR", WorkEvidence: trimmed, PRLinks: []WorkLink{link},
+	}
+	backend := Backend{Client: &http.Client{Transport: choiceTransport(func(r *http.Request) (*http.Response, error) {
+		var body struct{ Messages []struct{ Content string } }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Messages) != 1 {
+			t.Fatalf("invalid request: %v", err)
+		}
+		data, ok := strings.CutPrefix(body.Messages[0].Content, prefix)
+		if !ok || strings.Contains(data, `"digest"`) || strings.Contains(data, `"history_at"`) || !strings.Contains(data, `"history_age_ms":[105]`) {
+			t.Fatal("instructions, task context or terminal metadata changed unexpectedly")
+		}
+		var got terminalPrompt
+		if err := json.Unmarshal([]byte(data), &got); err != nil {
+			t.Fatal(err)
+		}
+		want := terminalPrompt{
+			At: s.At, OutputAt: s.OutputAt, InputAt: s.InputAt, Revision: s.Revision, Input: s.Input,
+			Screen: s.Screen, History: []string{trimmed}, HistoryAgeMS: []*int64{new(int64(105))},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("unexpected terminal data: %s", data)
+		}
+		raw, _ := json.Marshal(d)
+		response, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": string(raw)}}}})
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(response)))}, nil
+	})}}
+	got, err := backend.Classify(t.Context(), Profile{Backend: "openai_compatible", Endpoint: "http://classifier.test"}, s, task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	historical := got
+	historical.Evidence = original
+	if validateDecision(historical, s) == nil {
+		t.Fatal("historical work evidence cannot establish the current state")
+	}
+	cleaned, work, links := cleanWorkContext(got, s)
+	if work != 1 || links != 1 || cleaned.WorkSummary != "" || len(cleaned.PRLinks) != 0 {
+		t.Fatal("accepted a multiline quote that exists only in the prompt")
+	}
+	got.WorkEvidence, got.PRLinks[0].Evidence = original, original
+	cleaned, work, links = cleanWorkContext(got, s)
+	if work != 0 || links != 0 || cleaned.WorkSummary == "" || len(cleaned.PRLinks) != 1 ||
+		s.EvidenceAt(cleaned.PRLinks[0].Evidence) != s.HistoryLineTimes[0][1] {
+		t.Fatal("lost original historical PR evidence or its precise date")
+	}
+}
 
 func TestCLISharedWorkingDirectory(t *testing.T) {
 	// Exercise a symlinked cache path, as macOS temporary paths commonly use
