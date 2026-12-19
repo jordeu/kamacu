@@ -18,7 +18,7 @@ const assert = require('node:assert/strict');
     await page.route('**/api/**', route => {
       const path = new URL(route.request().url()).pathname;
       if (!path.startsWith('/api/')) return route.continue();
-      if (path === '/api/events' || path === '/api/pending') return route.fulfill({ contentType: 'text/event-stream', body: ': mock\n\n' });
+      if (path === '/api/sessions/events' || path === '/api/events' || path === '/api/pending') return route.fulfill({ contentType: 'text/event-stream', body: ': mock\n\n' });
       const data = path === '/api/sessions' ? [{ id: 'mobile-shell', label: 'bash #1', status: 'running', createdAt: '2026-11-14T10:00:00Z' }]
         : path === '/api/workspaces' ? [{ id: 1, name: 'Work' }]
         : path === '/api/settings' ? {}
@@ -64,43 +64,98 @@ const assert = require('node:assert/strict');
     assert.ok(sizes.at(-1).rows < fullscreenRows, 'Showing helper keys resizes the PTY');
     const textarea = page.locator('.xterm-helper-textarea');
     await textarea.focus();
-    for (const [name, data] of [['Escape', '\x1b'], ['Tab', '\t'], ['Arrow up', '\x1b[A'], ['Ctrl+C: interrupt', '\x03']]) {
+    const tapKey = async (name, data) => {
       const key = keyboard.getByRole('button', { name, exact: true });
+      const before = input.length;
       await key.tap();
       await page.waitForFunction(() => document.activeElement?.classList.contains('xterm-helper-textarea'));
-      await new Promise(resolve => setTimeout(resolve, 50));
-      assert.equal(input.at(-1), data, `${name} sends raw terminal input`);
+      await page.waitForTimeout(50);
+      assert.deepEqual(input.slice(before), [data], `${name} sends exactly one raw terminal input`);
+    };
+    for (const [name, data] of [
+      ['Escape', '\x1b'], ['Tab', '\t'], ['Arrow up', '\x1b[A'], ['Ctrl+C: interrupt', '\x03'],
+      ['Shift+Left', '\x1b[1;2D'], ['Shift+Right', '\x1b[1;2C'], ['Shift+Tab', '\x1b[Z'],
+      ['Space', ' '], ['Shift+Enter', '\x1b[13;2u'],
+    ]) {
+      await tapKey(name, data);
     }
     socket.send(Buffer.concat([Buffer.from([0x30]), Buffer.from('\x1b[?1h')]));
     await page.waitForTimeout(100);
-    await keyboard.getByRole('button', { name: 'Arrow up', exact: true }).tap();
-    await page.waitForTimeout(100);
-    assert.equal(input.at(-1), '\x1bOA', 'TUI application cursor mode is respected');
+    await tapKey('Arrow up', '\x1bOA');
+    await tapKey('Shift+Left', '\x1b[1;2D');
 
     // Use native touch events: synthetic scrollLeft changes miss accidental
     // key presses or prevented scrolling when a swipe starts on a key.
-    const row = keyboard.locator('div').last();
+    const row = keyboard.getByRole('group', { name: 'Key row 2' });
     const rowBox = await row.boundingBox();
     const cdp = await page.context().newCDPSession(page);
     const startX = rowBox.x + rowBox.width - 25;
     const y = rowBox.y + rowBox.height / 2;
     const beforeSwipe = input.length;
+    // A tap during inertial scrolling only stops the scroll in Chromium.
+    await row.evaluate(element => element.addEventListener('scrollend', () => { element.dataset.settled = 'yes'; }, { once: true }));
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: startX, y }] });
     for (let step = 1; step <= 8; step++) {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: startX - step * 30, y }] });
       await page.waitForTimeout(20);
     }
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await page.waitForTimeout(200);
+    await keyboard.locator('[data-settled="yes"]').waitFor();
     assert.ok(await row.evaluate(element => element.scrollLeft > 0), 'Key rows can be swiped');
     assert.equal(input.length, beforeSwipe, 'Swiping over keys sends no input');
     await cdp.detach();
-    await keyboard.getByRole('button', { name: 'Delete', exact: true }).tap();
-    await page.waitForTimeout(100);
-    assert.equal(input.at(-1), '\x1b[3~', 'Offscreen keys remain reachable');
+    await tapKey('Delete', '\x1b[3~');
+    await tapKey('Shift+Up', '\x1b[1;2A');
+    await tapKey('Shift+Down', '\x1b[1;2B');
+    await tapKey('Ctrl+]: skip a Codex question', '\x1d');
+
+    const customize = keyboard.getByRole('button', { name: 'Customize helper keyboard' });
+    const editor = page.getByRole('dialog', { name: 'Customize keyboard' });
+    const action = name => editor.getByRole('button', { name, exact: true });
+    const beforeEditing = input.length;
+    await customize.tap();
+    await action('Shift+Left').tap();
+    await action('Remove key').tap();
+    await action('Cancel').tap();
+    await keyboard.getByRole('button', { name: 'Shift+Left', exact: true }).waitFor();
+    await customize.tap();
+    await action('Add key to row 2').tap();
+    assert.ok(await action('Save').isDisabled(), 'Unfinished keys cannot be saved');
+    await action('Escape').tap();
+    await action('Finish the key in row 2').tap();
+    await editor.getByRole('combobox').selectOption('Down');
+    await action('Ctrl').tap();
+    await action('Alt').tap();
+    await action('Move to row 1').tap();
+    await action('Move right').tap();
+    await editor.getByRole('textbox').fill('Jump');
+    await action('Add key to row 2').tap();
+    await editor.getByRole('combobox').selectOption('Sequence');
+    await editor.getByRole('textbox', { name: 'Button label' }).fill('Editor');
+    const sequence = editor.getByRole('textbox', { name: /Sequence/ });
+    await sequence.fill('\\x1');
+    assert.ok(await action('Save').isDisabled(), 'Incomplete escape codes cannot be saved');
+    await sequence.fill('\\x18\\x05');
+    await action('Save').tap();
+    await editor.waitFor({ state: 'hidden' });
+    assert.equal(input.length, beforeEditing, 'Editing a layout never sends input');
+    assert.equal(await keyboard.getByRole('group', { name: 'Key row 1' }).getByRole('button').nth(1).innerText(), 'Jump');
+    assert.equal(await row.evaluate(element => element.scrollLeft), 0, 'New keys are immediately visible');
+    await tapKey('Jump', '\x1b[1;7B');
+    await tapKey('Editor', '\x18\x05');
     await page.getByRole('button', { name: 'Hide helper keyboard' }).tap();
     await keyboard.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Show helper keyboard' }).tap();
+    await tapKey('Jump', '\x1b[1;7B');
+    await page.setViewportSize({ width: 320, height: 568 });
+    await customize.tap();
+    await action('Editor').tap();
+    assert.ok(await editor.evaluate(element => element.scrollWidth === element.clientWidth), 'Editor fits a narrow phone');
+    await action('Reset to defaults').tap();
+    await action('Save').tap();
+    await editor.waitFor({ state: 'hidden' });
+    assert.equal(await keyboard.getByRole('button', { name: 'Jump' }).count(), 0, 'Reset removes custom keys');
+    await tapKey('Shift+Left', '\x1b[1;2D');
     await page.setViewportSize({ width: 390, height: 450 });
     await page.waitForTimeout(200);
     const resized = await page.getByRole('button', { name: 'Exit full screen' }).locator('xpath=../../..').boundingBox();

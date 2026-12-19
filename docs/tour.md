@@ -59,13 +59,35 @@ Open **Inbox** on the right, or use the Inbox link on a phone. Expand a pending 
 
 Swipe between board columns. Press and hold a card before dragging it. Open the navigation menu for projects and Settings. For access from another device, use a [private proxy](operations.md#access-through-a-trusted-proxy) or set up [Telegram](inbox.md#telegram-inbox).
 
-In the **Agent** tab, tap **Full screen terminal**. Scroll through terminal history with two fingers. Tap **Show helper keyboard** to get arrow keys, **Escape** and other keys that phone keyboards often leave out.
+In the **Agent** tab, tap **Full screen terminal**. Scroll through terminal history with two fingers. Tap **Show helper keyboard** and swipe either row sideways for more keys. Each button sends its whole shortcut in one tap. **⇧** means **Shift**.
 
 <p>
   <img src="images/mobile.png" width="260" alt="Phone board with search and Needs input">
   <img src="images/mobile-inbox.png" width="260" alt="A pending Inbox question and reply options on a phone">
   <img src="images/mobile-terminal.png" width="260" alt="Full-screen agent terminal with a helper keyboard on a phone">
 </p>
+
+### Answer questions with the helper keyboard
+
+| To do this | Tap |
+| --- | --- |
+| Open a queued Codex question | **⇧ ←**. Use **↑** and **↓** to choose, then **Enter** to answer. **⇧ →** goes back and **Ctrl+]** skips the question. |
+| Select multiple answers in Claude Code | Move with **↑** and **↓**. Tap **Space** to toggle each choice. |
+| Change mode or move to the previous tab | **⇧ Tab** |
+| Change reasoning effort in Codex | **⇧ ↑** or **⇧ ↓** |
+| Start a new line in a prompt | **⇧ Enter** or **Ctrl+J** |
+| Search prompt history or edit a prompt in an external editor | **Ctrl+R** to search or **Ctrl+G** to edit |
+| View the transcript | **Ctrl+T** in Codex or **Ctrl+O** in Claude Code |
+
+These are common [Codex](https://github.com/openai/codex/blob/main/codex-rs/tui/src/keymap.rs) and [Claude Code](https://code.claude.com/docs/en/keybindings) defaults. The active dialog and your CLI keybindings determine what each key does.
+
+### Customize the helper keyboard
+
+Tap the sliders at the right of the keyboard. Tap **+** beside a row to add a key, or select a key to relabel, move or remove it. Combine **Ctrl**, **Alt**, **Shift** and **Super** with a key. For example, choose **P** and tap **Alt** to add [Claude Code’s model picker](https://code.claude.com/docs/en/interactive-mode#general-controls). Some combinations require the running program to support extended keyboard input.
+
+Tap **Save** to use the layout in all terminals in this browser. **Reset** followed by **Save** restores the defaults.
+
+For several keystrokes on one button, select **Custom sequence** and give it a label. For example, `\x18\x05` sends **Ctrl+X** followed by **Ctrl+E**. Text and escape codes go straight to the terminal when you tap the saved button. Include `\r` only if you intend to press Enter.
 
 ## Review the patch
 
