@@ -13,19 +13,22 @@ import (
 
 var ErrNoPending = errors.New("no pending notifications to process")
 var ErrProcessing = errors.New("notifications are being processed; try again when processing finishes")
+var ErrMuted = errors.New("unmute notifications for this repository before moving it to pending")
 
 type RawNotification struct {
-	CapturedRules string             `json:"-"`
-	ForceReplay   bool               `json:"replay,omitempty"`
-	Processing    bool               `json:"processing,omitempty"`
-	ID            int64              `json:"id"`
-	SourceID      string             `json:"source_id"`
-	SourceName    string             `json:"source_name"`
-	Status        string             `json:"status"`
-	Revision      int64              `json:"revision"`
-	CreatedAt     int64              `json:"created_at"`
-	Decisions     []ActivityDecision `json:"decisions,omitempty"`
-	Event         Event              `json:"event"`
+	CapturedRules  string             `json:"-"`
+	ForceReplay    bool               `json:"replay,omitempty"`
+	Processing     bool               `json:"processing,omitempty"`
+	Muted          bool               `json:"muted,omitempty"`
+	CurrentlyMuted bool               `json:"currently_muted,omitempty"`
+	ID             int64              `json:"id"`
+	SourceID       string             `json:"source_id"`
+	SourceName     string             `json:"source_name"`
+	Status         string             `json:"status"`
+	Revision       int64              `json:"revision"`
+	CreatedAt      int64              `json:"created_at"`
+	Decisions      []ActivityDecision `json:"decisions,omitempty"`
+	Event          Event              `json:"event"`
 }
 type RawPage struct {
 	Items        []RawNotification `json:"items"`
@@ -54,6 +57,11 @@ const processingColumns = `id,status,created_at,updated_at,error,action_count,(S
 // Paused and retired sources keep their raw events outside the processing queue.
 const pendingEvent = `e.raw_status='pending' AND e.source_id IN (SELECT id FROM notification_sources WHERE ` + eligibleSource + `)`
 const pendingCountQuery = `SELECT count(*) FROM notification_events e WHERE ` + pendingEvent
+
+// The historical mute on an event survives unmuting. Only a current mute
+// prevents an explicit replay of an archived event.
+const eventMuted = `EXISTS (SELECT 1 FROM notification_mute_periods
+	WHERE repository=json_extract(e.payload,'$.repository') AND ended_at IS NULL)`
 
 func scanProcessing(row interface{ Scan(...any) error }) (p Processing, err error) {
 	err = row.Scan(&p.ID, &p.Status, &p.CreatedAt, &p.UpdatedAt, &p.Error, &p.ActionCount, &p.NotificationCount)
@@ -97,7 +105,7 @@ func (s *Service) ListRaw(ctx context.Context, status string, offset int) (RawPa
 	if err := s.DB.QueryRowContext(ctx, pendingCountQuery).Scan(&page.PendingCount); err != nil {
 		return page, err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,e.source_id,s.name,e.raw_status,e.raw_revision,e.created_at,e.payload,
+	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,e.source_id,s.name,e.raw_status,e.raw_revision,e.created_at,e.payload,e.muted,`+eventMuted+`,
 		EXISTS(SELECT 1 FROM notification_batch_events m JOIN notification_batches b ON b.id=m.batch_id WHERE m.event_id=e.id AND b.status IN ('queued','running'))
 		FROM notification_events e JOIN notification_sources s ON s.id=e.source_id
 		WHERE e.raw_status=? AND (e.raw_status!='pending' OR (`+eligibleSource+`))
@@ -109,7 +117,7 @@ func (s *Service) ListRaw(ctx context.Context, status string, offset int) (RawPa
 	for rows.Next() {
 		var n RawNotification
 		var payload string
-		if err = rows.Scan(&n.ID, &n.SourceID, &n.SourceName, &n.Status, &n.Revision, &n.CreatedAt, &payload, &n.Processing); err != nil {
+		if err = rows.Scan(&n.ID, &n.SourceID, &n.SourceName, &n.Status, &n.Revision, &n.CreatedAt, &payload, &n.Muted, &n.CurrentlyMuted, &n.Processing); err != nil {
 			return page, err
 		}
 		if err = json.Unmarshal([]byte(payload), &n.Event); err != nil {
@@ -147,7 +155,16 @@ func (s *Service) SetRawStatus(ctx context.Context, id int64, status string) err
 	if active > 0 {
 		return ErrProcessing
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE notification_events SET raw_status=?,captured_rules=NULL,force_replay=CASE WHEN ?='pending' THEN 1 ELSE force_replay END,raw_revision=raw_revision+1 WHERE id=? AND raw_status!=?`, status, status, id, status)
+	if status == "pending" {
+		var muted bool
+		if err = tx.QueryRowContext(ctx, `SELECT `+eventMuted+` FROM notification_events e WHERE e.id=?`, id).Scan(&muted); err != nil {
+			return err
+		}
+		if muted {
+			return ErrMuted
+		}
+	}
+	r, err := tx.ExecContext(ctx, `UPDATE notification_events SET raw_status=?,muted=0,captured_rules=NULL,force_replay=CASE WHEN ?='pending' THEN 1 ELSE force_replay END,raw_revision=raw_revision+1 WHERE id=? AND raw_status!=?`, status, status, id, status)
 	if err != nil {
 		return err
 	}

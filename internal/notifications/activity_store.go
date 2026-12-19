@@ -22,6 +22,7 @@ type activityReplayKey struct{}
 type activityScope struct {
 	replay    bool
 	repair    bool
+	unmutedAt int64
 	started   time.Time
 	since     string
 	floor     time.Time
@@ -55,6 +56,15 @@ func (g GitHub) activityScope(ctx context.Context, s Source, e Event) (*activity
 	scope := &activityScope{started: now, legacy: map[string]legacyActivity{}}
 	replay, _ := ctx.Value(activityReplayKey{}).(bool)
 	scope.replay = replay || e.ActivityReplay
+	// A later thread update can include the entire discussion, including
+	// comments on versions we archived without fetching. Start fresh at the
+	// last unmute preceding this update unless the user requested a replay.
+	if !scope.replay {
+		if err := g.DB.QueryRowContext(ctx, `SELECT COALESCE(max(ended_at),0) FROM notification_mute_periods
+			WHERE repository=? AND ended_at<=unixepoch(?)`, e.Repository, e.Version).Scan(&scope.unmutedAt); err != nil {
+			return nil, err
+		}
+	}
 	floor := e.ActivityFloor
 	if floor == "" {
 		floor = e.Version
@@ -135,11 +145,28 @@ func (g GitHub) activityScope(ctx context.Context, s Source, e Event) (*activity
 	}
 	return scope, nil
 }
+
+func (scope *activityScope) beforeUnmute(timestamp string) bool {
+	if scope.unmutedAt == 0 {
+		return false
+	}
+	at, err := time.Parse(time.RFC3339, timestamp)
+	return err == nil && at.Unix() < scope.unmutedAt
+}
+
+func (scope *activityScope) mutedActivity(subjectType string, e SubjectEvidence, revision int64) bool {
+	// A new comment bumps the thread timestamp without editing the body.
+	if e.Kind == "subject" && revision == 1 && (subjectType == "PullRequest" || subjectType == "Issue") {
+		return scope.beforeUnmute(e.CreatedAt)
+	}
+	return scope.beforeUnmute(e.UpdatedAt)
+}
+
 func (g GitHub) reviewIsNew(ctx context.Context, s Source, event Event, scope *activityScope, e SubjectEvidence) (bool, error) {
 	if e.ReviewState == "PENDING" {
 		return false, nil
 	}
-	if scope == nil {
+	if scope == nil || scope.beforeUnmute(e.UpdatedAt) {
 		return false, nil
 	}
 	if scope.replay || scope.repair {
@@ -191,7 +218,8 @@ func (g GitHub) finishActivityScan(ctx context.Context, s Source, event Event, s
 			if err == nil && previous == digest {
 				d.Unchanged++
 				at, dateErr := time.Parse(time.RFC3339, e.UpdatedAt)
-				if (scope.repair || e.Current) && e.Kind != "subject" && (dateErr != nil || !at.Before(scope.floor) || e.Current) {
+				repairable := scope.repair && (dateErr != nil || !at.Before(scope.floor)) && !scope.beforeUnmute(e.UpdatedAt)
+				if e.Kind != "subject" && (e.Current || repairable) {
 					e.ActivityRef = fmt.Sprintf("A%d/V%d", id, revision)
 					e.ContextOnly = false
 					if _, err = tx.ExecContext(ctx, `UPDATE notification_activity_versions SET context_only=0,payload=? WHERE activity_id=? AND revision=? AND context_only=1 AND processed_batch_id IS NULL`, mustJSON(e), id, revision); err != nil {
@@ -224,6 +252,7 @@ func (g GitHub) finishActivityScan(ctx context.Context, s Source, event Event, s
 					contextOnly = err == nil && at.Before(scope.floor) && !e.Current
 				}
 			}
+			contextOnly = contextOnly || (!e.Current && scope.mutedActivity(event.SubjectType, e, revision))
 			var processed any
 			if legacy, ok := scope.legacy[e.URL]; first && ok && activityDigest(legacy.Evidence) == digest {
 				processed = legacy.Batch
@@ -257,6 +286,11 @@ func (g GitHub) finishActivityScan(ctx context.Context, s Source, event Event, s
 			var e SubjectEvidence
 			if err = json.Unmarshal([]byte(raw), &e); err != nil {
 				break
+			}
+			// An earlier attempt or preview can have cached undecided activity.
+			// A draft becomes current on review submission, even if cached earlier.
+			if !current[e.URL] && scope.mutedActivity(event.SubjectType, e, rev) {
+				continue
 			}
 			if done.Valid || contextOnly {
 				at, dateErr := time.Parse(time.RFC3339, e.UpdatedAt)

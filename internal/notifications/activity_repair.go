@@ -21,7 +21,7 @@ type NotificationRepair struct {
 const repairQuery = `WITH latest AS (
  SELECT e.id AS event_id,e.raw_revision AS revision,b.id AS batch_id,
  json_extract(e.payload,'$.url') AS url,json_extract(e.payload,'$.title') AS title,
- e.source_id,e.raw_status,e.state,
+ e.source_id,e.raw_status,e.state,e.muted OR ` + eventMuted + ` AS muted,
  COALESCE(json_extract(j.value,'$.source.evidence_complete'),0) AS complete,
  row_number() OVER(PARTITION BY e.source_id,json_extract(e.payload,'$.url') ORDER BY b.created_at DESC,e.id DESC) AS n
  FROM notification_batches b JOIN notification_batch_events be ON be.batch_id=b.id
@@ -32,7 +32,7 @@ const repairQuery = `WITH latest AS (
  AND json_extract(j.value,'$.source.url')=json_extract(e.payload,'$.url')
  AND json_extract(e.payload,'$.subject_type') IN ('PullRequest','Issue')
 ) SELECT event_id,revision,batch_id,url,title FROM latest l
- WHERE n=1 AND complete=0 AND raw_status='archived' AND state='ignored'
+ WHERE n=1 AND complete=0 AND raw_status='archived' AND state='ignored' AND NOT muted
  AND NOT EXISTS(SELECT 1 FROM notification_events pending WHERE pending.source_id=l.source_id AND json_extract(pending.payload,'$.url')=l.url AND pending.raw_status='pending')
  ORDER BY event_id DESC LIMIT 100`
 

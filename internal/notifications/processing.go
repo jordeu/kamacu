@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"kamacu/internal/diagnostics"
+	"kamacu/internal/inbox"
 )
 
 func (s *Service) processNext(ctx context.Context) error {
@@ -45,7 +47,7 @@ func (s *Service) failNotificationBatch(ctx context.Context, id string, failure 
 	})
 }
 func (s *Service) batchEvents(ctx context.Context, id string) ([]RawNotification, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,e.source_id,s.name,e.raw_status,e.raw_revision,e.created_at,e.payload,e.force_replay,COALESCE(e.captured_rules,'') FROM notification_batch_events b JOIN notification_events e ON e.id=b.event_id JOIN notification_sources s ON s.id=e.source_id WHERE b.batch_id=? ORDER BY e.id`, id)
+	rows, err := s.DB.QueryContext(ctx, `SELECT e.id,e.source_id,s.name,e.raw_status,e.raw_revision,e.created_at,e.payload,e.force_replay,COALESCE(e.captured_rules,''),e.muted FROM notification_batch_events b JOIN notification_events e ON e.id=b.event_id JOIN notification_sources s ON s.id=e.source_id WHERE b.batch_id=? ORDER BY e.id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +56,7 @@ func (s *Service) batchEvents(ctx context.Context, id string) ([]RawNotification
 	for rows.Next() {
 		var r RawNotification
 		var payload string
-		if err = rows.Scan(&r.ID, &r.SourceID, &r.SourceName, &r.Status, &r.Revision, &r.CreatedAt, &payload, &r.ForceReplay, &r.CapturedRules); err != nil {
+		if err = rows.Scan(&r.ID, &r.SourceID, &r.SourceName, &r.Status, &r.Revision, &r.CreatedAt, &payload, &r.ForceReplay, &r.CapturedRules, &r.Muted); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal([]byte(payload), &r.Event); err != nil {
@@ -106,6 +108,13 @@ func (s *Service) processBatch(ctx context.Context, id string) (resultErr error)
 	if len(events) == 0 {
 		return ErrNoPending
 	}
+	// A mute can arrive between queuing the batch and starting the worker.
+	// Keep its original membership for history, but only enrich live inputs.
+	originalCount := len(events)
+	events = slices.DeleteFunc(events, func(e RawNotification) bool { return e.Muted })
+	if len(events) == 0 {
+		return s.processNotificationChunks(requestCtx, id, AgentSnapshot{}, config, expected)
+	}
 	if _, err = s.Inbox.NotificationBatchQuestions(ctx, id); err != nil {
 		return err
 	}
@@ -118,7 +127,7 @@ func (s *Service) processBatch(ctx context.Context, id string) (resultErr error)
 	if err != nil {
 		return err
 	}
-	if len(groups) > 1 || groups[0].rules.ID != snapshot.Rules.ID {
+	if len(events) != originalCount || len(groups) > 1 || groups[0].rules.ID != snapshot.Rules.ID {
 		var chunks [][]AgentSubject
 		for _, group := range groups {
 			chunks = append(chunks, group.subjects)
@@ -127,6 +136,17 @@ func (s *Service) processBatch(ctx context.Context, id string) (resultErr error)
 	}
 	snapshot.Rules = groups[0].rules
 	err = s.processSnapshot(ctx, id, events, &snapshot, config, expected)
+	if errors.Is(err, inbox.ErrConflict) {
+		// A proposal can group several repositories. Reassess the unaffected
+		// threads together instead of publishing parts of a stale proposal.
+		remaining, filterErr := s.unmutedSubjects(ctx, id, snapshot.Subjects)
+		if filterErr != nil {
+			return filterErr
+		}
+		if len(remaining) < len(snapshot.Subjects) {
+			return s.processNotificationChunks(withNotificationModelConfig(requestCtx, config, profile), id, snapshot, config, expected, remaining)
+		}
+	}
 	if !errors.Is(err, errNotificationContextBudget) {
 		return err
 	}
@@ -145,9 +165,15 @@ func (s *Service) processSnapshot(ctx context.Context, id string, events []RawNo
 	s.setProcessingStage(ctx, "building_context", 0)
 	snapshotJSON := mustJSON(snapshot)
 	if err := s.journalWrite(ctx, "batch_snapshot", func(c context.Context, tx *sql.Tx) error {
-		result, e := tx.ExecContext(c, `UPDATE notification_batches SET processor_snapshot=? WHERE id=?`, snapshotJSON, id)
+		// Avoid sending a thread to the model if it was muted while we
+		// fetched evidence. Publication also verifies the original revisions.
+		result, e := tx.ExecContext(c, `UPDATE notification_batches SET processor_snapshot=?
+			WHERE id=? AND NOT EXISTS (`+mutedBatchEvents+`)`, snapshotJSON, id, id)
 		return requireBatchRow(result, e)
 	}); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return inbox.ErrConflict
+		}
 		return fmt.Errorf("could not save notification input before model processing: %w", err)
 	}
 	turn, trace, err := s.runNotificationAgentWithUpdates(ctx, snapshot, config, true)

@@ -187,6 +187,20 @@ func TestMCPProjectFromScratch(t *testing.T) {
 	}
 }
 
+func TestMCPNotificationMutes(t *testing.T) {
+	app := newTestApp(t)
+	ws := app.call(t, "create_workspace", fields{"name": "Testing"})["id"]
+	project := app.call(t, "create_project", fields{"repo_path": fixtureRepo(t), "workspace_id": ws})
+	for _, muted := range []bool{true, false} {
+		if got := app.call(t, "update_workspace", fields{"workspace_id": ws, "notifications_muted": muted}); got["notifications_muted"] != muted {
+			t.Fatal(got)
+		}
+		if got := app.call(t, "update_project", fields{"project_id": project["id"], "notifications_muted": muted}); got["notifications_muted"] != muted {
+			t.Fatal(got)
+		}
+	}
+}
+
 func TestMCPBoardAndDiff(t *testing.T) {
 	app := newTestApp(t)
 	ws := app.call(t, "create_workspace", fields{"name": "Testing"})["id"]

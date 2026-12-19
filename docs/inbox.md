@@ -176,6 +176,25 @@ The default has no repository or reason filter: assignments, mentions, review re
 
 The processing agent receives an explicit `repository_registered` flag and can read GitHub context for unregistered repositories. It can link activity to existing tasks across projects, or surface an Inbox message asking whether to register the repository. Large task candidate lists are paged from the frozen batch so they do not crowd out source evidence. Starting reviews and creating tasks require a registered project; repositories are never automatically registered. Registration must be completed in Projects; an Inbox reply cannot register a repository.
 
+### Mute a project or workspace
+
+In the left sidebar, open **⋯** next to a project and choose **Mute project
+notifications**. To mute every project in the active workspace, open the
+workspace switcher and choose **Mute workspace notifications**. A crossed-out
+bell shows where a mute applies. Use the same menu to unmute.
+
+Kamacu archives pending and incoming GitHub notifications for the linked
+repositories as **Ignored while muted**. They skip triage and create no Inbox
+messages. Existing Inbox messages, agent questions and completions stay
+available. Unmuting resumes new updates without replaying the archive. To revisit
+one skipped update, open **Notifications → Archived** after unmuting and choose
+**Move to pending**.
+
+Workspace mutes apply to projects that join the workspace, too. Unmuting a
+workspace leaves individual project mutes in place. If several projects share
+one GitHub repository, its notifications stay muted until all applicable mutes
+are off.
+
 ## Notifications and replies
 
 - The inbox sidebar and Pending tab list messages in queue order, oldest first. New messages join the end, and monitoring updates preserve a message's position. **Move to end** puts a pending message at the back of the queue without answering or dismissing it. Queue order survives refreshes and restarts. Archived messages remain newest first.

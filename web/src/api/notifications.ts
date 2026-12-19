@@ -1,5 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { del, get, patch, post } from "./client";
+import type { Project, Workspace } from "./types";
+
+type MuteChange = { scope: "projects" | "workspaces"; id: number; muted: boolean };
+
+export function useSetNotificationsMuted() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ scope, id, muted }: MuteChange) =>
+      patch<Project | Workspace>(`/api/${scope}/${id}`, { notifications_muted: muted }),
+    onSuccess: (saved, { scope }) => {
+      qc.setQueryData<(Project | Workspace)[]>([scope], (items) =>
+        items?.map((item) => item.id === saved.id ? saved : item),
+      );
+      for (const key of [scope, "raw-notifications", "notification-status", "notification-sources"]) {
+        void qc.invalidateQueries({ queryKey: [key] });
+      }
+    },
+  });
+}
 
 export interface NotificationSource {
   id: string;
@@ -32,6 +51,8 @@ export function useRemoveNotificationSource() {
 export interface RawNotification {
  decisions?: import("./notificationRules").RuleDecision[];
  processing?: boolean;
+ muted?: boolean;
+ currently_muted?: boolean;
  id: number;
  source_id: string;
  source_name: string;

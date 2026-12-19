@@ -1,7 +1,7 @@
 import { RuleShortcut } from "@/components/automations/RuleEditor";
 import { NotificationRepair } from "@/components/inbox/NotificationRepair";
 import { useState } from "react";
-import { ArrowUpRight, Bell, Check, Clock } from "lucide-react";
+import { ArrowUpRight, Bell, BellOff, Check, Clock } from "lucide-react";
 import { useArchiveNotification, useNotificationStatus, useRawNotifications } from "@/api/notifications";
 import { Button } from "@/components/ui/button";
 import { NotificationRunDetails } from "@/components/inbox/NotificationRunDetails";
@@ -37,11 +37,26 @@ export default function NotificationsPage() {
        <div className="flex flex-wrap items-start justify-between gap-3">
          <div className="min-w-0 flex-1">
            <p className="text-xs text-muted-foreground">{item.source_name} · {item.event.repository} · {item.event.reason.replaceAll("_", " ")}</p>
+           {item.muted && (
+             <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+               <BellOff className="size-3.5" />Ignored while muted
+             </p>
+           )}
            <h2 className="mt-1 break-words text-sm font-medium"><a href={item.event.url} target="_blank" rel="noopener noreferrer" className="hover:underline">{item.event.title || item.event.subject_type} <ArrowUpRight className="inline size-3" /></a></h2>
            <p className="mt-1 text-xs text-muted-foreground">{item.event.subject_type} · <time dateTime={new Date(item.created_at).toISOString()}>{new Date(item.created_at).toLocaleString()}</time>{item.event.version && ` · Updated ${item.event.version}`}</p>
          </div>
          <RuleShortcut kind="triage" example={{ title:item.event.title, repository:item.event.repository, eventId:item.id, draft:`When a ${item.event.subject_type} notification arrives for ${item.event.reason.replaceAll("_"," ")}, [response or action].` }} />
-         <Button size="sm" variant="outline" disabled={change.isPending || item.processing} title={item.processing ? "This notification is in the current processing run" : undefined} onClick={() => change.mutate({ id: item.id, status: view === "archived" ? "pending" : "archived" })}>{view === "archived" ? "Move to pending" : "Archive"}</Button>
+         <Button
+           size="sm"
+           variant="outline"
+           disabled={change.isPending || item.processing || item.currently_muted}
+           title={item.currently_muted
+             ? "Unmute this repository before moving notifications to pending"
+             : item.processing ? "This notification is in the current processing run" : undefined}
+           onClick={() => change.mutate({ id: item.id, status: view === "archived" ? "pending" : "archived" })}
+         >
+           {item.currently_muted ? "Notifications muted" : view === "archived" ? "Move to pending" : "Archive"}
+         </Button>
        </div>
        {!!item.decisions?.length && <details className="text-xs"><summary>Why these notifications were handled this way</summary>{item.decisions.map((d,i)=><div key={`${d.activity_id}-${i}`} className="mt-2 rounded bg-muted p-2"><strong>{d.outcome}</strong> · rules revision {d.rule_set_revision}<p>{d.reason}</p><p>{d.rule_ids?.join(", ")}</p>{d.batch_id && <NotificationRunDetails id={d.batch_id} />}<details><summary>Source references</summary><pre className="whitespace-pre-wrap">{JSON.stringify(d.evidence_refs,null,2)}</pre></details></div>)}</details>}
        <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Raw notification data</summary><pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-3">{JSON.stringify(item.event, null, 2)}</pre></details>

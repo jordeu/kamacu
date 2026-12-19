@@ -39,7 +39,7 @@ func (g GitHub) verifyPendingActivity(ctx context.Context, s Source, event Event
 		if err = json.Unmarshal([]byte(raw), &e); err != nil {
 			break
 		}
-		if seen[e.URL] {
+		if seen[e.URL] || (scope.beforeUnmute(e.UpdatedAt) && !reviews[e.ReviewID]) {
 			continue
 		}
 		if scope.replay {

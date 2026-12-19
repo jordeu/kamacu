@@ -35,8 +35,16 @@ func (s *Service) publishNotificationLocked(ctx context.Context, eventID int64, 
 	opts, _ := json.Marshal(c.Options)
 	now := s.now().UnixMilli()
 	markPublished := func(tx *sql.Tx) error {
-		_, e := tx.ExecContext(ctx, `UPDATE notification_events SET state='published',last_error='' WHERE id=?`, eventID)
-		return e
+		result, err := tx.ExecContext(ctx, `UPDATE notification_events SET state='published',last_error='' WHERE id=? AND NOT muted`, eventID)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n == 0 {
+			return ErrConflict
+		}
+		return nil
 	}
 	if err == nil {
 		err = s.transitionWith(ctx, markPublished, q.ID, "notification_updated", "", `UPDATE inbox_questions SET notification_id=?,source_name=?,source_url=?,abstract=?,summary=?,context=?,explanation=?,question=?,options=?,revision=revision+1,updated_at=? WHERE id=?`, eventID, source, url, c.Abstract, c.Summary, c.Context, c.Explanation, c.Question, string(opts), now, q.ID)
