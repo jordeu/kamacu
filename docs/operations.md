@@ -23,6 +23,11 @@ can access its terminals. Only allow a hostname whose proxy already restricts
 who can connect, such as tailnet-only Tailscale Serve or Cloudflare Access.
 Never use it for a public URL.
 
+On a Linux server with PipeWire, click **Share audio** in the bottom bar
+to use the browser's microphone and speakers with compatible agents.
+See [browser audio](browser-audio-investigation.md) for requirements,
+privacy and how to include agents already running during an upgrade.
+
 ## In-app updates
 
 Stable release builds check the public [Kamacu releases](https://github.com/jordeu/kamacu/releases)

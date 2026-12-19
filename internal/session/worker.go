@@ -233,6 +233,9 @@ type workerBridge struct {
 }
 
 type WorkerHello struct {
+	// Private runtime identity, never included in WorkerMeta or Info. Workers
+	// from before audio support leave AgentPID at zero during recovery.
+	AgentPID  int
 	Meta      WorkerMeta
 	TokenHash [sha256.Size]byte
 	Update    WorkerUpdate
@@ -248,6 +251,9 @@ type WorkerUpdate struct {
 
 func (b *workerBridge) Open(_ struct{}, reply *WorkerHello) error {
 	reply.Meta = b.session.workerMeta(b.meta)
+	if b.session.kind == KindAgent && b.session.cmd != nil && b.session.cmd.Process != nil {
+		reply.AgentPID = b.session.cmd.Process.Pid
+	}
 	reply.TokenHash = b.tokenHash
 	return b.Next(struct{}{}, &reply.Update)
 }

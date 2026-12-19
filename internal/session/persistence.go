@@ -370,11 +370,47 @@ func (m *Manager) attachWorker(socket string, conn net.Conn) (*Session, WorkerMe
 		return nil, WorkerMeta{}, err
 	}
 	s := hello.Meta.session()
+	s.agentPID = hello.AgentPID
 	s.remote = &remoteSession{pool: m.workers, socket: socket, tokenHash: hello.TokenHash, client: client}
 	s.applyUpdate(hello.Update)
 	m.register(s)
 	m.workers.readers.Go(func() { s.readWorker(client) })
 	return s, hello.Meta, nil
+}
+
+// WorkerDirectory is the private directory locked by this server. Each
+// persistent session has a listener named <session id>.sock in this directory.
+func (m *Manager) WorkerDirectory() string {
+	if m.workers == nil {
+		return ""
+	}
+	return m.workers.dir
+}
+
+// AgentProcesses returns the PTY leaders of live agents. Keep process
+// identities out of browser-facing session snapshots and persisted records.
+func (m *Manager) AgentProcesses() map[string]int {
+	m.mu.Lock()
+	var current []*Session
+	for _, s := range m.sessions {
+		if s.kind == KindAgent {
+			current = append(current, s)
+		}
+	}
+	m.mu.Unlock()
+	agents := make(map[string]int, len(current))
+	for _, s := range current {
+		s.mu.Lock()
+		if s.status == StatusRunning {
+			pid := s.agentPID
+			if s.cmd != nil && s.cmd.Process != nil {
+				pid = s.cmd.Process.Pid
+			}
+			agents[s.id] = pid
+		}
+		s.mu.Unlock()
+	}
+	return agents
 }
 
 func (s *Session) applyUpdate(update WorkerUpdate) {

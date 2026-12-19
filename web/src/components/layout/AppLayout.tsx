@@ -15,10 +15,15 @@ import { MobileNavigation } from "@/components/layout/MobileNavigation";
 import { CatchUpProvider } from "@/components/inbox/CatchUpProvider";
 import { InboxSidebar } from "@/components/layout/InboxSidebar";
 import { BrowserNotifications } from "@/components/layout/BrowserNotifications";
+import { AudioSharingProvider } from "@/audio/AudioSharing";
 
 const SIDEBAR_STORAGE_KEY = "kamacu.sidebar";
 
 export function AppLayout() {
+  return <AudioSharingProvider><AppShell /></AudioSharingProvider>;
+}
+
+function AppShell() {
   const { pathname } = useLocation();
   // Presence beacon (get_user_activity / MCP): one mount on the shell beats
   // the current route + focused session + visibility on every route. It has

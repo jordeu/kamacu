@@ -6,6 +6,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import { Button } from "@/components/ui/button";
+import { AudioButton } from "@/audio/AudioSharing";
 import { Delayed } from "@/components/Delayed";
 import { useStopSession } from "@/api/sessions";
 import {
@@ -338,6 +339,7 @@ function SessionTerminal({
             </span>
           )}
           {headerActions}
+          {fullscreen && <AudioButton compact />}
           <Button
             type="button"
             variant="ghost"

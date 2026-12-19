@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { PendingDialog } from "./PendingDialog";
+import { AudioButton } from "@/audio/AudioSharing";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /**
@@ -189,7 +190,7 @@ export function ActiveSessionsBar() {
 
       {/* Separate actions so keyboard users can reach the counts, links and menu independently. */}
       <div
-        className="flex h-[calc(2.75rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] md:h-9 md:pb-0 items-center gap-2 border-t border-border bg-sidebar px-3"
+        className="flex h-[calc(2.75rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] md:h-9 md:pb-0 items-center sm:gap-2 border-t border-border bg-sidebar px-1 sm:px-3"
       >
         <Button
           variant="ghost"
@@ -258,6 +259,7 @@ export function ActiveSessionsBar() {
           )}
         </button>
 
+        <AudioButton />
         {/* Chevron — up = will expand (collapsed), down = will collapse. */}
         <Button
           variant="ghost"

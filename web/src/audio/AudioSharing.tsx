@@ -1,0 +1,209 @@
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { AudioLines, CircleAlert, LoaderCircle, Mic, MicOff, Volume2 } from "lucide-react";
+import { useAgentStatuses } from "@/api/agents";
+import { get } from "@/api/client";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+import { browserIssue, startAudio, type AudioRoutes } from "./connection";
+
+interface Capabilities {
+  available: boolean;
+  reason?: string;
+  busy: boolean;
+  existing?: number;
+  canAdopt?: boolean;
+}
+
+interface Sharing {
+  phase: "off" | "checking" | "starting" | "sharing";
+  routes: AudioRoutes;
+  toggle: () => void;
+  details: () => void;
+}
+
+const SharingContext = createContext<Sharing | null>(null);
+const empty: AudioRoutes = { listening: [], playing: [] };
+
+// This provider lives outside the router outlet. Full-screen panes and the
+// sessions bar control one connection even as terminal components come and go.
+export function AudioSharingProvider({ children }: { children: ReactNode }) {
+  const [phase, setPhase] = useState<Sharing["phase"]>("off");
+  const [routes, setRoutes] = useState<AudioRoutes>(empty);
+  const [setup, setSetup] = useState<Capabilities>();
+  const [adopt, setAdopt] = useState(false);
+  const [error, setError] = useState("");
+  const [details, setDetails] = useState(false);
+  const confirmed = useRef(false);
+  const cancel = useRef<() => void>(() => {});
+
+  function stop(message = "") {
+    cancel.current();
+    cancel.current = () => {};
+    setPhase("off");
+    setRoutes(empty);
+    setDetails(false);
+    setSetup(undefined);
+    setError(message);
+  }
+
+  useEffect(() => {
+    const leave = () => stop();
+    window.addEventListener("pagehide", leave);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      cancel.current();
+    };
+  }, []);
+
+  function begin(includeExisting: boolean) {
+    setSetup(undefined);
+    setPhase("starting");
+    cancel.current = startAudio(includeExisting, {
+      ready() {
+        // Keep the opt-in available on the next click if it was skipped.
+        confirmed.current = includeExisting || !setup?.existing || !setup.canAdopt;
+        setPhase("sharing");
+      },
+      routes: setRoutes,
+      failed: stop,
+    });
+  }
+
+  async function toggle() {
+    if (phase !== "off") return stop();
+    const reason = browserIssue();
+    if (reason) return stop(reason);
+    // Subsequent clicks can start playback immediately in the user gesture.
+    if (confirmed.current) return begin(false);
+    const check = new AbortController();
+    cancel.current = () => check.abort();
+    setPhase("checking");
+    try {
+      const caps = await get<Capabilities>("/api/audio", { signal: check.signal });
+      if (check.signal.aborted) return;
+      if (!caps.available) return stop(caps.reason || "This Kamacu server cannot share audio.");
+      if (caps.busy) return stop("Another tab is sharing audio. Stop sharing there before connecting here.");
+      setPhase("off");
+      setAdopt(false);
+      setSetup(caps);
+    } catch {
+      if (!check.signal.aborted) stop("Could not check the audio devices on the Kamacu server.");
+    }
+  }
+
+  return (
+    <SharingContext.Provider value={{ phase, routes, toggle, details: () => setDetails(true) }}>
+      {children}
+      <Dialog open={!!setup} onOpenChange={(open) => { if (!open) setSetup(undefined); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Share microphone and audio?</DialogTitle>
+            <DialogDescription>
+              All compatible Kamacu agents can hear this microphone when recording, even at the same time.
+              Their sound will play here. Sharing stays on when you switch tasks.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex items-start gap-3 rounded-lg bg-muted/60 p-3 text-sm">
+            <AudioLines className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <p>Start your voice call after sharing connects. If a call is already open, end it and call again. You can keep the agent running.</p>
+          </div>
+          {!!setup?.existing && (setup.canAdopt ? (
+            <label className="flex cursor-pointer items-start gap-3 text-sm">
+              <Checkbox checked={adopt} onCheckedChange={(value) => setAdopt(value === true)} className="mt-0.5" />
+              <span>
+                Include sessions opened before the upgrade ({setup.existing})
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  Kamacu creates a temporary ALSA file in your user settings on the server.
+                  Agents that already loaded ALSA also get a temporary PipeWire rule for that process.
+                  Kamacu removes these files when the sessions exit. If you skip this, earlier sessions keep using local devices.
+                </span>
+              </span>
+            </label>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Your existing ALSA configuration is unchanged. Earlier sessions ({setup.existing}) will still use local devices. Restart only those you want to include.
+            </p>
+          ))}
+          <p className="text-xs text-muted-foreground">Stopping sharing silences connected agents and releases your microphone. A reload also stops sharing.</p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSetup(undefined)}>Cancel</Button>
+            <Button onClick={() => begin(adopt)}>Share audio</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!error} onOpenChange={(open) => { if (!open) setError(""); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Audio sharing is off</DialogTitle>
+            <DialogDescription>{error}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter><Button onClick={() => setError("")}>Close</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {details && <AudioDetails routes={routes} close={() => setDetails(false)} stop={() => stop()} />}
+    </SharingContext.Provider>
+  );
+}
+
+function AudioDetails({ routes, close, stop }: { routes: AudioRoutes; close: () => void; stop: () => void }) {
+  const { data } = useAgentStatuses();
+  const ids = [...new Set([...routes.listening, ...routes.playing])];
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Audio sharing</DialogTitle>
+          <DialogDescription>
+            {routes.warning || (ids.length ? "These sessions are using your browser’s audio." : "Ready for a call. No sessions are using audio yet.")}
+          </DialogDescription>
+        </DialogHeader>
+        {ids.map((id) => {
+          const agent = data?.find((row) => row.sessionId === id);
+          return (
+            <div key={id} className="flex items-center justify-between gap-2 text-sm">
+              <span className="min-w-0 break-words">{agent?.taskTitle || "Agent " + id.slice(0, 8)}</span>
+              <span className="flex shrink-0 gap-2 text-xs">
+                {routes.listening.includes(id) && <span className="inline-flex items-center gap-1"><Mic className="size-3.5" />Listening</span>}
+                {routes.playing.includes(id) && <span className="inline-flex items-center gap-1"><Volume2 className="size-3.5" />Playing</span>}
+              </span>
+            </div>
+          );
+        })}
+        <DialogFooter><Button variant="destructive" onClick={stop}>Stop sharing</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function AudioButton({ compact = false }: { compact?: boolean }) {
+  const audio = useContext(SharingContext);
+  if (!audio) return null;
+  const { phase, routes } = audio;
+  const pending = phase === "starting" || phase === "checking";
+  const active = phase === "sharing";
+  const label = pending ? "Cancel audio sharing" : active ? "Stop sharing microphone and audio" : "Share microphone and audio";
+  const count = routes.listening.length;
+  const status = routes.warning ? "Paused" : count ? count + " listening" : routes.playing.length ? "Playing" : "Ready";
+  return (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <Button
+        type="button" variant="ghost" size="sm" title={label} aria-label={label} aria-pressed={active}
+        onClick={audio.toggle}
+        className={cn("px-1.5 text-xs text-muted-foreground", active && "bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive")}
+      >
+        {pending ? <LoaderCircle className="animate-spin" /> : active ? <Mic /> : <MicOff />}
+        {!compact && <span className="hidden sm:inline">{pending ? "Cancel" : active ? "Stop sharing" : "Share audio"}</span>}
+      </Button>
+      {active && (
+        <Button type="button" variant="ghost" size="xs" title={"Audio details · " + status}
+          aria-label={"Audio details · " + status} onClick={audio.details} className="gap-1 px-1 text-muted-foreground">
+          {routes.warning ? <CircleAlert className="text-amber-500" /> : <AudioLines />}
+          <span aria-live="polite" className={cn("tabular-nums", compact ? "sr-only" : "max-sm:sr-only")}>{status}</span>
+          {!compact && count > 0 && <span className="tabular-nums sm:hidden" aria-hidden="true">{count}</span>}
+        </Button>
+      )}
+    </div>
+  );
+}
