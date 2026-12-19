@@ -79,3 +79,11 @@ If Kamacu can’t verify terminal sessions, check that the server can run tmux. 
 **Clean eligible** opens a preview. Uncheck any worktrees you want to keep. Review orphan paths carefully, including worktrees created outside Kamacu. Running sessions, Git locks and detached checkouts block bulk cleanup. Including dirty worktrees discards uncommitted changes and untracked files. Git-ignored files can be lost even in a clean worktree.
 
 **Remove** targets one worktree. Save any commits on a detached HEAD before forcing removal. **Clear pointer** clears a stale task link. Folders with missing or broken Git metadata appear separately for manual inspection. Kamacu can’t verify their contents and never deletes them through this list.
+
+## Updates
+
+Open **Settings → Updates** or search for `version` to see which version the server is running, whether automatic checks are enabled and when the last check finished. **Check for updates** asks GitHub for the latest stable release immediately. If the check fails, choose **Try again**. Checking never installs anything.
+
+If a newer release is available, review **What’s new** and choose **Update** when you’re ready. You can return here after dismissing the banner. Kamacu [verifies the download, restarts and reloads the page](operations.md#in-app-updates).
+
+On a development build (`dev`), a manual check shows the latest stable version with a link to GitHub. Kamacu leaves your local binary in place. The panel also explains why automatic checks and installation are disabled on other unsupported builds.

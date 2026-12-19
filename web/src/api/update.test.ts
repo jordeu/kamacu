@@ -1,5 +1,6 @@
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { installUpdate, type Progress } from "./update";
+import { checkForUpdates, installUpdate, type Progress } from "./update";
 
 const version = "1.10.0";
 const downloading = {
@@ -21,6 +22,40 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetAllMocks();
   vi.useRealTimers();
+});
+
+it("refreshes the shared update status once and cancels an older poll without installing", async () => {
+  const client = new QueryClient();
+  const queryKey = ["update"];
+  const cached = { current: "1.9.9", automatic_checks: true, stage: "idle" };
+  const checking = { ...cached, stage: "checking" };
+  client.setQueryData(queryKey, cached);
+  const poll = client.fetchQuery({
+    queryKey,
+    queryFn: () => new Promise<never>(() => {}),
+  }).catch(() => undefined);
+  fetchMock.mockResolvedValueOnce(Response.json(checking));
+
+  await checkForUpdates(client);
+  await poll;
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledWith("/api/update?refresh=1", expect.objectContaining({ cache: "no-store" }));
+  expect(fetchMock.mock.calls[0][1]?.method ?? "GET").toBe("GET");
+  expect(client.getQueryData(queryKey)).toEqual(checking);
+  client.clear();
+});
+
+it("preserves the cached offer on a failed request and lets the user retry", async () => {
+  const client = new QueryClient();
+  const cached = { ...downloading, stage: "idle", automatic_checks: true };
+  client.setQueryData(["update"], cached);
+  fetchMock.mockRejectedValueOnce(new TypeError("disconnected")).mockResolvedValueOnce(Response.json(next));
+  await expect(checkForUpdates(client)).rejects.toThrow("disconnected");
+  expect(client.getQueryData(["update"])).toEqual(cached);
+  await checkForUpdates(client);
+  expect(client.getQueryData(["update"])).toEqual(next);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  client.clear();
 });
 
 it("posts the offered version once, survives a restart and waits for the correct healthy version", async () => {

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { ApiError, get, post } from "./client";
 
 export interface Release {
@@ -11,6 +11,11 @@ type Stage = "downloading" | "verifying" | "installing" | "restarting";
 
 export interface UpdateStatus {
   current: string;
+  automatic_checks: boolean;
+  disabled_reason?: string;
+  last_checked_at?: string;
+  check_error?: string;
+  latest_version?: string;
   release?: Release;
   stage: Stage | "idle" | "checking" | "failed";
   downloaded?: number;
@@ -24,6 +29,11 @@ export interface Progress {
 }
 
 const endpoint = "/api/update";
+const updateKey = ["update"];
+
+export function releaseURL(version: string) {
+  return `https://github.com/jordeu/kamacu/releases/tag/v${version}`;
+}
 
 function status(signal?: AbortSignal) {
   const timeout = AbortSignal.timeout(5_000);
@@ -33,19 +43,47 @@ function status(signal?: AbortSignal) {
   });
 }
 
+export async function checkForUpdates(client: QueryClient) {
+  const data = await get<UpdateStatus>(endpoint + "?refresh=1", {
+    cache: "no-store",
+    signal: AbortSignal.timeout(5_000),
+  });
+  // An older poll must not replace "checking" and delay the next poll by
+  // five minutes. Subsequent status reads use the normal cached endpoint.
+  await client.cancelQueries({ queryKey: updateKey });
+  client.setQueryData(updateKey, data);
+}
+
 export function isUpdating(s: UpdateStatus): s is UpdateStatus & { stage: Stage } {
   return ["downloading", "verifying", "installing", "restarting"].includes(s.stage);
 }
 
 export function useUpdateStatus(enabled: boolean) {
-  return useQuery({
-    queryKey: ["update"],
+  const client = useQueryClient();
+  const query = useQuery({
+    queryKey: updateKey,
     queryFn: ({ signal }) => status(signal),
     enabled,
+    networkMode: "always",
     refetchOnWindowFocus: true,
     refetchInterval: ({ state: { data } }) =>
       data?.stage === "checking" || (data && isUpdating(data)) ? 1_000 : 5 * 60_000,
   });
+  const refresh = useMutation({
+    mutationFn: () => checkForUpdates(client),
+    networkMode: "always",
+    retry: false,
+  });
+  const requestFailed = query.isError || (refresh.isError && refresh.submittedAt >= query.dataUpdatedAt);
+  return {
+    data: query.data,
+    refetch: query.refetch,
+    check: refresh.mutate,
+    checking: refresh.isPending || (!requestFailed && query.data?.stage === "checking"),
+    checkError: requestFailed
+      ? "Couldn’t reach Kamacu to check for updates. Check your connection and try again."
+      : query.data?.check_error,
+  };
 }
 
 // Never repeat a POST on a lost response. Follow the same server-side job

@@ -71,7 +71,9 @@ Terminal monitoring detects new questions and completions. Task agents should as
 | Manage client installations | `list_integrations`, `manage_integration` |
 | Configure and pair Telegram | `get_telegram`, `configure_telegram` |
 | Inspect and clean up worktrees | `list_worktrees`, `remove_worktree`, `clear_worktree_pointer`, `preview_worktree_cleanup`, `clean_eligible_worktrees` |
-| Check connectivity and install an offered release | `get_health`, `get_update_status`, `install_update` |
+| Check connectivity, look for updates or install an offered release | `get_health`, `get_update_status`, `install_update` |
+
+Call `get_update_status` with `{"refresh":true}` to check GitHub now. While `stage` is `checking`, poll without `refresh`. Check `check_error` for a failed lookup. Only `release` identifies an installable update. Development builds can report `latest_version` without offering an installation.
 
 ## Common workflows
 

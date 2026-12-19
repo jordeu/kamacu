@@ -1,6 +1,7 @@
-// From the repo root after building web/. The release server, both Kamacu
+// From the repo root after building web/. The release server, Kamacu
 // binaries, database and shell are disposable. No GitHub credentials needed.
-const { chromium } = require(process.env.KAMACU_PLAYWRIGHT_PACKAGE || "playwright");
+const engine = process.env.KAMACU_BROWSER_ENGINE || "chromium";
+const launcher = require(process.env.KAMACU_PLAYWRIGHT_PACKAGE || "playwright")[engine];
 const assert = require("node:assert/strict");
 const { execFileSync, spawn } = require("node:child_process");
 const { createHash } = require("node:crypto");
@@ -24,12 +25,16 @@ async function run() {
   const platform = execFileSync("go", ["env", "GOOS", "GOARCH"], { encoding: "utf8" }).trim().split("\n").join("_");
   const notes = "## Highlights\n\n- Keep your **terminal** running during a restart.\n- Pick a folder for the Scratchpad.\n\n![remote image](https://unexpected.invalid/pixel)";
   let release, broken, browser, server, base, shell, downloads = 0;
+  let checks = 0, lookup = "available";
   let finishDownload;
   const gate = new Promise((resolve) => { finishDownload = resolve; });
   const releases = http.createServer(async (req, res) => {
     const { version, archive, name, digest } = release;
     if (req.url === "/latest") {
+      checks++;
+      if (lookup === "offline") return res.writeHead(503).end();
       res.setHeader("Content-Type", "application/json");
+      if (lookup === "current") return res.end(JSON.stringify({ tag_name: "v1.9.9" }));
       return res.end(JSON.stringify({
         tag_name: "v" + version,
         body: notes,
@@ -60,6 +65,27 @@ async function run() {
       await page.screenshot({ path: path.join(process.env.KAMACU_UPDATE_SCREENSHOTS, name + ".png") });
     }
   };
+  async function start(binary) {
+    // Let the OS choose a free port. Even that port must survive the swap.
+    server = spawn(binary, ["serve", "--addr", "127.0.0.1:0", "--db", "test db.sqlite", "--no-integration-sync"], {
+      cwd: home, env: { HOME: home, PATH: "/usr/bin:/bin", LANG: "C.UTF-8" }, stdio: ["ignore", "ignore", "pipe"],
+    });
+    base = undefined;
+    let logs = "";
+    server.stderr.on("data", (data) => {
+      logs += data;
+      base ??= logs.match(/kamacu listening.*url=(http:\/\/127\.0\.0\.1:\d+)/)?.[1];
+    });
+    for (let i = 0; i < 80 && !base && server.exitCode === null; i++) await delay(100);
+    assert.ok(base, "Kamacu did not start\n" + logs);
+  }
+  async function stop() {
+    if (server && server.exitCode === null && server.signalCode === null) {
+      const stopped = once(server, "close");
+      server.kill("SIGTERM");
+      await stopped;
+    }
+  }
   try {
     const source = "http://" + await listen(releases);
     function build(dest, version, ...extra) {
@@ -86,34 +112,98 @@ async function run() {
     // This later release passes --version but exits before announcing readiness.
     writeFileSync(path.join(stage, "kamacu"), '#!/bin/sh\n[ "$1" = --version ] || exit 1\necho 1.11.0\n');
     broken = pack("1.11.0");
-    // Let the OS choose a free port. Even that port must survive the swap.
-    server = spawn(exe, ["serve", "--addr", "127.0.0.1:0", "--db", "test db.sqlite", "--no-integration-sync"], {
-      cwd: home, env: { HOME: home, PATH: "/usr/bin:/bin", LANG: "C.UTF-8" }, stdio: ["ignore", "ignore", "pipe"],
-    });
-    let logs = "";
-    server.stderr.on("data", (data) => {
-      logs += data;
-      base ??= logs.match(/kamacu listening.*url=(http:\/\/127\.0\.0\.1:\d+)/)?.[1];
-    });
-    for (let i = 0; i < 80 && !base && server.exitCode === null; i++) await delay(100);
-    assert.ok(base, "Kamacu did not start\n" + logs);
-    assert.equal((await api("healthz")).version, "1.9.9");
-    shell = await api("sessions", { kind: "bash" });
-    const input = (message) => api("sessions/" + shell.id + "/input", { message });
-    await input("export KAMACU_MARKER=preserved");
-    browser = await chromium.launch({ executablePath: process.env.KAMACU_BROWSER_EXECUTABLE });
+    browser = await launcher.launch({ executablePath: process.env.KAMACU_BROWSER_EXECUTABLE });
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     context.setDefaultTimeout(15_000);
     const page = await context.newPage();
     const errors = [];
+    let installs = 0;
     page.on("pageerror", (e) => errors.push(e.message));
-    page.on("request", (req) => { if (req.url().includes("unexpected.invalid")) errors.push("remote image requested"); });
+    page.on("request", (req) => {
+      if (req.url().includes("unexpected.invalid")) errors.push("remote image requested");
+      if (req.url() === base + "/api/update" && req.method() === "POST") installs++;
+    });
     const button = (name) => page.getByRole("button", { name, exact: true });
-    const url = base + "/terminal?test=update";
-    await page.goto(url);
+    const updates = page.getByRole("region", { name: "Kamacu updates" });
+    const fits = async () => {
+      assert.ok(await updates.evaluate((el) => el.scrollWidth <= el.clientWidth &&
+        el.getBoundingClientRect().right <= window.innerWidth));
+      assert.ok(await page.getByRole("tablist", { name: "Settings categories" }).evaluate((el) => el.scrollWidth <= el.clientWidth));
+    };
+
+    const dev = path.join(home, "dev");
+    build(dev, "dev");
+    await start(dev);
+    await page.setViewportSize({ width: 360, height: 710 });
+    await page.goto(base + "/settings");
+    await page.getByRole("tab", { name: "Updates" }).waitFor();
+    if (await button("Later").isVisible()) await button("Later").click();
+    const search = page.getByRole("searchbox", { name: "Find a setting" });
+    await search.fill("server version");
+    await search.press("Enter");
+    await updates.getByText("dev", { exact: true }).waitFor();
+    await updates.getByText("Never").waitFor();
+    await updates.getByText(/local development build/).waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("section"), "updates");
+    assert.equal(await updates.evaluate((el) => el === document.activeElement), true);
+    assert.equal(checks, 0, "dev server performed an automatic check");
+    await capture(page, "dev");
+    await button("Check for updates").click();
+    await updates.getByText(/Checking GitHub/).waitFor();
+    const link = updates.getByRole("link", { name: /Kamacu 1.10.0 on GitHub/ });
+    assert.equal(await link.getAttribute("href"), "https://github.com/jordeu/kamacu/releases/tag/v1.10.0");
+    assert.equal(checks, 1);
+    assert.equal(await button("Update").count(), 0);
+    assert.equal(await page.getByText(/is up to date|is available/).count(), 0);
+    assert.equal((await api("update")).release, undefined);
+    await fits();
+    await capture(page, "dev-release");
+    await page.setViewportSize({ width: 320, height: 640 });
+    await fits();
+    await capture(page, "small-dev-release");
+    await page.goto("about:blank");
+    await stop();
+
+    lookup = "current";
+    await start(exe);
+    assert.equal((await api("healthz")).version, "1.9.9");
+    shell = await api("sessions", { kind: "bash" });
+    const input = (message) => api("sessions/" + shell.id + "/input", { message });
+    await input("export KAMACU_MARKER=preserved");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(base + "/settings");
+    await page.getByRole("tab", { name: "Updates" }).click();
+    if (await button("Later").isVisible()) await button("Later").click();
+    const url = base + "/settings?section=updates";
+    await page.waitForURL(url);
     assert.equal(await page.evaluate(() => window.updatedUI), undefined);
-    await page.getByText("Kamacu 1.10.0 is available").waitFor();
-    await page.getByText("Keep your terminal running during a restart.", { exact: true }).waitFor();
+    await updates.getByText("Kamacu is up to date.").waitFor();
+    await updates.getByText("1.9.9").waitFor();
+    await updates.getByText(/Enabled.*Hourly/).waitFor();
+    await updates.locator("time[datetime]").waitFor();
+    await capture(page, "current");
+    assert.equal(checks, 2, "polls bypassed the hourly cache");
+    await page.route("**/api/update?refresh=1", (route) => route.abort(), { times: 1 });
+    await button("Check for updates").click();
+    await updates.getByRole("alert").filter({ hasText: /reach Kamacu/ }).waitFor();
+    assert.equal(await updates.getByText(/up to date/).count(), 0);
+    assert.equal(checks, 2);
+    lookup = "offline";
+    await button("Try again").click();
+    await updates.getByText(/Checking GitHub/).waitFor();
+    assert.ok(await button("Checking…").isDisabled());
+    await updates.getByRole("alert").filter({ hasText: /HTTP 503/ }).waitFor();
+    assert.equal(await updates.getByText(/up to date/).count(), 0);
+    assert.equal(checks, 3);
+    await capture(page, "check-failed");
+    lookup = "available";
+    await button("Try again").click();
+    await updates.getByText("Kamacu 1.10.0 is available").waitFor();
+    await updates.getByRole("heading", { name: "What’s new" }).waitFor();
+    await updates.getByText("Pick a folder for the Scratchpad.").waitFor();
+    assert.equal(checks, 4, "manual retry did not bypass the backoff");
+    await fits();
+    await page.getByRole("button", { name: /What’s new/ }).getByText("Keep your terminal running during a restart.", { exact: true }).waitFor();
     await capture(page, "notice");
     await page.getByRole("button", { name: /What’s new/ }).click();
     const dialog = page.getByRole("dialog");
@@ -121,22 +211,54 @@ async function run() {
     assert.equal(downloads, 0);
     await capture(page, "notes");
     await page.keyboard.press("Escape");
+    // Keep an earlier offer accessible while clearly marking it as cached.
+    lookup = "offline";
+    await button("Check for updates").click();
+    await updates.getByRole("alert").filter({ hasText: /HTTP 503/ }).waitFor();
+    assert.equal(await page.getByText("An earlier check found Kamacu 1.10.0").count(), 2);
+    await capture(page, "cached-offer");
+    await button("Dismiss update until reload").click();
+    lookup = "available";
+    await button("Try again").click();
+    await button("Check for updates").waitFor();
+    await updates.getByText("Kamacu 1.10.0 is available").waitFor();
+    assert.equal(checks, 6);
+    await page.getByRole("tab", { name: "Workspace" }).click();
+    await page.getByRole("tab", { name: "Updates" }).click();
+    await updates.getByText("Pick a folder for the Scratchpad.").waitFor();
+    assert.equal(await button("Update").count(), 1);
+    assert.equal(installs, 0, "checking or reading notes installed an update");
+    assert.equal(downloads, 0);
+    await capture(page, "settings-offer");
+    await page.setViewportSize({ width: 820, height: 900 });
+    await fits();
+    await capture(page, "settings-tablet");
+    await page.setViewportSize({ width: 360, height: 710 });
+    await fits();
+    await button("Update").scrollIntoViewIfNeeded();
+    await capture(page, "settings-phone");
     await button("Update").click();
     await dialog.getByText(/SHA-256 verification/).waitFor();
     assert.equal((await api("healthz")).version, "1.9.9");
     await capture(page, "failure");
+    await page.setViewportSize({ width: 1280, height: 800 });
     await button("Try again").click();
     await dialog.getByText("50%").waitFor();
     await capture(page, "progress");
     // A tab opened mid-download can follow the existing job. Closing it
     // must not interrupt the transfer or start a separate installation.
-    const observer = await context.newPage();
+    const observer = await browser.newPage({
+      viewport: { width: 390, height: 844 }, isMobile: engine !== "firefox", hasTouch: true,
+    });
     const posts = [];
     observer.on("request", (req) => {
       if (req.url() === base + "/api/update" && req.method() === "POST") posts.push(req.url());
     });
-    await observer.goto(base + "/settings");
-    await observer.getByRole("button", { name: "View progress" }).click();
+    await observer.goto(url);
+    const panel = observer.getByRole("region", { name: "Kamacu updates" });
+    await panel.getByRole("button", { name: "View progress" }).waitFor();
+    assert.ok(await panel.getByRole("button", { name: "Check for updates" }).isDisabled());
+    await panel.getByRole("button", { name: "View progress" }).tap();
     await observer.getByRole("dialog").getByText("50%").waitFor();
     await observer.close();
     assert.deepEqual(posts, []);
@@ -163,6 +285,8 @@ async function run() {
     await reloaded;
     assert.equal(await page.evaluate(() => window.updatedUI), true);
     assert.equal(page.url(), url);
+    await updates.getByText("1.10.0", { exact: true }).waitFor();
+    await page.goto(base + "/terminal?test=update");
     await button("New terminal").waitFor();
     assert.equal((await api("healthz")).version, target);
     assert.equal(execFileSync(exe, ["--version"], { encoding: "utf8" }).trim(), target);
@@ -185,16 +309,12 @@ async function run() {
     for (let i = 0; i < 50 && !readdirSync(home).includes("marker"); i++) await delay(100);
     assert.equal(readFileSync(path.join(home, "marker"), "utf8").trim(), "preserved");
     assert.deepEqual(errors, []);
-    console.log("Verified release notes, checksum failure, retry, progress, restart, fresh browser code, rollback and live terminal.");
+    console.log("Verified Settings search, dev and stable checks, retry, banner dismissal, notes, installation, restart, fresh browser code, rollback and live terminal.");
   } finally {
     finishDownload();
     await browser?.close();
     if (shell) await api("sessions/" + shell.id + "/stop", {}).catch(() => {});
-    if (server && server.exitCode === null && server.signalCode === null) {
-      const stopped = once(server, "close");
-      server.kill("SIGTERM");
-      await stopped;
-    }
+    await stop();
     releases.close();
     rmSync(home, { recursive: true, force: true });
   }

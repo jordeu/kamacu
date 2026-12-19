@@ -13,8 +13,12 @@ import (
 // The install belongs to the server, so a tab closing or temporarily losing
 // its connection during a download does not interrupt the update.
 func UpdateRoutes(ctx context.Context, mux *http.ServeMux, service *update.Service) {
-	mux.HandleFunc("GET /api/update", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /api/update", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.Query().Get("refresh") == "1" {
+			writeJSON(w, http.StatusOK, service.Check(ctx))
+			return
+		}
 		writeJSON(w, http.StatusOK, service.Status(ctx))
 	})
 	mux.HandleFunc("POST /api/update", func(w http.ResponseWriter, r *http.Request) {

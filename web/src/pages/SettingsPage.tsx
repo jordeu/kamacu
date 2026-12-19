@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bot, FolderGit2, GitPullRequest, MessageSquareText, Eraser } from "lucide-react";
+import { ArrowUpCircle, Bot, FolderGit2, GitPullRequest, MessageSquareText, Eraser } from "lucide-react";
 import { SettingsSearch } from "@/components/settings/SettingsSearch";
 import { GuideLink } from "@/components/shared/GuideLink";
 import { useLocation, useSearchParams } from "react-router";
@@ -17,6 +17,7 @@ import { NotificationsSection } from "@/components/settings/NotificationsSection
 import { TelegramSection } from "@/components/settings/TelegramSection";
 import { BrowserNotificationsSection } from "@/components/settings/BrowserNotificationsSection";
 import { CustomPromptsSection } from "@/components/settings/CustomPromptsSection";
+import { UpdatesSection } from "@/components/settings/UpdatesSection";
 
 /**
  * Wraps the given substrings of a contract literal in the mono stack at
@@ -162,6 +163,12 @@ const SETTINGS_GROUPS = [
     label: "Cleanup",
     description: "Choose when to stop sessions and review leftover worktrees.",
   },
+  {
+    id: "updates",
+    icon: ArrowUpCircle,
+    label: "Updates",
+    description: "Check GitHub for the latest stable release. Checking won’t install anything.",
+  },
 ] as const;
 
 export default function SettingsPage() {
@@ -169,7 +176,8 @@ export default function SettingsPage() {
   const [params, setParams] = useSearchParams();
   const { key: locationKey } = useLocation();
   const requestedGroup = params.get("section") === "monitoring" ? "agents" : params.get("section");
-  const activeGroup = SETTINGS_GROUPS.find((group) => group.id === requestedGroup)?.id ?? "workspace";
+  const selectedGroup = SETTINGS_GROUPS.find((group) => group.id === requestedGroup) ?? SETTINGS_GROUPS[0];
+  const activeGroup = selectedGroup.id;
 
   const scroll = useRef<HTMLDivElement>(null);
   const destination = useRef<string | null>(null);
@@ -214,7 +222,9 @@ export default function SettingsPage() {
               <GuideLink guide="settings" />
             </div>
             <p className="mt-2 max-w-lg text-sm leading-relaxed text-muted-foreground">
-              Text fields save when you leave them. Switches apply immediately. Use Save where shown.
+              {activeGroup === "updates"
+                ? selectedGroup.description
+                : "Text fields save when you leave them. Switches apply immediately. Use Save where shown."}
             </p>
           </div>
           <SettingsSearch
@@ -238,19 +248,19 @@ export default function SettingsPage() {
             value={activeGroup}
             onValueChange={selectGroup}
             activationMode="manual"
-            className="mt-6 gap-5"
+            className="@container mt-6 gap-5"
           >
             <TabsList
               aria-label="Settings categories"
-              className="sticky -top-4 z-10 h-auto! w-full flex-wrap justify-start gap-1 border bg-sidebar p-1 shadow-sm md:-top-7"
+              className="sticky -top-4 z-10 grid h-auto! w-full grid-cols-3 gap-1 border bg-sidebar p-1 shadow-sm md:-top-7 @3xl:grid-cols-6"
             >
               {SETTINGS_GROUPS.map((group) => (
                 <TabsTrigger
                   key={group.id}
                   value={group.id}
-                  className="min-h-10 px-2 dark:data-active:bg-accent dark:data-active:text-primary"
+                  className="min-h-10 px-1 dark:data-active:bg-accent dark:data-active:text-primary @md:px-2"
                 >
-                  <group.icon className="hidden sm:block" aria-hidden="true" />
+                  <group.icon className="hidden @md:block" aria-hidden="true" />
                   {group.label}
                 </TabsTrigger>
               ))}
@@ -371,6 +381,9 @@ export default function SettingsPage() {
                   />
                 </section>
                 <WorktreeCleanupSection />
+              </TabsContent>
+              <TabsContent value="updates" forceMount hidden={activeGroup !== "updates"}>
+                <UpdatesSection />
               </TabsContent>
             </div>
           </Tabs>

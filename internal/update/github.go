@@ -68,10 +68,10 @@ func (s *Service) read(ctx context.Context, url string, limit int64) ([]byte, er
 	return data, nil
 }
 
-func (s *Service) latest(ctx context.Context, current string) (*Release, error) {
+func (s *Service) latest(ctx context.Context, build Status) (string, *Release, error) {
 	data, err := s.read(ctx, latestURL, 2<<20)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	var info struct {
 		Tag        string `json:"tag_name"`
@@ -84,13 +84,16 @@ func (s *Service) latest(ctx context.Context, current string) (*Release, error) 
 			Digest string `json:"digest"`
 		} `json:"assets"`
 	}
-	if err := json.Unmarshal(data, &info); err != nil {
-		return nil, err
+	if json.Unmarshal(data, &info) != nil || info.Draft || info.Prerelease || !stable(info.Tag) {
+		return "", nil, errors.New("GitHub did not return a valid stable Kamacu release. Try again later.")
 	}
-	if info.Draft || info.Prerelease || !stable(info.Tag) || semver.Compare(info.Tag, "v"+current) <= 0 {
-		return nil, nil
+	version := info.Tag[1:]
+	// A local build has no ordering against a release. It can still show the
+	// stable tag even when no archive exists for the running platform.
+	if !build.AutomaticChecks || semver.Compare(info.Tag, "v"+build.Current) <= 0 {
+		return version, nil, nil
 	}
-	r := &Release{Version: info.Tag[1:], Notes: strings.TrimSpace(info.Body)}
+	r := &Release{Version: version, Notes: strings.TrimSpace(info.Body)}
 	var checksums bool
 	for _, asset := range info.Assets {
 		switch asset.Name {
@@ -102,9 +105,9 @@ func (s *Service) latest(ctx context.Context, current string) (*Release, error) 
 		}
 	}
 	if !checksums || r.Size <= 0 || r.Size > maxArchive {
-		return nil, errors.New("missing or invalid release assets")
+		return "", nil, errors.New("The GitHub release is missing a valid download or checksums for this platform. Try again later.")
 	}
-	return r, nil
+	return version, r, nil
 }
 
 func checksum(manifest []byte, name string) (string, error) {

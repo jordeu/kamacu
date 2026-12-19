@@ -150,6 +150,7 @@ get_usage GET /api/usage?refresh=1 {"refresh":true}
 get_telegram GET /api/telegram
 configure_telegram PUT /api/telegram {"action":"enable"} {"action":"enable","token":"bot-secret"}
 get_update_status GET /api/update
+get_update_status GET /api/update?refresh=1 {"refresh":true}
 install_update POST /api/update {"version":"1.0.0"} =
 list_agents GET /api/agents
 list_agent_statuses GET /api/agents/status

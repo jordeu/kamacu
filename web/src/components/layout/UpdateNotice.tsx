@@ -1,8 +1,8 @@
-import { lazy, useEffect, useState } from "react";
+import { lazy, useEffect, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { ArrowUpCircle, Check, ChevronRight, ExternalLink, LoaderCircle, X } from "lucide-react";
 import { ContentBoundary } from "@/components/ContentBoundary";
-import { installUpdate, isUpdating, useUpdateStatus, type Progress, type Release } from "@/api/update";
+import { installUpdate, isUpdating, releaseURL, useUpdateStatus, type Progress, type Release } from "@/api/update";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { UpdateContext, updateTitle } from "@/lib/updateContext";
 
 const ReleaseMarkdown = lazy(() => import("./ReleaseMarkdown"));
 
@@ -43,7 +44,7 @@ function preview(notes: string) {
     .replace(/([.!?])\s+.*/, "$1");
 }
 
-function ReleaseNotes({ release, compact }: { release: Release; compact: boolean }) {
+export function ReleaseNotes({ release, compact = false }: { release: Release; compact?: boolean }) {
   const notes = changes(release.notes);
   return (
     <section className="min-w-0 rounded-lg border bg-background/50 p-3" aria-label="What’s new">
@@ -51,7 +52,7 @@ function ReleaseNotes({ release, compact }: { release: Release; compact: boolean
         <h3 className="font-medium">What’s new</h3>
         <a
           className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-          href={`https://github.com/jordeu/kamacu/releases/tag/v${release.version}`}
+          href={releaseURL(release.version)}
           target="_blank"
           rel="noopener noreferrer"
         >
@@ -146,7 +147,7 @@ function UpdateProgress({
   );
 }
 
-export function UpdateNotice() {
+export function UpdateNotice({ children }: { children: ReactNode }) {
   const [dismissed, setDismissed] = useState("");
   const [offer, setOffer] = useState<Offer>();
   const [progress, setProgress] = useState<Progress>({ stage: "downloading" });
@@ -158,12 +159,12 @@ export function UpdateNotice() {
     retry: false,
   });
   const busy = install.isPending || install.isSuccess;
-  const { data, refetch } = useUpdateStatus(!busy);
+  const { data, refetch, check, checking, checkError } = useUpdateStatus(!busy);
   const available =
-    data?.release && data.release.version !== dismissed
+    data?.automatic_checks && data.release
       ? { current: data.current, release: data.release }
       : undefined;
-  const active = data && isUpdating(data);
+  const active = !!data && isUpdating(data);
   const superseded = available && offer && available.release.version !== offer.release.version;
 
   // On a fast machine the whole swap can finish between two polls. Reveal
@@ -182,7 +183,7 @@ export function UpdateNotice() {
     setOffer(selected);
     setStep(0);
     setProgress({ stage: "downloading" });
-    install.mutate({ version: selected.release.version, resume: !!active });
+    install.mutate({ version: selected.release.version, resume: active });
   }
 
   function close() {
@@ -192,17 +193,14 @@ export function UpdateNotice() {
     void refetch();
   }
 
-  if (!available && !offer) return null;
   return (
     <>
-      {available && (
+      {available && available.release.version !== dismissed && (
         <div className="flex shrink-0 items-center gap-2 border-b border-primary/25 bg-primary/10 px-3 py-1.5 md:gap-3 md:px-4 md:py-2">
           <ArrowUpCircle aria-hidden className="hidden size-5 shrink-0 text-primary sm:block" />
           <div className="min-w-0 flex-1">
             <p role="status" className="text-sm font-medium">
-              {active
-                ? `Updating Kamacu to ${available.release.version}`
-                : `Kamacu ${available.release.version} is available`}
+              {updateTitle(available.release.version, active, checking || !!checkError)}
             </p>
             <button
               type="button"
@@ -215,7 +213,7 @@ export function UpdateNotice() {
               <span>{preview(available.release.notes)}</span>
             </button>
           </div>
-          <Button size="sm" onClick={() => begin(available)} aria-haspopup="dialog">
+          <Button size="sm" disabled={checking} onClick={() => begin(available)} aria-haspopup="dialog">
             {active ? "View progress" : "Update"}
           </Button>
           {!active && (
@@ -230,6 +228,15 @@ export function UpdateNotice() {
           )}
         </div>
       )}
+      <UpdateContext.Provider value={{
+        status: data,
+        checking,
+        checkError,
+        check,
+        update: available ? () => begin(available) : undefined,
+      }}>
+        {children}
+      </UpdateContext.Provider>
       {offer && (
         <Dialog
           open
@@ -303,7 +310,7 @@ export function UpdateNotice() {
                       What’s new
                     </Button>
                   ) : (
-                    <Button onClick={() => begin(offer)}>
+                    <Button disabled={checking || !available} onClick={() => begin(offer)}>
                       {active ? "View progress" : install.isError ? "Try again" : "Update"}
                     </Button>
                   )}

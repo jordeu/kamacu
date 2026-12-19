@@ -28,29 +28,60 @@ func response(body string) *http.Response {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
 }
 
-func TestCheckOnlyNewerStableReleases(t *testing.T) {
-	for _, version := range []string{"dev", "1.2", "1.2.3-SNAPSHOT", "1.2.3+custom", "01.2.3", "vv1.2.3", ""} {
-		s := New(version, nil)
-		if status := s.Status(t.Context()); status.Stage != "idle" || status.Release != nil {
-			t.Fatalf("checked for updates from %q: %+v", version, status)
-		}
+func TestUnsupportedBuildsOnlyCheckManually(t *testing.T) {
+	for _, version := range []string{"dev", "1.2", "1.2.3-SNAPSHOT", "2.0.0-rc.1", "1.2.3+custom", "01.2.3", "vv1.2.3", "vendor-build", ""} {
+		t.Run(version, func(t *testing.T) {
+			s := New(version, nil)
+			var calls atomic.Int32
+			s.client.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+				calls.Add(1)
+				if req.URL.String() != latestURL {
+					t.Errorf("unexpected download %s", req.URL)
+				}
+				return response(`{"tag_name":"v1.20.0"}`), nil // No platform assets needed.
+			})
+			ctx := t.Context()
+			st := s.Status(ctx)
+			if st.Current != version || Enabled(version) || st.AutomaticChecks || st.DisabledReason == "" || st.Stage != "idle" ||
+				!st.LastCheckedAt.IsZero() || st.LatestVersion != "" || st.Release != nil {
+				t.Fatalf("unexpected disabled status: %+v", st)
+			}
+			if st := s.Check(ctx); st.Stage != "checking" {
+				t.Fatalf("manual check: %+v", st)
+			}
+			st = waitStatus(t, s, "idle")
+			if st.LatestVersion != "1.20.0" || st.Release != nil || st.CheckError != "" ||
+				st.LastCheckedAt.IsZero() || st.AutomaticChecks || st.DisabledReason == "" {
+				t.Fatalf("expected information only: %+v", st)
+			}
+			if _, err := s.Start(ctx, st.LatestVersion); err == nil || err.Error() != st.DisabledReason {
+				t.Fatalf("installation on unsupported build: %v", err)
+			}
+			s.nextCheck = time.Time{}
+			if st := s.Status(ctx); st.Stage != "idle" || calls.Load() != 1 {
+				t.Fatalf("manual check enabled background requests: %+v", st)
+			}
+		})
 	}
+}
+
+func TestCheckOnlyNewerStableReleases(t *testing.T) {
 	s := New("1.9.9", nil)
 	for _, tc := range []struct {
-		tag, extra string
-		want       bool
+		tag, extra   string
+		valid, offer bool
 	}{
-		{"v1.10.0", "", true},
-		{"v1.9.10", "", true},
-		{"v2.0.0", "", true},
-		{"v1.9.9", "", false},
-		{"v1.8.11", "", false},
-		{"v2.0.0-rc.2", "", false},
-		{"v2.0.0", `"draft":true,`, false},
-		{"v2.0.0", `"prerelease":true,`, false},
-		{"v1.10.0/../../other", "", false},
-		{"1.10.0", "", false},
-		{"v2", "", false},
+		{"v1.10.0", "", true, true},
+		{"v1.9.10", "", true, true},
+		{"v2.0.0", "", true, true},
+		{"v1.9.9", "", true, false},
+		{"v1.8.11", "", true, false},
+		{"v2.0.0-rc.2", "", false, false},
+		{"v2.0.0", `"draft":true,`, false, false},
+		{"v2.0.0", `"prerelease":true,`, false, false},
+		{"v1.10.0/../../other", "", false, false},
+		{"1.10.0", "", false, false},
+		{"v2", "", false, false},
 	} {
 		t.Run(tc.tag+tc.extra, func(t *testing.T) {
 			s.client.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
@@ -60,9 +91,9 @@ func TestCheckOnlyNewerStableReleases(t *testing.T) {
 				return response(fmt.Sprintf(`{%s"tag_name":%q,"body":"  ## Highlights\n- New tabs\n","assets":[{"name":"checksums.txt"},{"name":%q,"size":99}]}`,
 					tc.extra, tc.tag, archiveName(strings.TrimPrefix(tc.tag, "v")))), nil
 			})
-			r, err := s.latest(t.Context(), "1.9.9")
-			if err != nil || (r != nil) != tc.want {
-				t.Fatalf("release=%+v err=%v", r, err)
+			latest, r, err := s.latest(t.Context(), s.status)
+			if (err == nil) != tc.valid || (r != nil) != tc.offer || (tc.valid && "v"+latest != tc.tag) {
+				t.Fatalf("latest=%s release=%+v err=%v", latest, r, err)
 			}
 			if r != nil && (r.Notes != "## Highlights\n- New tabs" || "v"+r.Version != tc.tag || r.Size != 99) {
 				t.Fatalf("wrong offer %+v", r)
@@ -80,7 +111,7 @@ func TestCheckRequiresMatchingAssets(t *testing.T) {
 		s.client.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
 			return response(`{"tag_name":"v2.0.0","assets":[` + assets + `]}`), nil
 		})
-		if r, err := s.latest(t.Context(), "1.0.0"); err == nil || r != nil {
+		if _, r, err := s.latest(t.Context(), s.status); err == nil || r != nil {
 			t.Fatalf("offered incomplete release: %+v %v", r, err)
 		}
 	}
@@ -165,6 +196,78 @@ func waitStatus(t *testing.T, s *Service, stage string) Status {
 	}
 }
 
+func TestManualCheckBypassesCacheAndSharesResults(t *testing.T) {
+	ctx := t.Context()
+	s := testService(t, func(Replacement) error { t.Error("check restarted the server"); return nil })
+	var calls atomic.Int32
+	finish := make(chan struct{})
+	s.client.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != latestURL || req.Method != "GET" {
+			t.Errorf("check requested %v", req)
+		}
+		switch calls.Add(1) {
+		case 1, 4:
+			return response(`{"tag_name":"v1.9.9"}`), nil
+		case 2:
+			return response(fmt.Sprintf(`{"tag_name":"v1.10.0","body":"Changes","assets":[{"name":"checksums.txt"},{"name":%q,"size":99}]}`, archiveName("1.10.0"))), nil
+		case 3:
+			select {
+			case <-finish:
+			case <-req.Context().Done():
+				return nil, req.Context().Err()
+			}
+			return &http.Response{StatusCode: 503, Body: http.NoBody}, nil
+		default:
+			t.Error("unexpected release lookup")
+			return response(""), nil
+		}
+	})
+	first := waitStatus(t, s, "idle")
+	if !first.AutomaticChecks || first.DisabledReason != "" || first.LatestVersion != first.Current ||
+		first.Release != nil || first.LastCheckedAt.IsZero() || first.CheckError != "" ||
+		s.nextCheck.Sub(first.LastCheckedAt) != time.Hour {
+		t.Fatalf("initial check: %+v", first)
+	}
+	if st := s.Status(ctx); st.Stage != "idle" || calls.Load() != 1 {
+		t.Fatalf("ignored cache: %+v", st)
+	}
+	if st := s.Check(ctx); st.Stage != "checking" {
+		t.Fatalf("cached check did not refresh: %+v", st)
+	}
+	offer := waitStatus(t, s, "idle")
+	if offer.Release == nil || offer.Release.Notes != "Changes" || offer.LatestVersion != "1.10.0" ||
+		!offer.LastCheckedAt.After(first.LastCheckedAt) || calls.Load() != 2 {
+		t.Fatalf("manual offer: %+v", offer)
+	}
+	// With an existing offer, expose progress and join the same request even
+	// when another tab asks for a manual refresh.
+	for range 5 {
+		if st := s.Check(ctx); st.Stage != "checking" || st.Release != offer.Release || s.Status(ctx).Stage != "checking" {
+			t.Fatalf("refresh with an offer: %+v", st)
+		}
+	}
+	if _, err := s.Start(ctx, offer.Release.Version); err == nil {
+		t.Fatal("started an installation during a check")
+	}
+	close(finish)
+	failed := waitStatus(t, s, "idle")
+	if !strings.Contains(failed.CheckError, "503") || failed.Error != "" || failed.Release != offer.Release ||
+		!failed.LastCheckedAt.After(offer.LastCheckedAt) || calls.Load() != 3 {
+		t.Fatalf("lookup failure lost the cached offer: %+v", failed)
+	}
+	if st := s.Check(ctx); st.Stage != "checking" || st.CheckError != "" {
+		t.Fatalf("could not retry immediately: %+v", st)
+	}
+	current := waitStatus(t, s, "idle")
+	if current.CheckError != "" || current.Release != nil || current.LatestVersion != current.Current ||
+		!current.LastCheckedAt.After(failed.LastCheckedAt) || calls.Load() != 4 {
+		t.Fatalf("stale offer after retry: %+v", current)
+	}
+	if _, err := s.Start(ctx, offer.Release.Version); err == nil {
+		t.Fatal("started a withdrawn update")
+	}
+}
+
 func TestUpdateCachesAndPinsRelease(t *testing.T) {
 	ctx := t.Context()
 	restarted := make(chan Replacement, 1)
@@ -212,6 +315,9 @@ func TestUpdateCachesAndPinsRelease(t *testing.T) {
 	}
 	if _, err := s.Start(ctx, "1.10.0"); err == nil {
 		t.Fatal("concurrent update accepted")
+	}
+	if st := s.Check(ctx); st.Stage != "downloading" || checks.Load() != 1 {
+		t.Fatalf("refresh interrupted an installation: %+v", st)
 	}
 	close(start)
 	select {
@@ -302,15 +408,26 @@ func TestInstallFailuresPreserveOriginal(t *testing.T) {
 
 func TestFailedCheckBacksOffAndAllowsRetry(t *testing.T) {
 	s := New("1.9.9", nil)
+	var checks atomic.Int32
 	s.client.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
-		return nil, context.DeadlineExceeded
+		if checks.Add(1) == 1 {
+			return nil, context.DeadlineExceeded
+		}
+		return response(`{"tag_name":"v1.9.9"}`), nil
 	})
 	before := time.Now()
 	s.Status(t.Context())
 	st := waitStatus(t, s, "idle")
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if st.Release != nil || st.Error != "" || s.nextCheck.Before(before.Add(10*time.Minute)) || s.nextCheck.After(before.Add(20*time.Minute)) {
+	if st.Release != nil || st.Error != "" || !strings.Contains(st.CheckError, "reach GitHub") ||
+		st.LastCheckedAt.Before(before) || s.nextCheck.Sub(st.LastCheckedAt) != 15*time.Minute {
 		t.Fatalf("unexpected status %+v or retry %v", st, s.nextCheck)
+	}
+	if s.Status(t.Context()).Stage != "idle" || checks.Load() != 1 {
+		t.Fatal("automatic check ignored failure backoff")
+	}
+	s.nextCheck = time.Now().Add(-time.Second)
+	st = waitStatus(t, s, "idle")
+	if st.CheckError != "" || st.LatestVersion != st.Current || checks.Load() != 2 || s.nextCheck.Sub(st.LastCheckedAt) != time.Hour {
+		t.Fatalf("automatic checks did not recover: %+v", st)
 	}
 }
