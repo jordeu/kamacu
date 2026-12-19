@@ -1,9 +1,10 @@
 # Browser audio for remote agents
 
-Use **Share audio** in Kamacu's bottom bar to talk to a compatible agent
-from another computer. The browser supplies the microphone and plays the
-agent's own audio. You can switch tasks, collapse the bar or go full screen
-while sharing. You can also stop and start sharing during a call.
+Use the microphone in any terminal header or **Share audio** in Kamacu's
+bottom bar to talk to a compatible agent from another computer. Both
+controls start and stop the same connection, even during a call. The
+browser supplies the microphone and plays the agent's audio. You can
+switch tasks, collapse the bar or go full screen while sharing.
 
 ## One global switch
 

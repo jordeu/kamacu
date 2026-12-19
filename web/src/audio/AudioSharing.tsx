@@ -26,8 +26,8 @@ interface Sharing {
 const SharingContext = createContext<Sharing | null>(null);
 const empty: AudioRoutes = { listening: [], playing: [] };
 
-// This provider lives outside the router outlet. Full-screen panes and the
-// sessions bar control one connection even as terminal components come and go.
+// The provider lives outside the router outlet so all audio controls share
+// one connection even as terminal components come and go.
 export function AudioSharingProvider({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<Sharing["phase"]>("off");
   const [routes, setRoutes] = useState<AudioRoutes>(empty);
@@ -177,7 +177,10 @@ function AudioDetails({ routes, close, stop }: { routes: AudioRoutes; close: () 
   );
 }
 
-export function AudioButton({ compact = false }: { compact?: boolean }) {
+export function AudioButton({ compact = false, announceStatus = true }: {
+  compact?: boolean;
+  announceStatus?: boolean;
+}) {
   const audio = useContext(SharingContext);
   if (!audio) return null;
   const { phase, routes } = audio;
@@ -200,7 +203,12 @@ export function AudioButton({ compact = false }: { compact?: boolean }) {
         <Button type="button" variant="ghost" size="xs" title={"Audio details · " + status}
           aria-label={"Audio details · " + status} onClick={audio.details} className="gap-1 px-1 text-muted-foreground">
           {routes.warning ? <CircleAlert className="text-amber-500" /> : <AudioLines />}
-          <span aria-live="polite" className={cn("tabular-nums", compact ? "sr-only" : "max-sm:sr-only")}>{status}</span>
+          <span
+            aria-live={announceStatus ? "polite" : undefined}
+            className={cn("tabular-nums", compact ? "sr-only" : "max-sm:sr-only")}
+          >
+            {status}
+          </span>
           {!compact && count > 0 && <span className="tabular-nums sm:hidden" aria-hidden="true">{count}</span>}
         </Button>
       )}
