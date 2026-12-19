@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"kamacu/internal/projectcontext"
 	"kamacu/internal/recent"
 	"kamacu/internal/session"
 )
@@ -295,7 +296,7 @@ func (h *taskHandlers) adoptSession(ctx context.Context, tx *sql.Tx, p *proposed
 			return t, err
 		}
 		if h.folders != nil {
-			if err := h.folders.Save(ctx, tx, t.TaskID, p.ProjectID, nil); err != nil {
+			if _, err := h.folders.SaveNew(ctx, tx, t.TaskID, p.ProjectID, projectcontext.Choice{Route: "session_import", Automatic: true}); err != nil {
 				return t, err
 			}
 		}

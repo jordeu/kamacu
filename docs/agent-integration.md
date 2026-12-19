@@ -91,16 +91,79 @@ repairing them. The tab doesn’t track which files the agent has read.
 Give each skill a `SKILL.md` with a name and a description of when to use it.
 Supporting files can sit alongside it. Use a Markdown heading to describe a memory.
 
-Call `list_project_context(project_id)` to discover the selectable IDs. Pass
-the desired IDs to `create_task` in the `context` array. Selecting `[]`
-creates an empty task folder. Omitting the field selects every available memory
-and one version of each skill, preferring project, then workspace, then global.
-The board, issue imports, and new PR reviews use these defaults.
+### Choose the inclusion rules
 
-When a recurring task uses defaults, each successor resolves the project’s
-current defaults. An explicit array pins the selection across runs and project
-transfers, even if it matches all current defaults or is empty. Selections saved
-before Kamacu tracked this choice stay pinned.
+Use [Settings → Task context](settings.md#task-context) to edit the rules.
+With the default database, each scope has an optional `inclusion.yaml` beside
+its `skills/` directory. Custom database instances keep their rules in their
+own instance directory, including the global rule file for that instance.
+The shared global library still lives under `~/.kamacu/`. The editor rewrites
+a single scope’s file atomically when you save. Keep explanatory notes
+elsewhere because saving normalizes YAML formatting and removes comments.
+
+For example, a workspace can require a review workflow and offer a specialist
+lookup only when relevant.
+
+```yaml
+version: 1
+memory: always
+skills:
+  review: always
+  storage-pricing: dynamic
+```
+
+An unlisted skill starts as Dynamic, except for the two global bundled names
+`find-project` and `new-task`. A present `memory.md` starts as Always. Each
+memory is independent. A workspace or project can add a requirement for an
+inherited source in `require` using the full catalog ID. The editor saves this reference
+without copying files. Only project files support `enabled: true` for dynamic
+task creation. Missing files use version 1 defaults.
+
+The most specific available skill with a given directory name wins, in
+project, workspace and global order. A requirement at any applicable scope
+applies to the winning version. A child cannot remove a parent’s requirement.
+Local requirements survive a parent rule being added and removed again.
+When an explicitly required source disappears or a workspace transfer makes
+it inaccessible, restore it or clear the original requirement. Dynamic
+creation stops until required sources are available. Review malformed YAML
+in the named scope before retrying.
+
+### Create and resume tasks
+
+Discover the mode using `list_project_context` with `project_id` and
+`view: "dynamic"`. See the [MCP request examples](mcp.md#choose-task-context).
+
+| Project mode | If the creator sends no context fields | Explicit empty list |
+| --- | --- | --- |
+| Legacy | Every available memory and the winning version of each skill | `context: []` gives an empty selection |
+| Dynamic | Always items when there are no options. Otherwise a `selection_required` conflict returns the choices | `dynamic_context: []` with the current `context_revision` keeps Always items |
+
+In dynamic mode issue imports, new PR reviews, session imports and notification
+investigations receive Always items without an interactive question. A task’s
+**Context** tab shows the saved distinction between automatic and selected
+items even after settings change. Inclusion makes a skill available to the
+agent. Its instructions determine when to invoke it.
+
+### Recurring tasks
+
+Dynamic series retain the optional source IDs. Each successor resolves the
+current Always rules and adds those exact IDs once. When a selected item
+becomes mandatory, **Review future context** lets you choose whether to
+keep requesting it if it becomes optional again. If a selected ID vanishes
+or is overridden, completing the task pauses with a conflict. Use
+**Context → Review future context** to inspect the difference, adjust future
+choices and retry the move. A template continues to use dynamic rules if the
+project later returns to legacy creation.
+
+Existing series keep their old behavior until explicitly converted. A series
+using legacy defaults follows current legacy defaults. An exact array pins
+the selection across runs and transfers, even if it matches all current
+defaults or is empty. Selections saved before Kamacu tracked this choice
+stay pinned. After enabling a project, use **Convert future runs** to opt a
+series into dynamic selection. A conversion leaves the current and earlier
+runs intact.
+
+### Start and resume
 
 Start and Resume pass the task folder to opted-in agents in
 `KAMACU_PROJECT_CONTEXT`. The agent reads selected files in `memory/` in
@@ -137,7 +200,9 @@ instructions.
 ### Bundled skills and upgrades
 
 Startup installs the bundled `find-project` and `new-task` skills in the global
-library. Startup upgrades unchanged copies of `new-task` and preserves local
+library. Compare custom `new-task` instructions with the bundled copy using the
+[review tools](mcp.md#review-skills-and-inclusion-rules). Startup upgrades
+unchanged copies of `new-task` and preserves local
 edits and custom skill links. Creation alone leaves the task unstarted.
 
 When the user asks to start work on a newly created task, `new-task` calls

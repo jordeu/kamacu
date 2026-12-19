@@ -14,30 +14,66 @@ import (
 	"github.com/google/uuid"
 )
 
-// Save resolves membership inside the same transaction that inserted the task.
+// Save preserves the legacy contract for historical backfill and old
+// recurring series. Every new task must go through SaveNew.
 func (f *Folders) Save(ctx context.Context, tx *sql.Tx, task, project int64, ids []string) error {
-	selection := []Source{}
-	if ids == nil || len(ids) > 0 {
-		entries, err := f.Catalog(ctx, tx, project)
+	selection, err := f.legacySelection(ctx, tx, project, ids)
+	if err != nil {
+		return err
+	}
+	return saveSelection(ctx, tx, task, selection, ids == nil, nil, nil)
+}
+
+func (f *Folders) legacySelection(ctx context.Context, tx *sql.Tx, project int64, ids []string) ([]Source, error) {
+	if ids != nil && len(ids) == 0 {
+		return []Source{}, nil
+	}
+	entries, err := f.Catalog(ctx, tx, project)
+	if err != nil {
+		return nil, err
+	}
+	return Resolve(entries, ids)
+}
+
+func saveSelection(ctx context.Context, tx *sql.Tx, task int64, selection []Source, defaults bool, decision *Decision, template []string) error {
+	var saved, recurrence any
+	if decision != nil {
+		b, err := json.Marshal(decision)
 		if err != nil {
 			return err
 		}
-		selection, err = Resolve(entries, ids)
+		saved = string(b)
+	}
+	if template != nil {
+		b, err := json.Marshal(template)
 		if err != nil {
 			return err
 		}
+		recurrence = string(b)
 	}
 	data, err := json.Marshal(selection)
 	if err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE tasks SET context_selection=?, context_uses_defaults=?,
-		context_key=?, context_error='Context provisioning pending' WHERE id=?`, string(data), ids == nil, uuid.NewString(), task)
+		context_key=?, context_error='Context provisioning pending', context_decision=?, context_template=? WHERE id=?`, string(data), defaults, uuid.NewString(), saved, recurrence, task)
 	return err
 }
 
 func (f *Folders) taskDir(id int64, key string) string {
 	return filepath.Join(f.root, "tasks", fmt.Sprint(id), key, "context")
+}
+
+// ProvisioningState records the first setup outcome independently of the
+// current warning. Subsequent repairs can clear the warning.
+func ProvisioningState(warning *string, err error) string {
+	if err != nil {
+		return "failed"
+	}
+	if warning != nil {
+		return "unavailable"
+	}
+	return "ready"
 }
 
 // PrepareTask returns the directory that can be used to launch the agent.
@@ -89,7 +125,10 @@ func (f *Folders) PrepareTaskWithWarning(ctx context.Context, db *sql.DB, id int
 		detail := strings.Join(missing, "\n")
 		message = &detail
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE tasks SET context_error=? WHERE id=?", message, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET context_error=?,
+		context_decision=CASE WHEN context_decision IS NOT NULL AND context_error='Context provisioning pending'
+			THEN json_set(context_decision,'$.initial_provisioning',?) ELSE context_decision END
+		WHERE id=?`, message, ProvisioningState(message, provisionErr), id); err != nil {
 		return "", nil, err
 	}
 	if err := tx.Commit(); err != nil {

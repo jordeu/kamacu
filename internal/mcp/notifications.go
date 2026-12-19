@@ -23,7 +23,7 @@ type NotificationClient struct {
 }
 
 func NewNotificationClient(ctx context.Context, base, token string) (*NotificationClient, error) {
-	b := &bridge{base: base, token: token, client: &http.Client{Timeout: 90 * time.Second}}
+	b := &bridge{base: base, token: token, notification: true, client: &http.Client{Timeout: 90 * time.Second}}
 	server := sdk.NewServer(&sdk.Implementation{Name: "kamacu-notifications", Version: "1"}, nil)
 	registerTools(server, b)
 	st, ct := sdk.NewInMemoryTransports()
@@ -67,6 +67,36 @@ func (c *NotificationClient) Call(ctx context.Context, name string, args json.Ra
 	var arguments map[string]json.RawMessage
 	if err := json.Unmarshal(args, &arguments); err != nil {
 		return "", err
+	}
+	// Background investigations have no interactive picker. Resolve an
+	// explicit empty addition set unless a caller supplied a selection.
+	if name == "create_task" && arguments["project_id"] != nil && arguments["context"] == nil && arguments["dynamic_context"] == nil && arguments["context_revision"] == nil {
+		query, err := json.Marshal(map[string]any{"project_id": arguments["project_id"], "view": "dynamic"})
+		if err != nil {
+			return "", err
+		}
+		raw, err := c.Call(ctx, "list_project_context", query)
+		if err != nil {
+			return "", err
+		}
+		var options struct {
+			Mode     string `json:"mode"`
+			Revision string `json:"revision"`
+		}
+		if err := json.Unmarshal([]byte(raw), &options); err != nil {
+			return "", err
+		}
+		switch options.Mode {
+		case "legacy":
+		case "dynamic":
+			if options.Revision == "" {
+				return "", errors.New("missing dynamic context revision")
+			}
+			arguments["dynamic_context"] = json.RawMessage("[]")
+			arguments["context_revision"], _ = json.Marshal(options.Revision)
+		default:
+			return "", errors.New("unknown project context mode")
+		}
 	}
 	// Always decode and budget terminal bytes here, even if the caller
 	// requested UTF-8. Leave invalid options for the MCP schema validator.

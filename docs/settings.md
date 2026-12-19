@@ -39,6 +39,19 @@ Choose **Agents → Kamacu integrations** to check which clients Kamacu can find
 
 ![Integration status, enable and management controls for installed CLIs](images/integrations.png)
 
+## Task context
+
+Open **Settings → Task context**. You can also use **Manage workspaces → workspace gear → Task context** or **Project settings → Task context**.
+
+1. Choose **Global**, **Workspace** or **Project** and select the owner. Check **Always include** for each skill or memory that every new task at this scope needs. Leave specialist items unchecked so the task creator can choose them.
+2. Select an item’s name to inspect its effect. A locked item comes from a wider scope. Use its **Edit** link to change that requirement. You can require an optional workspace skill in just one project. Its files stay in the workspace.
+3. Choose **Review changes**. Check the affected projects and what a new task would receive with no additions. **Save changes** applies the displayed edit. To undo it, preview and save the inverse edit.
+4. Update any custom task creators to use [dynamic discovery](mcp.md#choose-task-context). For an edited `new-task`, choose **Compare instructions** to see a read-only diff with the bundled copy. Merge the changes you want in your skill file. In **Project**, turn on **Dynamic selection**, review the changes and save. Repeat for each project you want to enable. Projects start in legacy mode, so you can prepare global and workspace rules first.
+
+**New task → Additional context** starts with nothing checked. Search by name, purpose, scope or kind. Leave the picker untouched to receive just the Always items. Collapsing the picker preserves your choices. If no optional items exist, the picker disappears. Check the task’s **Context** tab to see what was saved.
+
+To make a skill available to fewer projects, move its source to the appropriate scope after checking existing references. Changing its inclusion setting affects how creators choose it. [Source locations and recurring tasks](agent-integration.md#task-memories-and-skills) explains how to preserve saved selections.
+
 ## Workspace and prompts
 
 Under **Workspace**, choose the base directory for new task worktrees, the shell for new tabs and the branch template. The default `task/{slug}-{id}` produces a name such as `task/fix-login-42`. Existing worktrees stay in place. Inline text fields save on blur. Press Escape before leaving a field to revert it. Switches apply immediately.

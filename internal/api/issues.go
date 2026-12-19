@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"kamacu/internal/github"
+	"kamacu/internal/projectcontext"
 	"kamacu/internal/settings"
 )
 
@@ -166,7 +167,7 @@ func (h *taskHandlers) importIssue(w http.ResponseWriter, r *http.Request) {
 	description += fmt.Sprintf("Imported from GitHub: %s", issue.URL)
 	// The unique index makes concurrent clicks/retries idempotent. Git work is
 	// performed only by the request that inserted the task, outside a transaction.
-	task, err := h.insertTask(r.Context(), p.ID, nil, `INSERT INTO tasks
+	task, err := h.insertTask(r.Context(), p.ID, projectcontext.Choice{Route: "issue", Automatic: true}, `INSERT INTO tasks
  (project_id,title,description,status,position,issue_repo,issue_number,issue_url,workspace_agent_id)
  VALUES (?,?,?,'todo',(SELECT COALESCE(MIN(position),2.0)-1.0 FROM tasks WHERE project_id=? AND status='todo' AND source='manual'),?,?,?,`+newTaskWorkspaceAgent+`)
  ON CONFLICT DO NOTHING RETURNING `+taskColumns, p.ID, strings.TrimSpace(issue.Title), description, p.ID, p.Repo, n, issue.URL, p.ID)
@@ -183,7 +184,7 @@ func (h *taskHandlers) importIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		contextError(w, err)
 		return
 	}
 	provisionTaskDirectory(r.Context(), h.db, h.wt, &task, p.taskProject)

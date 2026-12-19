@@ -14,12 +14,13 @@ import (
 )
 
 func registerTaskTools(s *mcp.Server, b *bridge) {
+	registerContextTools(s, b)
 	taskID := integer(1, "Task ID.")
 	projectID := integer(1, "Project ID.")
 	status := enum("todo", "in_progress", "in_review", "done")
 	task := object(fields{"task_id": taskID}, "task_id")
-	b.tool(s, "list_project_context", readOnly, "List selectable skills and memories, including overridden versions and default inclusion.",
-		object(fields{"project_id": projectID}, "project_id"), b.endpoint("GET /api/projects/{project_id}/context"))
+	b.tool(s, "list_project_context", readOnly, "Before task creation, use view=dynamic to discover the mode, revision and optional IDs. Without view, list the full legacy catalog including overridden versions.",
+		object(fields{"project_id": projectID, "view": enum("dynamic")}, "project_id"), b.endpoint("GET /api/projects/{project_id}/context"))
 	b.tool(s, "get_task_context", readOnly, "Inspect a task's selected context and availability. Each entry ID is generation/index.",
 		task, b.endpoint("GET /api/tasks/{task_id}/context"))
 	b.tool(s, "get_task_context_entry", readOnly, "Preview an available skill or memory. Split its ID from get_task_context at the slash. Check truncated.",
@@ -33,11 +34,13 @@ func registerTaskTools(s *mcp.Server, b *bridge) {
 			"limit":   integer(1, "Maximum matches."), "offset": integer(0, "Matches to skip."),
 		}), b.listTasks)
 	b.tool(s, "get_task", readOnly, "Read a task including its agent, model, worktree and PR associations.", task, b.getTask)
-	b.tool(s, "create_task", additive|openWorld, "Create a To Do task. Projects started from scratch use a shared project_folder until their first commit. New tasks then get a worktree_path. Check worktree_error. Use start_task_agent separately when asked.",
+	b.tool(s, "create_task", additive|openWorld, "Create a To Do task. First call list_project_context with view=dynamic. In dynamic mode send dynamic_context and context_revision. In legacy mode omit context for defaults. Projects started from scratch use a shared project_folder until their first commit. New tasks then get a worktree_path. Check worktree_error. Use start_task_agent separately when asked.",
 		object(fields{
 			"project_id": projectID, "title": nonempty("Task title."), "description": str("Task details in Markdown."),
 			"agent_id": integer(1, "Override the project default."), "model": str("Configured model ID or empty for the agent default."),
-			"context": array(nonempty("ID from list_project_context. Omit context for defaults or pass [] for none."), 0),
+			"context":          array(nonempty("Legacy only. Exact ID from the full list_project_context catalog. [] selects nothing."), 0),
+			"dynamic_context":  array(nonempty("Optional ID returned by view=dynamic. [] keeps all Always items."), 0),
+			"context_revision": nonempty("Revision returned by list_project_context for this choice."),
 		}, "project_id", "title"), b.createTask)
 	b.tool(s, "update_task", destructive|idempotent, "Edit only supplied fields. For agent/model changes, pass current overrides from get_task as expected values to detect conflicts. Stop the agent first.",
 		object(fields{

@@ -16,42 +16,23 @@ func (h *taskHandlers) listContext(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if h.folders == nil {
-		writeError(w, 503, "context folders unavailable")
-		return
-	}
-	unlock, err := h.folders.LockArchive()
-	if err != nil {
-		writeError(w, 500, err.Error())
-		return
-	}
-	defer unlock()
-	tx, err := h.db.BeginTx(r.Context(), nil)
-	if err != nil {
-		writeError(w, 500, err.Error())
-		return
-	}
-	defer tx.Rollback()
-	entries, err := h.folders.Catalog(r.Context(), tx, id)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeError(w, 404, "project not found")
-		return
-	}
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
-		writeError(w, 500, err.Error())
-		return
-	}
-	writeJSON(w, 200, entries)
+	h.withContext(w, r, func(tx *sql.Tx) (any, error) {
+		switch r.URL.Query().Get("view") {
+		case "dynamic":
+			return h.folders.Discover(r.Context(), tx, id)
+		case "":
+			return h.folders.Catalog(r.Context(), tx, id)
+		default:
+			return nil, projectcontext.ErrSelection
+		}
+	})
 }
 
 // insertTask commits the row and its resolved context together. Filesystem
 // failures after commit belong to this task and can be retried on launch.
-func (h *taskHandlers) insertTask(ctx context.Context, pid int64, ids []string, query string, args ...any) (Task, error) {
+func (h *taskHandlers) insertTask(ctx context.Context, pid int64, choice projectcontext.Choice, query string, args ...any) (Task, error) {
 	if h.folders == nil {
-		if len(ids) > 0 {
+		if len(choice.Legacy) > 0 || choice.Dynamic != nil || choice.Revision != "" {
 			return Task{}, projectcontext.ErrSelection
 		}
 		return scanTask(h.db.QueryRowContext(ctx, query, args...))
@@ -71,9 +52,11 @@ func (h *taskHandlers) insertTask(ctx context.Context, pid int64, ids []string, 
 		if err != nil {
 			return Task{}, err
 		}
-		if err := h.folders.Save(ctx, tx, task.ID, pid, ids); err != nil {
+		decision, err := h.folders.SaveNew(ctx, tx, task.ID, pid, choice)
+		if err != nil {
 			return Task{}, err
 		}
+		task.ContextSummary = &decision
 		return task, tx.Commit()
 	}()
 	if err == nil {
@@ -87,6 +70,9 @@ func (h *taskHandlers) prepareContext(ctx context.Context, t *Task) {
 		return
 	}
 	_, warning, err := h.folders.PrepareTaskWithWarning(context.WithoutCancel(ctx), h.db, t.ID)
+	if t.ContextSummary != nil {
+		t.ContextSummary.InitialProvisioning = projectcontext.ProvisioningState(warning, err)
+	}
 	if err != nil {
 		msg := err.Error()
 		t.ContextError = &msg

@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { useState } from "react";
 import { Pencil, Plus, Trash2, Settings } from "lucide-react";
 import { useAgents, useProjects, useWorkspaces } from "@/api/queries";
@@ -198,6 +199,12 @@ export function ManageWorkspacesDialog({
           </DialogHeader>
           {settingsWorkspace && (
             <>
+              <Button asChild variant="outline">
+                <Link to={`/settings?section=context&scope=workspace&owner_id=${settingsWorkspace.id}`}
+                  onClick={() => { setSettingsId(null); onOpenChange(false); }}>
+                  Task context
+                </Link>
+              </Button>
               <WorkspaceDefaultAgent workspace={settingsWorkspace} />
               <MonitoringSection workspaceId={settingsWorkspace.id} />
             </>
