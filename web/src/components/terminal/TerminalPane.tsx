@@ -19,7 +19,7 @@ import { isBrowserSwitchShortcut } from "./keyboard";
 import { attachTwoFingerScroll } from "./touchScroll";
 import { scrollTerminal } from "./scrollTerminal";
 import { HelperKeyboard } from "./HelperKeyboard";
-import { followVisualViewport, isolateFullscreenPane } from "./fullscreenViewport";
+import { useFullscreenPane } from "./fullscreenViewport";
 import { createPromptInput, type PromptInput } from "./promptInput";
 
 export interface TerminalPaneProps {
@@ -70,24 +70,13 @@ function SessionTerminal({
   onConnect,
   autoFocus = false,
 }: TerminalPaneProps) {
-  const paneRef = useRef<HTMLDivElement | null>(null);
+  const { paneRef, fullscreen, setFullscreen } = useFullscreenPane();
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const [fullscreen, setFullscreen] = useState(false);
   const [showKeyboard, setShowKeyboard] = useState(false);
   const keyboardId = useId();
   const [term, setTerm] = useState<Terminal | null>(null);
   const [conn, setConn] = useState<ConnState>({ kind: "connecting" });
   const [stopping, setStopping] = useState(false);
-
-  useEffect(() => {
-    if (!fullscreen || !paneRef.current) return;
-    const detachViewport = followVisualViewport(paneRef.current);
-    const restoreBackground = isolateFullscreenPane(paneRef.current);
-    return () => {
-      detachViewport();
-      restoreBackground();
-    };
-  }, [fullscreen]);
 
   const focusedSession = useRef<string | null>(null);
   useEffect(() => {

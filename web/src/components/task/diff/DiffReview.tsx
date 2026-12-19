@@ -1,11 +1,13 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
   ChevronDown,
   Columns2,
   History,
+  Maximize,
   MessageSquare,
+  Minimize,
   PanelLeft,
   PanelTop,
   RefreshCw,
@@ -16,6 +18,8 @@ import {
 import { Popover } from "radix-ui";
 import type { DiffFile, DiffResponse } from "@/api/diffs";
 import type { TermSession } from "@/api/sessions";
+import { AudioButton } from "@/audio/AudioSharing";
+import { useFullscreenPane } from "@/components/terminal/fullscreenViewport";
 import { Button } from "@/components/ui/button";
 import { useScrollSpy } from "@/hooks/use-scroll-spy";
 import { findMatches } from "@/lib/diff-lines";
@@ -55,7 +59,8 @@ export default function DiffReview({
   refreshing,
   refresh,
 }: Props) {
-  const panel = useRef<HTMLDivElement>(null);
+  const { paneRef: panel, fullscreen, setFullscreen } = useFullscreenPane(active);
+  const fullscreenLabel = fullscreen ? "Exit full screen" : "Full screen diff";
   const scroll = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const [width, setWidth] = useState(0);
@@ -83,12 +88,15 @@ export default function DiffReview({
     [diff.files, filters, updated],
   );
   const files = stats.visible;
-  const key = diff.mergeBase + "\n" + files.map(fileKey).join("\n");
+  const mobile = width < 720;
+  const showTree = tree && !mobile;
+  const canSplit = width - (showTree ? 260 : 0) >= 710;
+  const split = canSplit && layout === "split";
+  // Re-anchor to the current file when fullscreen or a responsive layout
+  // change rewraps lines in earlier files.
+  const key = [diff.mergeBase, fullscreen, showTree, split, ...files.map(fileKey)].join("\n");
   const current = useScrollSpy(scroll, key, active);
   const next = nextUnviewed(files, current);
-  const mobile = width < 720;
-  const canSplit = width - (tree && !mobile ? 260 : 0) >= 710;
-  const split = canSplit && layout === "split";
   const matches = useMemo(() => findMatches(files, query), [files, query]);
   const index = result < matches.length ? result : 0;
   const hit = matches[index];
@@ -105,7 +113,20 @@ export default function DiffReview({
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [active]);
+  }, [active, panel]);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    // Clicking empty toolbar space can focus the enclosing tab panel. Listen
+    // after the search field and any open Radix layer have handled Escape.
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
+        setFullscreen(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fullscreen, setFullscreen]);
 
   useLayoutEffect(() => {
     if (!active || !jump || lastJump.current === jump) return;
@@ -124,7 +145,7 @@ export default function DiffReview({
     if (!active || !hit) return;
     const target = scroll.current?.querySelector<HTMLElement>("[data-current-match]");
     target?.scrollIntoView({ block: "center", inline: "nearest" });
-  }, [hit, active, split]);
+  }, [hit, active, split, fullscreen]);
 
   function openFile(file: DiffFile, value: boolean) {
     setOpenFiles((old) => ({ ...old, [fileKey(file)]: value }));
@@ -165,6 +186,9 @@ export default function DiffReview({
           aria-label="Filter paths"
           placeholder="Filter paths…"
           onChange={(e) => setFilters({ ...filters, path: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && e.currentTarget.value) e.stopPropagation();
+          }}
         />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -197,6 +221,10 @@ export default function DiffReview({
     <div
       ref={panel}
       className="diff-review"
+      role={fullscreen ? "dialog" : undefined}
+      aria-modal={fullscreen || undefined}
+      aria-label={fullscreen ? "Diff" : undefined}
+      data-state={fullscreen ? "open" : undefined}
       onKeyDown={(event) => {
         if (
           (event.ctrlKey || event.metaKey) &&
@@ -367,6 +395,18 @@ export default function DiffReview({
           >
             <RefreshCw className={refreshing ? "animate-spin motion-reduce:animate-none" : ""} />
           </button>
+          {fullscreen && <AudioButton compact />}
+          <button
+            type="button"
+            title={fullscreenLabel}
+            aria-label={fullscreenLabel}
+            onClick={(event) => {
+              event.currentTarget.focus();
+              setFullscreen((expanded) => !expanded);
+            }}
+          >
+            {fullscreen ? <Minimize /> : <Maximize />}
+          </button>
         </div>
         {showStatus && (
           <div className="review-status">
@@ -414,7 +454,10 @@ export default function DiffReview({
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") changeMatch(e.shiftKey ? -1 : 1);
-                if (e.key === "Escape") closeFind();
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  closeFind();
+                }
               }}
             />
             {query && (
@@ -468,7 +511,7 @@ export default function DiffReview({
         )}
       </div>
       <div className="flex min-h-0 flex-1">
-        {!mobile && tree && filePicker}
+        {showTree && filePicker}
         <div
           ref={scroll}
           role="region"

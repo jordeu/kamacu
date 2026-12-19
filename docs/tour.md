@@ -93,6 +93,8 @@ For several keystrokes on one button, select **Custom sequence** and give it a l
 
 Open **Diff** to compare the worktree with the task base. Choose **Code** to read the implementation first, then check **Tests**, **Markdown** and **Config**. **All** includes binary files and unrecognized file types. Counts show how many files match each choice.
 
+For more room to read the code, select **Full screen diff** next to **Refresh diff**. Press **Esc** or select **Exit full screen** to return to the task. Your filters and draft notes stay in place.
+
 Open **Customize** to show only certain extensions or hide them. For example, choose **Code**, **Only** and `.go` to skip Go tests. You can enter several extensions separated by commas, including a suffix like `.test.ts`. If XML describes screens in your project, move `.xml` from Config to Code for this task. **Reset** clears the filters and restores the default file types.
 
 Filter paths in the file tree or open **Find in patch** to search the visible files, including collapsed ones. Reveal lines above or below a change, open the full file at your reading position, or switch to **Split** when there’s room. Mark a file **Viewed** when you finish and use the down arrow to jump to the next unviewed file. On a phone, use the file picker and look for the review filters under the funnel.
