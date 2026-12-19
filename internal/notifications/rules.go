@@ -210,7 +210,10 @@ func (s *Service) saveRules(ctx context.Context, base int64, rules []Notificatio
 	if futureOnly {
 		return set, tx.Commit()
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE notification_events SET raw_status='pending',raw_revision=raw_revision+1 WHERE id IN (SELECT e.event_id FROM notification_question_events e JOIN inbox_questions q ON q.id=e.question_id WHERE q.origin='notification' AND (q.status='pending' OR q.delivery_status='queued') UNION SELECT notification_id FROM inbox_questions WHERE origin='notification' AND (status='pending' OR delivery_status='queued') AND notification_id IS NOT NULL)`); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE notification_events AS e SET raw_status='pending',raw_revision=raw_revision+1
+		WHERE NOT e.muted AND NOT `+eventMuted+` AND id IN (
+		SELECT l.event_id FROM notification_question_events l JOIN inbox_questions q ON q.id=l.question_id WHERE q.origin='notification' AND (q.status='pending' OR q.delivery_status='queued')
+		UNION SELECT notification_id FROM inbox_questions WHERE origin='notification' AND (status='pending' OR delivery_status='queued') AND notification_id IS NOT NULL)`); err != nil {
 		return set, err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE inbox_questions SET status='unanswered',reason='notification_rules_changed',revision=revision+1,updated_at=? WHERE origin='notification' AND status='pending'`, now); err != nil {

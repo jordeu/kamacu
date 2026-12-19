@@ -20,6 +20,7 @@ export interface Project {
   // Only managed GitHub clones are eligible for removal on project deletion.
   managed: boolean;
   pinned: boolean;
+  notifications_muted: boolean;
   // v1.7 icon identity (Phase 18): two uppercase letters + a curated-palette
   // hex (#rrggbb). Both NOT NULL on the wire (never null). The backend
   // serializes these as json:"icon_letters" / json:"icon_color".
@@ -45,6 +46,7 @@ export interface Workspace {
   name: string;
   is_default: boolean;
   default_agent_id: number | null;
+  notifications_muted: boolean;
   created_at: string;
   updated_at: string;
 }

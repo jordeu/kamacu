@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/api/client";
 import { useDeleteProject, useMoveProject, useSetProjectPinned } from "@/api/mutations";
+import { useSetNotificationsMuted } from "@/api/notifications";
 import { useWorkspaces } from "@/api/queries";
 import { useActiveWorkspace } from "@/lib/useActiveWorkspace";
 import type { Project } from "@/api/types";
@@ -33,12 +34,14 @@ import {
 import { SidebarMenuAction } from "@/components/ui/sidebar";
 import { RenameProjectDialog } from "@/components/sidebar/RenameProjectDialog";
 import { ProjectSettingsDialog } from "@/components/sidebar/ProjectSettingsDialog";
+import { NotificationMuteItem } from "@/components/sidebar/NotificationMuteItem";
 
 export interface ProjectMenuProps {
   project: Project;
+  mutedBy?: string;
 }
 
-export function ProjectMenu({ project }: ProjectMenuProps) {
+export function ProjectMenu({ project, mutedBy }: ProjectMenuProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -52,6 +55,7 @@ export function ProjectMenu({ project }: ProjectMenuProps) {
   const deleteProject = useDeleteProject();
   const moveProject = useMoveProject();
   const setProjectPinned = useSetProjectPinned();
+  const mute = useSetNotificationsMuted();
   const { data: workspaces } = useWorkspaces();
   const { setActiveWorkspaceId } = useActiveWorkspace();
   const queryClient = useQueryClient();
@@ -101,6 +105,7 @@ export function ProjectMenu({ project }: ProjectMenuProps) {
         // Reset only a previous error. Resetting an in-flight mutation would
         // detach its observer, allowing duplicate saves and losing its result.
         if (open && setProjectPinned.isError) setProjectPinned.reset();
+        if (open && mute.isError) mute.reset();
         setMenuOpen(open);
       }}>
         <DropdownMenuTrigger asChild>
@@ -111,7 +116,7 @@ export function ProjectMenu({ project }: ProjectMenuProps) {
             <MoreHorizontal className="size-4" />
           </SidebarMenuAction>
         </DropdownMenuTrigger>
-        <DropdownMenuContent side="bottom" align="start">
+        <DropdownMenuContent side="bottom" align="start" className="w-64 max-w-[calc(100vw-1rem)]">
           <DropdownMenuItem
             disabled={setProjectPinned.isPending}
             onSelect={(event) => {
@@ -130,6 +135,13 @@ export function ProjectMenu({ project }: ProjectMenuProps) {
               Could not {project.pinned ? "unpin" : "pin"} project. Please try again.
             </p>
           )}
+          <NotificationMuteItem
+            scope="projects"
+            target={project}
+            mutedBy={mutedBy}
+            update={mute}
+            onSaved={() => setMenuOpen(false)}
+          />
           <DropdownMenuItem onSelect={() => setRenameOpen(true)}>
             Rename
           </DropdownMenuItem>

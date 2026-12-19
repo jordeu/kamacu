@@ -1,7 +1,8 @@
 import { Fragment, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
-import { Plus, Settings, PanelsTopLeft } from "lucide-react";
-import { useProjects } from "@/api/queries";
+import { BellOff, Plus, Settings, PanelsTopLeft } from "lucide-react";
+import { useProjects, useWorkspaces } from "@/api/queries";
+import type { Project } from "@/api/types";
 import { useAgentStatuses } from "@/api/agents";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -32,6 +33,7 @@ import { useActiveWorkspace } from "@/lib/useActiveWorkspace";
 export function ProjectSidebar() {
   const { setOpenMobile, state, isMobile, openMobile } = useSidebar();
   const { data: projects } = useProjects();
+  const { data: workspaces } = useWorkspaces();
   const { data: agentStatuses } = useAgentStatuses();
   const { activeWorkspaceId } = useActiveWorkspace();
   const { projectId } = useParams();
@@ -41,6 +43,22 @@ export function ProjectSidebar() {
     .filter((project) => project.workspace_id === activeWorkspaceId)
     .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
   const pinnedCount = workspaceProjects.filter((project) => project.pinned).length;
+  const mutedWorkspaces = new Set(workspaces?.filter((ws) => ws.notifications_muted).map((ws) => ws.id));
+  // Several checkouts can share a single GitHub notification feed.
+  const mutedRepos = new Map<string, number>();
+  for (const project of projects ?? []) {
+    if (!project.github_repo) continue;
+    if (!project.notifications_muted && !mutedWorkspaces.has(project.workspace_id)) continue;
+    const repo = project.github_repo.toLowerCase();
+    mutedRepos.set(repo, (mutedRepos.get(repo) ?? 0) + 1);
+  }
+  function inheritedMute(project: Project) {
+    if (!project.github_repo) return;
+    if (mutedWorkspaces.has(project.workspace_id)) return "this workspace";
+    const count = mutedRepos.get(project.github_repo.toLowerCase()) ?? 0;
+    if (count > (project.notifications_muted ? 1 : 0)) return "another project linked to this repository";
+  }
+
   const activeProjectRef = useRef<HTMLAnchorElement>(null);
   // The mobile sheet mounts its links after the parent's opening effect.
   const attachActiveProject = useCallback((node: HTMLAnchorElement | null) => {
@@ -112,6 +130,10 @@ export function ProjectSidebar() {
               // append the waiting copy when present so the rail/row announces both.
               const linkLabel =
                 count > 0 ? `${project.name}, ${waitingLabel}` : project.name;
+              const mutedBy = inheritedMute(project);
+              const muteLabel = project.notifications_muted
+                ? "GitHub notifications muted"
+                : mutedBy ? `GitHub notifications muted by ${mutedBy}` : undefined;
               return (
                 <Fragment key={project.id}>
                   {pinnedCount > 0 && index === pinnedCount && (
@@ -124,13 +146,14 @@ export function ProjectSidebar() {
                       asChild
                       size="sm"
                       isActive={isActive}
-                      tooltip={project.name}
+                      tooltip={muteLabel ? `${project.name} · ${muteLabel}` : project.name}
                       className="min-h-9 px-3 text-sm transition-colors group-data-[collapsible=icon]:size-10! group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:rounded-md group-data-[collapsible=icon]:p-0!"
                     >
                       <Link
                         ref={isActive ? attachActiveProject : undefined}
                         to={`/projects/${project.id}`}
                         aria-label={linkLabel}
+                        aria-description={muteLabel}
                         aria-current={isActive ? "page" : undefined}
                       >
                         {/* Collapsed rail (ICON-05/06/07/08/09): the size-6 avatar is
@@ -162,6 +185,11 @@ export function ProjectSidebar() {
                         <span className="min-w-0 flex-1 truncate group-data-[collapsible=icon]:hidden">
                           {project.name}
                         </span>{" "}
+                        {muteLabel && (
+                          <span title={muteLabel} className="shrink-0 text-muted-foreground group-data-[collapsible=icon]:hidden">
+                            <BellOff aria-hidden className="size-3.5!" />
+                          </span>
+                        )}
                         {/* UI-SPEC: chip is static (never pulses) and not
                             independently clickable — the row Link is the action. */}
                         {count > 0 && (
@@ -174,7 +202,7 @@ export function ProjectSidebar() {
                         )}
                       </Link>
                     </SidebarMenuButton>
-                    <ProjectMenu project={project} />
+                    <ProjectMenu project={project} mutedBy={mutedBy} />
                   </SidebarMenuItem>
                 </Fragment>
               );

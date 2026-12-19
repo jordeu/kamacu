@@ -55,11 +55,12 @@ type Project struct {
 	// the scanProject Scan order (it sits between icon_color and the timestamps).
 	WorkspaceID int64 `json:"workspace_id"`
 	// A nil AgentID means new tasks inherit the workspace default.
-	AgentID          *int64 `json:"agent_id"`
-	WorkspaceAgentID int64  `json:"workspace_agent_id"`
-	CreatedAt        string `json:"created_at"`
-	UpdatedAt        string `json:"updated_at"`
-	Pinned           bool   `json:"pinned"`
+	AgentID            *int64 `json:"agent_id"`
+	WorkspaceAgentID   int64  `json:"workspace_agent_id"`
+	CreatedAt          string `json:"created_at"`
+	UpdatedAt          string `json:"updated_at"`
+	Pinned             bool   `json:"pinned"`
+	NotificationsMuted bool   `json:"notifications_muted"`
 }
 
 // projectHandlers carries the gated-delete dependencies (mirrors taskHandlers /
@@ -109,7 +110,7 @@ func validateRepoPath(p string) (string, error) {
 }
 
 const projectColumns = `id, name, repo_path, description, github_repo, managed, icon_letters, icon_color, workspace_id, agent_id, created_at, updated_at, pinned,
- (SELECT agent_id FROM workspace_agent_defaults WHERE workspace_id = projects.workspace_id), automation_board_key, from_scratch`
+ (SELECT agent_id FROM workspace_agent_defaults WHERE workspace_id = projects.workspace_id), automation_board_key, from_scratch, notifications_muted`
 
 func scanProject(row interface{ Scan(...any) error }) (Project, error) {
 	var p Project
@@ -124,7 +125,7 @@ func scanProject(row interface{ Scan(...any) error }) (Project, error) {
 	// INTEGER NOT NULL (migration 00012, D-10) — scan straight into int64 (never
 	// null). Order MUST match projectColumns: managed, icon_letters, icon_color,
 	// workspace_id, then the timestamps.
-	err := row.Scan(&p.ID, &p.Name, &p.RepoPath, &p.Description, &repo, &managedInt, &p.IconLetters, &p.IconColor, &p.WorkspaceID, &p.AgentID, &p.CreatedAt, &p.UpdatedAt, &p.Pinned, &p.WorkspaceAgentID, &p.AutomationBoardKey, &p.FromScratch)
+	err := row.Scan(&p.ID, &p.Name, &p.RepoPath, &p.Description, &repo, &managedInt, &p.IconLetters, &p.IconColor, &p.WorkspaceID, &p.AgentID, &p.CreatedAt, &p.UpdatedAt, &p.Pinned, &p.WorkspaceAgentID, &p.AutomationBoardKey, &p.FromScratch, &p.NotificationsMuted)
 	if repo.Valid {
 		p.GithubRepo = &repo.String
 	}
@@ -550,12 +551,13 @@ func (h *projectHandlers) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name        *string `json:"name"`
-		Pinned      *bool   `json:"pinned"`
-		Description *string `json:"description"`
-		GithubRepo  *string `json:"github_repo"`
-		IconLetters *string `json:"icon_letters"`
-		IconColor   *string `json:"icon_color"`
+		Name               *string `json:"name"`
+		Pinned             *bool   `json:"pinned"`
+		NotificationsMuted *bool   `json:"notifications_muted"`
+		Description        *string `json:"description"`
+		GithubRepo         *string `json:"github_repo"`
+		IconLetters        *string `json:"icon_letters"`
+		IconColor          *string `json:"icon_color"`
 		// WorkspaceID transfers the project to another workspace (WSPROJ-01 /
 		// D-17): transfer is an optional workspace_id on this same partial-PATCH,
 		// NOT a dedicated route. Omitted → left untouched; supplied → validated
@@ -569,7 +571,7 @@ func (h *projectHandlers) update(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name == nil && req.Description == nil && req.GithubRepo == nil &&
 		req.IconLetters == nil && req.IconColor == nil && req.WorkspaceID == nil &&
-		req.AgentID == nil && req.Pinned == nil {
+		req.AgentID == nil && req.Pinned == nil && req.NotificationsMuted == nil {
 		writeError(w, http.StatusBadRequest, "nothing to update")
 		return
 	}
@@ -676,6 +678,10 @@ func (h *projectHandlers) update(w http.ResponseWriter, r *http.Request) {
 	if req.Pinned != nil {
 		sets = append(sets, "pinned = ?")
 		args = append(args, *req.Pinned)
+	}
+	if req.NotificationsMuted != nil {
+		sets = append(sets, "notifications_muted = ?")
+		args = append(args, *req.NotificationsMuted)
 	}
 
 	sets = append(sets, "updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')")

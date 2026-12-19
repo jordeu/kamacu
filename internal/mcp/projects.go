@@ -25,7 +25,8 @@ func registerProjectTools(s *mcp.Server, b *bridge) {
 	b.tool(s, "update_project", destructive|openWorld, "Update only supplied project settings. Use move_project_to_workspace to transfer a project.",
 		object(fields{"project_id": projectID, "name": nonempty("Display name."), "description": str("Up to 280 characters."),
 			"github_repo": str("GitHub owner/name or empty to unlink."), "icon_letters": str("Up to two initials."), "icon_color": str("Palette color."),
-			"agent_id": optionalID("Pin an agent or pass null to inherit the workspace default."), "pinned": boolean("Pin or unpin the project.")}, "project_id"), b.updateProject)
+			"agent_id": optionalID("Pin an agent or pass null to inherit the workspace default."), "pinned": boolean("Pin or unpin the project."),
+			"notifications_muted": boolean("Ignore pending and incoming GitHub notifications for this project's repository. Workspace mutes still apply.")}, "project_id"), b.updateProject)
 	b.tool(s, "delete_project", destructive, "Permanently delete a project, its tasks and artifacts. Folder projects keep their directory. Managed checkouts are removed after safety checks. Inspect conflict reasons before considering force. Requires user approval.",
 		object(fields{"project_id": projectID, "force": boolean("Only with explicit consent to stop sessions and discard local changes, commits, stashes and locked task worktrees.")}, "project_id"), b.deleteProject)
 }

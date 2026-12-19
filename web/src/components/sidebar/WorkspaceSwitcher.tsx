@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useMatch, useNavigate } from "react-router";
-import { ChevronsUpDown, Plus, Settings } from "lucide-react";
+import { BellOff, ChevronsUpDown, Plus, Settings } from "lucide-react";
 import { useProjects, useWorkspaces } from "@/api/queries";
+import { useSetNotificationsMuted } from "@/api/notifications";
 import { getWorkspaceProject } from "@/lib/workspaceProject";
 import { useActiveWorkspace } from "@/lib/useActiveWorkspace";
 import {
@@ -14,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { WorkspaceNameDialog } from "@/components/sidebar/WorkspaceNameDialog";
 import { ManageWorkspacesDialog } from "@/components/sidebar/ManageWorkspacesDialog";
+import { NotificationMuteItem } from "@/components/sidebar/NotificationMuteItem";
 
 /**
  * Expanded-only workspace switcher (WSNAV-01, D-01/D-02/D-11). The trigger shows
@@ -34,11 +36,13 @@ export function WorkspaceSwitcher() {
   const navigate = useNavigate();
   const onOverview = useMatch("/workspaces/:workspaceId/overview");
 
+  const [menuOpen, setMenuOpen] = useState(false);
   const [nameOpen, setNameOpen] = useState(false);
   const [manageOpen, setManageOpen] = useState(false);
 
-  const activeName =
-    (workspaces ?? []).find((w) => w.id === activeWorkspaceId)?.name ?? "";
+  const mute = useSetNotificationsMuted();
+  const active = workspaces?.find((w) => w.id === activeWorkspaceId);
+  const activeName = active?.name ?? "";
 
   // Name-sorted so the dropdown order is stable regardless of fetch order.
   const sorted = [...(workspaces ?? [])].sort((a, b) =>
@@ -57,33 +61,50 @@ export function WorkspaceSwitcher() {
 
   return (
     <div className="px-2 group-data-[collapsible=icon]:hidden">
-      <DropdownMenu>
+      <DropdownMenu open={menuOpen} onOpenChange={(open) => {
+        if (open && mute.isError) mute.reset();
+        setMenuOpen(open);
+      }}>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
             aria-label={`Workspace: ${activeName}`}
+            aria-description={active?.notifications_muted ? "GitHub notifications muted" : undefined}
             className="flex min-h-7 w-full items-center gap-2 rounded-md px-3 text-sm font-medium outline-none transition-colors hover:bg-sidebar-accent focus-visible:bg-sidebar-accent data-[state=open]:bg-sidebar-accent"
           >
             <span className="min-w-0 flex-1 truncate text-left">
               {activeName}
             </span>
+            {active?.notifications_muted && <BellOff aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
             <ChevronsUpDown
               className="size-4 shrink-0 text-muted-foreground"
               aria-hidden
             />
           </button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent side="bottom" align="start">
+        <DropdownMenuContent side="bottom" align="start" className="w-68 max-w-[calc(100vw-1rem)]">
           {sorted.map((ws) => (
             <DropdownMenuCheckboxItem
               key={ws.id}
               checked={ws.id === activeWorkspaceId}
               onSelect={() => handlePick(ws.id)}
             >
-              {ws.name}
+              <span className="min-w-0 truncate">{ws.name}</span>
+              {ws.notifications_muted && <BellOff aria-label="GitHub notifications muted" className="text-muted-foreground" />}
             </DropdownMenuCheckboxItem>
           ))}
           <DropdownMenuSeparator />
+          {active && (
+            <>
+              <NotificationMuteItem
+                scope="workspaces"
+                target={active}
+                update={mute}
+                onSaved={() => setMenuOpen(false)}
+              />
+              <DropdownMenuSeparator />
+            </>
+          )}
           <DropdownMenuItem onSelect={() => setNameOpen(true)}>
             <Plus />
             New workspace

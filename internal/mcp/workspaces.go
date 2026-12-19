@@ -12,8 +12,9 @@ func registerWorkspaceTools(s *mcp.Server, b *bridge) {
 	name := nonempty("Unique workspace name.")
 	b.tool(s, "list_workspaces", readOnly, "List workspaces and agent defaults ordered by name.", object(nil), b.listWorkspaces)
 	b.tool(s, "create_workspace", additive, "Create a workspace.", object(fields{"name": name}, "name"), b.createWorkspace)
-	b.tool(s, "update_workspace", destructive|idempotent, "Rename a workspace or change its default agent. Only supplied fields change.",
-		object(fields{"workspace_id": id, "name": name, "default_agent_id": optionalID("Agent ID or null for the global default.")}, "workspace_id"), b.updateWorkspace)
+	b.tool(s, "update_workspace", destructive|idempotent, "Update only the supplied workspace settings.",
+		object(fields{"workspace_id": id, "name": name, "default_agent_id": optionalID("Agent ID or null for the global default."),
+			"notifications_muted": boolean("Ignore pending and incoming GitHub notifications for all projects in this workspace. Project mutes still apply.")}, "workspace_id"), b.updateWorkspace)
 	b.tool(s, "delete_workspace", destructive, "Delete an empty, non-default workspace after user approval.",
 		object(fields{"workspace_id": id}, "workspace_id"), b.deleteWorkspace)
 	b.tool(s, "move_project_to_workspace", destructive|idempotent, "Transfer a project into a workspace.",

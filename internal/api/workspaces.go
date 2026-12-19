@@ -47,17 +47,18 @@ func BackfillWorkspaces(db *sql.DB) error {
 // the flag, rename-proof — never by the name "Personal"). SQLite stores
 // is_default as INTEGER 0/1; scanWorkspace maps it to bool.
 type Workspace struct {
-	ID             int64  `json:"id"`
-	Name           string `json:"name"`
-	IsDefault      bool   `json:"is_default"`
-	CreatedAt      string `json:"created_at"`
-	UpdatedAt      string `json:"updated_at"`
-	DefaultAgentID *int64 `json:"default_agent_id"`
+	ID                 int64  `json:"id"`
+	Name               string `json:"name"`
+	IsDefault          bool   `json:"is_default"`
+	CreatedAt          string `json:"created_at"`
+	UpdatedAt          string `json:"updated_at"`
+	DefaultAgentID     *int64 `json:"default_agent_id"`
+	NotificationsMuted bool   `json:"notifications_muted"`
 }
 
 // workspaceColumns is the canonical SELECT/RETURNING column list; its ORDER must
 // match the scanWorkspace Scan order.
-const workspaceColumns = `id, name, is_default, created_at, updated_at, default_agent_id`
+const workspaceColumns = `id, name, is_default, created_at, updated_at, default_agent_id, notifications_muted`
 
 // scanWorkspace scans one workspaces row. is_default comes back as INTEGER 0/1;
 // scan into an int and map to bool (the managedInt != 0 idiom in scanProject) to
@@ -65,7 +66,7 @@ const workspaceColumns = `id, name, is_default, created_at, updated_at, default_
 func scanWorkspace(row interface{ Scan(...any) error }) (Workspace, error) {
 	var ws Workspace
 	var isDefaultInt int
-	err := row.Scan(&ws.ID, &ws.Name, &isDefaultInt, &ws.CreatedAt, &ws.UpdatedAt, &ws.DefaultAgentID)
+	err := row.Scan(&ws.ID, &ws.Name, &isDefaultInt, &ws.CreatedAt, &ws.UpdatedAt, &ws.DefaultAgentID, &ws.NotificationsMuted)
 	ws.IsDefault = isDefaultInt != 0
 	return ws, err
 }
@@ -161,21 +162,22 @@ func (h *workspaceHandlers) create(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, ws)
 }
 
-// update handles PATCH /api/workspaces/{id} for the name and default agent.
+// update handles partial changes to workspace settings.
 func (h *workspaceHandlers) update(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
 	var req struct {
-		Name           *string         `json:"name"`
-		DefaultAgentID json.RawMessage `json:"default_agent_id"`
+		Name               *string         `json:"name"`
+		DefaultAgentID     json.RawMessage `json:"default_agent_id"`
+		NotificationsMuted *bool           `json:"notifications_muted"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	if req.Name == nil && req.DefaultAgentID == nil {
+	if req.Name == nil && req.DefaultAgentID == nil && req.NotificationsMuted == nil {
 		writeError(w, http.StatusBadRequest, "nothing to update")
 		return
 	}
@@ -205,6 +207,10 @@ func (h *workspaceHandlers) update(w http.ResponseWriter, r *http.Request) {
 		}
 		sets = append(sets, "default_agent_id = ?")
 		args = append(args, agentID)
+	}
+	if req.NotificationsMuted != nil {
+		sets = append(sets, "notifications_muted = ?")
+		args = append(args, *req.NotificationsMuted)
 	}
 	args = append(args, id)
 	ws, err := scanWorkspace(h.db.QueryRow(

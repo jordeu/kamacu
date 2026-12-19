@@ -14,6 +14,46 @@ import (
 	"kamacu/internal/inbox"
 )
 
+const mutedBatchEvents = `SELECT e.id FROM notification_batch_events b
+	JOIN notification_events e ON e.id=b.event_id WHERE b.batch_id=? AND e.muted`
+
+// Muting archives every pending version for the repository. Look at the
+// events themselves so a quick unmute cannot revive a frozen proposal.
+func (s *Service) unmutedSubjects(ctx context.Context, batchID string, subjects []AgentSubject) ([]AgentSubject, error) {
+	rows, err := s.DB.QueryContext(ctx, mutedBatchEvents, batchID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	muted := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		muted[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var remaining []AgentSubject
+	for _, sub := range subjects {
+		count := 0
+		for _, id := range sub.EventIDs {
+			if muted[id] {
+				count++
+			}
+		}
+		if count == 0 {
+			remaining = append(remaining, sub)
+		} else if count != len(sub.EventIDs) {
+			// A partial thread needs fresh evidence on the next run.
+			return nil, inbox.ErrConflict
+		}
+	}
+	return remaining, nil
+}
+
 // Each child's event revisions come from the original request. The child
 // captures Inbox dependencies after earlier chunks have published their cards.
 func (s *Service) startNotificationChunk(ctx context.Context, parentID, ruleSetID string, subjects []AgentSubject) (string, []RawNotification, error) {
@@ -43,7 +83,7 @@ func (s *Service) startNotificationChunk(ctx context.Context, parentID, ruleSetI
 			return err
 		}
 		if n != int64(len(ids)) {
-			return errors.New("notifications changed during processing")
+			return fmt.Errorf("notifications changed during processing: %w", inbox.ErrConflict)
 		}
 		return inbox.CaptureNotificationBatchQuestions(c, tx, id)
 	})
@@ -92,6 +132,9 @@ func (s *Service) processNotificationChunks(ctx context.Context, parentID string
 		}
 		part := snapshot
 		part.Subjects, chunks = chunks[0], chunks[1:]
+		if len(part.Subjects) == 0 {
+			continue
+		}
 		part.Tasks = notificationChunkTasks(part.Subjects, snapshot.Tasks)
 		groups, err := s.ruleGroups(ctx, part)
 		if err != nil {
@@ -99,24 +142,30 @@ func (s *Service) processNotificationChunks(ctx context.Context, parentID string
 		}
 		part.Rules = groups[0].rules
 		id, events, err := s.startNotificationChunk(ctx, parentID, part.Rules.ID, part.Subjects)
-		if err != nil {
-			if firstFailure == nil {
-				firstFailure = err
-			}
-			continue
-		}
-		chunkCtx := diagnostics.WithGroup(ctx, diagnostics.Group{Kind: "batch", ID: id, StartedAt: time.Now()})
-		chunkCtx, cancel := context.WithTimeout(chunkCtx, config.decisionTimeout())
-		if err = s.loadNotificationHistory(chunkCtx, &part); err == nil {
-			err = s.processSnapshot(chunkCtx, id, events, &part, config, expected)
-		}
-		cancel()
 		if err == nil {
-			processed += len(events)
-			continue
+			chunkCtx := diagnostics.WithGroup(ctx, diagnostics.Group{Kind: "batch", ID: id, StartedAt: time.Now()})
+			chunkCtx, cancel := context.WithTimeout(chunkCtx, config.decisionTimeout())
+			if err = s.loadNotificationHistory(chunkCtx, &part); err == nil {
+				err = s.processSnapshot(chunkCtx, id, events, &part, config, expected)
+			}
+			cancel()
+			if err == nil {
+				processed += len(events)
+				continue
+			}
+			if recordErr := s.failNotificationBatch(ctx, id, err); recordErr != nil {
+				return errors.Join(err, recordErr)
+			}
 		}
-		if recordErr := s.failNotificationBatch(ctx, id, err); recordErr != nil {
-			return errors.Join(err, recordErr)
+		if errors.Is(err, inbox.ErrConflict) {
+			remaining, filterErr := s.unmutedSubjects(ctx, parentID, part.Subjects)
+			if filterErr != nil {
+				return filterErr
+			}
+			if len(remaining) < len(part.Subjects) {
+				chunks = append([][]AgentSubject{remaining}, chunks...)
+				continue
+			}
 		}
 		if errors.Is(err, errNotificationContextBudget) {
 			left, right := splitNotificationSubjects(part.Subjects)
@@ -169,7 +218,8 @@ func (s *Service) recoverNotificationBatches(ctx context.Context) error {
 	return s.journalWrite(ctx, "recover_notification_batches", func(c context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(c, `WITH progress AS MATERIALIZED (
 			SELECT parent.id,
-				(SELECT count(*) FROM notification_batch_events WHERE batch_id=parent.id) AS total,
+				(SELECT count(*) FROM notification_batch_events b JOIN notification_events e ON e.id=b.event_id
+				 WHERE b.batch_id=parent.id AND NOT e.muted) AS total,
 				(SELECT count(DISTINCT e.event_id) FROM notification_batches done JOIN notification_batch_events e ON e.batch_id=done.id
 				 WHERE done.parent_batch_id=parent.id AND done.status='completed') AS processed,
 				(SELECT COALESCE(sum(action_count),0) FROM notification_batches done WHERE done.parent_batch_id=parent.id AND done.status='completed') AS actions

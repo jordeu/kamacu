@@ -147,6 +147,18 @@ func TestRawNotificationRoutesAndManualProcessingRequest(t *testing.T) {
 	if w = call("PATCH", path, `{"status":"processed"}`); w.Code != 400 {
 		t.Fatal("accepted third raw state")
 	}
+	if _, err = db.Exec(`INSERT INTO projects(name,repo_path,github_repo,notifications_muted) VALUES('Repo','/repo','acme/repo',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if w = call("PATCH", path, `{"status":"pending"}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "unmute") {
+		t.Fatalf("requeued while muted: %d %s", w.Code, w.Body.String())
+	}
+	if _, err = db.Exec(`UPDATE projects SET notifications_muted=0`); err != nil {
+		t.Fatal(err)
+	}
+	if w = call("PATCH", path, `{"status":"pending"}`); w.Code != http.StatusOK {
+		t.Fatalf("replay after unmute: %d %s", w.Code, w.Body.String())
+	}
 	if _, err = db.Exec(`INSERT INTO monitor_profiles(id,name,backend,model,endpoint) VALUES(88,'Notifications','openai_compatible','test','http://localhost'); UPDATE notification_settings SET profile_id=88 WHERE id=1`); err != nil {
 		t.Fatal(err)
 	}

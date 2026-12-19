@@ -118,7 +118,7 @@ func NotificationRoutes(mux *http.ServeMux, service *notifications.Service) {
 			writeError(w, 404, "notification not found")
 			return
 		}
-		if errors.Is(err, notifications.ErrProcessing) {
+		if errors.Is(err, notifications.ErrProcessing) || errors.Is(err, notifications.ErrMuted) {
 			writeError(w, 409, err.Error())
 			return
 		}
