@@ -28,8 +28,14 @@ Never use it for a public URL.
 Stable release builds check the public [Kamacu releases](https://github.com/jordeu/kamacu/releases)
 when the web app opens and periodically while it’s in use. Tabs share an
 hourly check. If GitHub is unreachable, Kamacu tries again after 15 minutes.
-Checks work without a GitHub login or the GitHub CLI. Development builds
-and prereleases skip them.
+[Settings → Updates](settings.md#updates) shows the last result. **Check for
+updates** skips either wait and shares any check already in progress.
+Checks work without a GitHub login or the GitHub CLI.
+
+Automatic checks and installation require a stable release on Linux or
+macOS for AMD64 or ARM64. Development builds, prereleases and other
+unsupported builds can still look up the latest stable release manually.
+Kamacu never offers to replace those builds.
 
 **What’s new** shows the release notes. **Update** installs the advertised
 version in place. Kamacu must be able to write to the installation directory,

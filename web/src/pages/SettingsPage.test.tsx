@@ -1,6 +1,9 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
+import type { UpdateStatus } from "@/api/update";
+import { UpdateNotice } from "@/components/layout/UpdateNotice";
 import SettingsPage from "./SettingsPage";
 
 vi.mock("@/components/settings/TelegramSection", () => ({ TelegramSection: () => <div>Telegram inbox</div> }));
@@ -25,8 +28,23 @@ vi.mock("@/components/inbox/NotificationSchedule", () => ({ NotificationSchedule
 vi.mock("@/components/settings/NotificationsSection", () => ({ NotificationsSection: () => <div>Notification controls</div> }));
 vi.mock("@/components/settings/WorktreeCleanupSection", () => ({ WorktreeCleanupSection: () => <div>Cleanup controls</div> }));
 
-function render(section = "") {
-  return renderToStaticMarkup(<MemoryRouter initialEntries={[`/settings${section}`]}><SettingsPage /></MemoryRouter>);
+const current: UpdateStatus = {
+  current: "1.19.0", automatic_checks: true, stage: "idle",
+  latest_version: "1.19.0", last_checked_at: "2026-12-19T05:30:00Z",
+};
+
+function render(section = "", status = current) {
+  const client = new QueryClient();
+  client.setQueryData(["update"], status);
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[`/settings${section}`]}>
+        <UpdateNotice><SettingsPage /></UpdateNotice>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  client.clear();
+  return html;
 }
 
 function panel(html: string, name: string) {
@@ -42,9 +60,10 @@ describe("settings categories", () => {
       prompts: ["Custom prompts", "Add prompt"],
       github: ["GitHub integration", "Notification controls"],
       cleanup: ["Done session timeout", "Cleanup controls"],
+      updates: ["Server version", "Automatic checks", "Last checked", "Check for updates"],
     };
     const panels = html.split('role="tabpanel"').slice(1);
-    expect(panels).toHaveLength(5);
+    expect(panels).toHaveLength(Object.keys(expected).length);
     Object.entries(expected).forEach(([name, controls], index) => {
       expect(panels[index]).toContain(`-trigger-${name}`);
       controls.forEach(control => expect(panels[index]).toContain(control));
@@ -57,11 +76,19 @@ describe("settings categories", () => {
   it("starts with workspace and keeps other panels mounted but hidden", () => {
     const html = render();
     expect(panel(html, "workspace")).toContain('data-state="active"');
-    for (const name of ["agents", "prompts", "github", "cleanup"]) {
+    for (const name of ["agents", "prompts", "github", "cleanup", "updates"]) {
       expect(panel(html, name)).toContain('hidden=""');
     }
     expect(html).toContain("Agent controls");
     expect(html).toContain("Cleanup controls");
+  });
+
+  it("opens Updates independently of GitHub integration", () => {
+    const html = render("?section=updates");
+    expect(panel(html, "updates")).toContain('data-state="active"');
+    expect(panel(html, "updates")).not.toContain('hidden=""');
+    expect(html).toContain(current.last_checked_at);
+    expect(html).toContain("Kamacu is up to date.");
   });
 
   it("opens the category in the URL, including GitHub when integration is off", () => {
@@ -90,6 +117,38 @@ describe("settings categories", () => {
 
   it("falls back to workspace for an unknown category", () => {
     expect(panel(render("?section=missing"), "workspace")).toContain('data-state="active"');
+  });
+});
+
+describe("update status", () => {
+  it("never presents a pending or failed check as current", () => {
+    const pending = render("?section=updates", { ...current, stage: "checking" });
+    expect(pending).toContain("Checking GitHub");
+    expect(pending).not.toContain("up to date");
+    const failed = render("?section=updates", { ...current, check_error: "Could not reach GitHub." });
+    expect(failed).toContain("Could not reach GitHub.");
+    expect(failed).toContain("Try again");
+    expect(failed).not.toContain("up to date");
+  });
+
+  it("links to a stable release on a dev server without offering an installation", () => {
+    const html = render("?section=updates", {
+      ...current, current: "dev", automatic_checks: false, disabled_reason: "Local development build.",
+    });
+    expect(html).toContain("Local development build.");
+    expect(html).toContain("Disabled");
+    expect(html).toContain("Check for updates");
+    expect(html).toContain('href="https://github.com/jordeu/kamacu/releases/tag/v1.19.0"');
+    expect(html).not.toMatch(/up to date|is available|>Update</);
+  });
+
+  it("shares the offer with the banner and shows notes before the Settings update action", () => {
+    const html = render("?section=updates", {
+      ...current, latest_version: "1.20.0", release: { version: "1.20.0", size: 100, notes: "New feature" },
+    });
+    expect(html.match(/Kamacu 1.20.0 is available/g)).toHaveLength(2);
+    const settings = html.split('id="updates"')[1];
+    expect(settings).toMatch(/What’s new.*New feature.*>Update</s);
   });
 });
 

@@ -94,6 +94,12 @@ const destinations = [
     target: "worktree-cleanup",
     keywords: "remove orphans disk",
   },
+  {
+    title: "Check for updates",
+    section: "updates",
+    target: "updates",
+    keywords: "kamacu server version automatic checks last checked latest stable release notes github what's new what’s new upgrade install",
+  },
 ];
 
 export function SettingsSearch({

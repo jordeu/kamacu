@@ -168,7 +168,12 @@ func outputSchema(name string) fields {
 	case "get_telegram", "configure_telegram":
 		return shape(fields{"enabled": flag, "bot": text, "paired": flag, "pair_url": text})
 	case "get_update_status", "install_update":
-		return shape(fields{"current": text, "stage": text, "downloaded": number, "error": text})
+		return shape(fields{
+			"current": text, "automatic_checks": flag, "disabled_reason": text,
+			"last_checked_at": text, "check_error": text, "latest_version": text,
+			"release": shape(fields{"version": text, "notes": text, "size": number}),
+			"stage":   text, "downloaded": number, "error": text,
+		})
 	case "create_agent", "update_agent", "set_default_agent":
 		return shape(fields{"id": number, "name": text, "command": text, "engine": text, "is_default": flag})
 	case "discover_agent_models":

@@ -34,7 +34,8 @@ func registerConfigurationTools(s *mcp.Server, b *bridge) {
 			return nil
 		}))
 	b.tool(s, "get_health", readOnly, "Check Kamacu connectivity and the running server version.", object(nil), b.endpoint("GET /api/healthz"))
-	b.tool(s, "get_update_status", readOnly|openWorld, "Read release availability, notes and installation progress.", object(nil), b.endpoint("GET /api/update"))
+	b.tool(s, "get_update_status", readOnly|openWorld, "Read the running version, release check result, update offer and installation progress. While checking, poll without refresh.",
+		object(fields{"refresh": boolean("Check GitHub now, even on development builds. Never installs an update.")}), b.endpoint("GET /api/update"))
 	b.tool(s, "install_update", destructive|openWorld, "Install the offered release and restart Kamacu. Requires explicit approval for that version. Check get_update_status and get_health, including after a disconnect.",
 		object(fields{"version": nonempty("Exact offered version from get_update_status.")}, "version"), host.endpoint("POST /api/update"))
 }

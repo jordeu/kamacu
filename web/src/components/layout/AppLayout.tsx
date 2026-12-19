@@ -66,13 +66,14 @@ export function AppLayout() {
                 SidebarTrigger is the re-expand entry point (D-02). */}
             <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pb-[calc(2.75rem+env(safe-area-inset-bottom))] md:pb-9">
               <MobileNavigation />
-              <UpdateNotice />
-              <AutomationFailures />
-              <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
-                <ContentBoundary key={pathname}>
-                  <Outlet />
-                </ContentBoundary>
-              </div>
+              <UpdateNotice>
+                <AutomationFailures />
+                <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+                  <ContentBoundary key={pathname}>
+                    <Outlet />
+                  </ContentBoundary>
+                </div>
+              </UpdateNotice>
             </main>
             {/* D-13: mounted once outside <main>/<Outlet/> so the bar is present on
                 every route. It is `fixed inset-x-0 bottom-0` (overlay) — a single
