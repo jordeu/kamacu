@@ -38,7 +38,7 @@ async function run() {
   let page;
   try {
     // The test server uses Go's ephemeral loopback certificate.
-    const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 }, ignoreHTTPSErrors: true });
+    const ctx = await browser.newContext({ viewport: { width: 1360, height: 860 }, hasTouch: true, ignoreHTTPSErrors: true });
     ctx.setDefaultTimeout(5000);
     ctx.on("page", p => p.on("pageerror", e => errors.push(e.message)));
     await ctx.route("**/*", async route => {
@@ -90,20 +90,44 @@ async function run() {
       };
     });
     page = await ctx.newPage();
+    await page.addInitScript(() => {
+      // Count locks across all controls without changing the host's power settings.
+      window.screenLocks = [];
+      Object.defineProperty(navigator, "wakeLock", { value: {
+        async request(type) {
+          if (type !== "screen") throw new Error("Expected a screen lock");
+          const lock = new EventTarget();
+          lock.released = false;
+          lock.release = async () => {
+            lock.released = true;
+            lock.dispatchEvent(new Event("release"));
+          };
+          window.screenLocks.push(lock);
+          return lock;
+        },
+      } });
+    });
     const button = (name, p = page) => p.getByRole("button", {name, exact:true});
     const share = "Share microphone and audio";
     const stop = "Stop sharing microphone and audio";
+    const screen = "Keep screen on while sharing";
     const toolbar = page.getByRole("group", {name:"Terminal controls"});
     const bar = page.getByRole("region", {name:"Agent sessions"});
     const details = scope => button("Audio details · 2 listening", scope);
     const liveStatus = scope => details(scope).locator('[aria-live="polite"]');
     await page.goto(base + "/terminal");
     await page.getByRole("button",{name:"Call 1 running"}).click();
+    assert.equal(await button(screen, toolbar).getAttribute("aria-pressed"), "false");
     await button(share, toolbar).click();
+    const keepOn = page.getByRole("checkbox", { name: /Keep screen on/ });
+    assert.equal(await keepOn.isChecked(), false);
+    await keepOn.check();
     await button("Cancel").click();
     assert.equal(await page.evaluate(() => window.tracks.length), 0);
+    assert.equal(await button(screen, bar).getAttribute("aria-pressed"), "false");
     await page.evaluate(() => window.deny = true);
     await button(share, bar).click();
+    await keepOn.check();
     await button("Share audio").click();
     await page.getByText(/Microphone access was denied/).waitFor();
     await page.getByRole("dialog").getByRole("button",{name:"Close",exact:true}).last().click();
@@ -115,6 +139,8 @@ async function run() {
     await page.evaluate(() => { window.pending = false; window.grantPermission(); });
     await page.waitForFunction(() => window.tracks.length === 1 && window.tracks[0].readyState === "ended");
     assert.equal((await (await page.request.get(base + "/api/audio")).json()).busy, false);
+    assert.equal(await page.evaluate(() => window.screenLocks.length), 0, "No lock before sharing connects");
+    await button(screen, toolbar).click();
 
     const capture = async name => {
       if (process.env.KAMACU_AUDIO_SCREENSHOTS) await page.screenshot({path:path.join(process.env.KAMACU_AUDIO_SCREENSHOTS,name+".png"),animations:"disabled"});
@@ -132,10 +158,17 @@ async function run() {
     };
     const verifyReleased = async n => {
       await page.waitForFunction(n => window.tracks.length === n && window.tracks.every(t => t.readyState === "ended") &&
-        window.audioContexts.every(c => c.state === "closed"), n);
+        window.audioContexts.every(c => c.state === "closed") && window.screenLocks.every(lock => lock.released), n);
       await page.waitForFunction(async () => (await (await fetch("/test/levels")).json()).every(level => level === 0));
     };
+    const verifyHeld = async scope => {
+      await scope.getByRole("button", { name: screen, pressed: true, description: "Keeping the screen on." }).waitFor();
+      assert.equal(await page.evaluate(() => window.screenLocks.filter(lock => !lock.released).length), 1);
+    };
     await verifyActive();
+    assert.equal(await page.evaluate(() => window.screenLocks.length), 0, "Sharing alone never requests a lock");
+    await button(screen, bar).click();
+    await verifyHeld(toolbar);
     assert.equal(await liveStatus(bar).count(), 1);
     assert.equal(await liveStatus(toolbar).count(), 0, "Only the sessions bar announces audio status in normal view");
     await capture("sharing");
@@ -147,17 +180,34 @@ async function run() {
     await page.getByRole("dialog").getByText("Call 1",{exact:true}).waitFor();
     await page.getByRole("dialog").getByRole("button",{name:"Close",exact:true}).click();
     await capture("fullscreen");
-    await button("Exit full screen").click();
     await page.setViewportSize({width:320,height:844});
+    const verifyHeader = async () => {
+      assert(await toolbar.evaluate(el => el.parentElement.scrollWidth <= el.parentElement.clientWidth &&
+        el.clientHeight === el.querySelector("button").offsetHeight),
+        "All terminal actions fit in one row while sharing on a narrow phone");
+    };
+    await verifyHeld(toolbar);
+    await verifyHeader();
+    await capture("mobile-fullscreen");
+    await button(screen, toolbar).tap();
+    await page.waitForFunction(() => window.screenLocks.every(lock => lock.released));
+    await page.waitForFunction(() => window.tracks.at(-1).readyState === "live");
+    await button(screen, toolbar).tap();
+    await verifyHeld(toolbar);
+    await button("Exit full screen").click();
     await button("Full screen terminal", toolbar).waitFor();
-    assert(await toolbar.evaluate(el => el.parentElement.scrollWidth <= el.parentElement.clientWidth),
-      "The terminal header fits while sharing on a narrow phone");
+    await capture("mobile-terminal");
+    await verifyHeader();
     await button(stop, toolbar).click();
     await verifyReleased(2);
     await button(share, bar).click();
     await verifyActive();
+    await verifyHeld(bar);
     const second = await ctx.newPage();
+    await second.addInitScript(() => Object.defineProperty(navigator, "wakeLock", { value: undefined }));
     await second.goto(base + "/terminal");
+    assert(await button(screen, second).isDisabled(), "A saved preference cannot enable an unsupported browser");
+    assert.match(await button(screen, second).getAttribute("title"), /doesn’t support/);
     await button(share, second).click();
     await second.getByText(/Another tab is sharing audio/).waitFor();
     assert.equal(await second.evaluate(() => window.tracks.length), 0);
@@ -168,6 +218,8 @@ async function run() {
       await page.setViewportSize({width,height:844});
       const bounds = await button("What's pending?").boundingBox();
       assert(bounds && bounds.x + bounds.width <= width, "All session-bar actions fit at width " + width);
+      assert(await bar.getByRole("button", {name:/^Active agent sessions/}).evaluate(el =>
+        el.clientWidth >= 44 && el.scrollWidth <= el.clientWidth), "Session count fits at width " + width);
     }
     await capture("mobile");
     await details(bar).click();
@@ -189,8 +241,10 @@ async function run() {
     await page.reload();
     await button(share).waitFor();
     assert.equal(await page.evaluate(() => window.tracks.length), 0);
+    assert.equal(await button(screen).getAttribute("aria-pressed"), "true");
+    assert.equal(await page.evaluate(() => window.screenLocks.length), 0, "Reload remembers the choice but leaves the screen free");
     assert.deepEqual(errors, []);
-    console.log("Verified denied, cancelled and revoked microphone access, two-way audio for both workers, tab ownership, navigation, stop, disconnect and reload");
+    console.log("Verified microphone permissions, opt-in screen wake lock, two-way audio for both workers, tab ownership, navigation, stop, disconnect and reload");
   } catch (error) {
     if (page) console.error("Page", (await page.locator("body").innerText()).slice(-950), errors);
     throw error;

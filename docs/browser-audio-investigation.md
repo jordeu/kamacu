@@ -17,7 +17,7 @@ switch tasks, collapse the bar or go full screen while sharing.
 3. When you see **Ready**, start a voice call or dictation in the agent.
    **If a call was already using the server's devices, hang up and call
    again once.** The agent and its terminal stay open.
-4. Click the audio indicator beside **Stop sharing** to see who's listening
+4. Click the audio waveform to see who's listening
    or playing sound. **Every compatible agent on this server can use the
    microphone, across all workspaces.** Simultaneous listeners hear the same
    microphone. Playback is mixed. Only share while you trust those agents and
@@ -37,6 +37,25 @@ doesn't store a preference to start the microphone automatically.
 | 1 listening, 2 listening, … | These sessions have active microphone streams. Open the indicator to see which are also playing audio. |
 | Playing | At least one agent has a playback stream, with no active microphone stream. |
 | Paused | Kamacu detected a stream it could not associate with a managed agent. Both directions are muted. Close the other stream or stop sharing. |
+
+## Keep the screen on
+
+On a phone, auto-lock can interrupt the microphone. To prevent auto-lock,
+select **Keep screen on while sharing** when you start sharing or tap the
+sun beside the microphone at any time. This is off by default. Kamacu
+remembers your choice in this browser. It never starts sharing automatically.
+
+The sun lights up in amber when the browser is keeping the screen on.
+Switching tabs releases the lock. Kamacu requests it again when you return
+if sharing and the option are both still on. Tap the sun again or stop
+sharing to release it.
+
+The button is disabled if the browser lacks the
+[Screen Wake Lock API](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API).
+A warning triangle means the browser declined or released the lock.
+**Pressing the power button to lock your phone can still stop the microphone.**
+Keep Kamacu visible during the call. Recording through a manual screen lock
+on Android would require a native app with a foreground service.
 
 ## Requirements and limits
 
@@ -160,7 +179,7 @@ transcription or a spoken response from Anthropic.
 | --- | --- |
 | Go tests | Origin and ownership rules, invalid messages, queue bounds, disconnect, configuration scope and preservation of user settings |
 | Linux audio tests | Reattach running workers, start an agent while sharing, remove a virtual device, recover, verify silence and leave unrelated desktop playback alone |
-| Chromium test | HTTPS and secure WebSocket, global controls, microphone permission denial, cancellation and revocation, two simultaneous listeners, mixed playback, full screen, narrow screens, navigation, second tab, disconnect and reload |
+| Chromium test | HTTPS and secure WebSocket, global controls, optional screen wake lock, microphone permission denial, cancellation and revocation, two simultaneous listeners, mixed playback, full screen, narrow screens, navigation, second tab, disconnect and reload |
 
 Run these commands from the repository root. The optional Linux checks
 also need `alsa-utils` and `pw-cli`. The cached-device test uses Python 3
@@ -173,5 +192,6 @@ locations.
 go test ./internal/audio
 KAMACU_AUDIO_TEST=1 go test -count=1 ./internal/audio
 (cd web && npm ci && npm run build)
+(cd web && npm test -- src/audio)
 KAMACU_AUDIO_TEST=1 KAMACU_BROWSER_TEST=1 go test -count=1 ./internal/audio -run '^TestBrowserAudio$'
 ```

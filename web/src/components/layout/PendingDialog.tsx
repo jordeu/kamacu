@@ -87,17 +87,17 @@ export function PendingDialog() {
           aria-haspopup="dialog"
           aria-expanded={open}
           title={progressTitle}
-          className={cn("text-muted-foreground", showProgress && "gap-1.5 px-1.5 sm:gap-2 sm:px-2.5")}
+          className={cn("text-muted-foreground", showProgress && "gap-1.5 px-1.5 max-[26rem]:flex-col max-[26rem]:gap-1 max-[26rem]:px-1 md:gap-2 md:px-2.5")}
           onClick={(e) => e.stopPropagation()}
         >
           <CircleHelp className="size-3.5" />
           {showProgress && (
             <>
-              <span aria-hidden="true" className="h-1.5 w-8 overflow-hidden rounded-full bg-muted sm:w-20">
+              <span aria-hidden="true" className="h-1.5 w-8 overflow-hidden rounded-full bg-muted md:w-20">
                 <span className="block h-full rounded-full bg-primary transition-[width] motion-reduce:transition-none" style={{ width: `${progressPercent}%` }} />
               </span>
-              <span className="text-xs tabular-nums">
-                <span className="hidden sm:inline">{progressState} · </span>{finished}/{items.length}
+              <span className="text-xs tabular-nums max-[26rem]:sr-only">
+                <span className="hidden md:inline">{progressState} · </span>{finished}/{items.length}
               </span>
             </>
           )}

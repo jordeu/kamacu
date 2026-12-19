@@ -871,6 +871,25 @@
   .review-toolbar .diff-counts {
     font-size: 11.5px;
   }
+  /* Full screen adds audio controls. Share the first row with the file
+     counts and keep the navigation and exit buttons together below. */
+  .diff-review[aria-modal="true"] .review-toolbar {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    row-gap: 0;
+  }
+  .diff-review[aria-modal="true"] .review-totals,
+  .review-toolbar [data-slot="audio-controls"] {
+    order: -2;
+  }
+  .diff-review[aria-modal="true"] .review-totals {
+    flex-basis: 0;
+  }
+  .diff-review[aria-modal="true"] .review-toolbar::before {
+    content: "";
+    order: -1;
+    flex-basis: 100%;
+  }
   .review-find {
     padding-inline: 6px;
   }
