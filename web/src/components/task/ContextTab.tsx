@@ -6,6 +6,7 @@ import { useContextPreview, useTaskContext, type ContextEntry } from "@/api/task
 import type { Agent } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { RecurringContext } from "./RecurringContext";
 
 function Preview({ taskId, entry }: { taskId: number; entry: ContextEntry }) {
   const preview = useContextPreview(taskId, entry.id);
@@ -52,9 +53,14 @@ function EntryRow({ taskId, entry }: { taskId: number; entry: ContextEntry }) {
   );
 }
 
+const origins: Record<string, string> = {
+  api: "API", board: "Board", mcp: "MCP", issue: "Issue import", pull_request: "Pull request",
+  session_import: "Session import", recurrence: "Recurring task", notification: "Notification",
+};
+
 const order = { global: 0, workspace: 1, project: 2 };
 
-export function ContextTab({ taskId, agent }: { taskId: number; agent?: Agent }) {
+export function ContextTab({ taskId, projectId, agent }: { taskId: number; projectId: number; agent?: Agent }) {
   const context = useTaskContext(taskId);
   const integrations = useIntegrations();
   const client = useQueryClient();
@@ -67,6 +73,8 @@ export function ContextTab({ taskId, agent }: { taskId: number; agent?: Agent })
     [e.display_name, e.scope, e.description, e.path].some(value => value.toLowerCase().includes(query)),
   );
   const integration = integrations.data?.find(i => i.engine === agent?.engine);
+  const decision = context.data?.decision;
+  const dynamic = decision?.mode === "dynamic";
   const unavailable = entries.filter(e => !e.available).length;
   let guidance = "Refresh to see the latest file contents.";
   if (agent?.engine === "custom") {
@@ -111,8 +119,36 @@ export function ContextTab({ taskId, agent }: { taskId: number; agent?: Agent })
               {context.data.warning && <details><summary>Last setup warning</summary><p className="whitespace-pre-wrap">{context.data.warning}</p></details>}
             </div>
           )}
+          {decision && (
+            <p className="text-xs text-muted-foreground">
+              {dynamic
+                ? <>{decision.always_count} Always included · {decision.option_count === 0
+                    ? "No optional items available"
+                    : `${decision.selected_count} of ${decision.option_count} optional ${decision.option_count === 1 ? "item" : "items"} selected`}</>
+                : decision.reason === "exact" ? "Exact selection at creation" : "Project defaults at creation"}
+              {" · "}{origins[decision.route] ?? decision.route}
+              {decision.initial_provisioning && decision.initial_provisioning !== "ready" && !context.data.warning &&
+                " · Repaired after initial setup"}
+            </p>
+          )}
+          {context.data.template_revision && <RecurringContext projectId={projectId} taskId={taskId} context={context.data} />}
           {!entries.length && <p>No skills or memories were selected for this task.</p>}
-          {skills.length > 0 && (
+          {dynamic && entries.length > 0 && (
+            <>
+              {skills.length > 0 && <Input type="search" aria-label="Filter skills" placeholder="Filter skills…" className="h-8 max-w-60" value={filter} onChange={e => setFilter(e.target.value)} />}
+              {(["always", "dynamic"] as const).map(inclusion => {
+                const group = [...matches, ...memory].filter(e => e.inclusion === inclusion);
+                return (
+                  <section key={inclusion} className="space-y-2">
+                    <h3 className="font-semibold">{inclusion === "always" ? "Always included" : "Selected at creation"} · {group.length}</h3>
+                    {group.length ? rows(group) : <p className="text-muted-foreground">{query ? "No matching items." : "None"}</p>}
+                  </section>
+                );
+              })}
+              {memory.length > 1 && <p className="text-xs text-muted-foreground">Memory is read in global, workspace and project order.</p>}
+            </>
+          )}
+          {!dynamic && skills.length > 0 && (
             <section className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-semibold">Skills <span className="text-muted-foreground">{query ? `${matches.length} of ${skills.length}` : skills.length}</span></h3>
@@ -121,7 +157,7 @@ export function ContextTab({ taskId, agent }: { taskId: number; agent?: Agent })
               {matches.length ? rows(matches) : <p className="text-muted-foreground">No matching skills.</p>}
             </section>
           )}
-          {memory.length > 0 && (
+          {!dynamic && memory.length > 0 && (
             <section className="space-y-2">
               <h3 className="font-semibold">Memory <span className="text-muted-foreground">{memory.length}</span></h3>
               {memory.length > 1 && <p className="text-muted-foreground">Read in this order. Later files take precedence.</p>}

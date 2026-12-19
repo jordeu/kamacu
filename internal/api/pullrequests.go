@@ -343,12 +343,12 @@ func PullRequestRoutes(mux *http.ServeMux, db *sql.DB, svc *github.Service, wtSv
 			// ordering. Insert a fixed 0 to satisfy the column (GHREV-04 keeps it
 			// off the board regardless of status/position).
 			title := fmt.Sprintf("#%d %s", n, detail.Title)
-			t, err = h.insertTask(r.Context(), pid, nil,
+			t, err = h.insertTask(r.Context(), pid, projectcontext.Choice{Route: "pull_request", Automatic: true},
 				`INSERT INTO tasks (project_id, title, status, source, pr_number, pr_base_ref, position, workspace_agent_id)
 				 VALUES (?, ?, 'todo', 'github_pr', ?, ?, 0, `+newTaskWorkspaceAgent+`)
 				 RETURNING `+taskColumns, pid, title, n, detail.BaseRefName, pid)
 			if err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
+				contextError(w, err)
 				return
 			}
 		}

@@ -14,6 +14,12 @@ update_project PATCH /api/projects/2 {"project_id":2,"agent_id":null,"github_rep
 delete_project DELETE /api/projects/2 {"project_id":2,"force":true} {"force":true}
 
 list_project_context GET /api/projects/2/context {"project_id":2}
+list_context_sources GET /api/context/sources?kind=skill&limit=10&scope=all {"kind":"skill","scope":"all","limit":10}
+get_skill_source GET /api/context/skill?content_revision=v&source_id=global%2Fskill%2Fa {"source_id":"global/skill/a","content_revision":"v"}
+get_context_policy GET /api/context/policy?scope=global {"scope":"global"}
+preview_context_policy POST /api/context/policy/preview {"scope":"project","owner_id":2,"expected_revision":"r","changes":[{"source_id":"global/skill/a","action":"require"}]} =
+update_context_policy PUT /api/context/policy {"scope":"project","owner_id":2,"expected_revision":"r","changes":[{"source_id":"global/skill/a","action":"require"}],"preview_id":"p"} =
+set_recurring_task_context PUT /api/tasks/3/context/recurrence {"task_id":3,"expected_template_revision":"t","context_revision":"r","dynamic_context":[]} {"expected_template_revision":"t","context_revision":"r","dynamic_context":[]}
 get_task_context GET /api/tasks/3/context {"task_id":3}
 get_task_context_entry GET /api/tasks/3/context/gen/0 {"task_id":3,"generation":"gen","index":0}
 list_tasks GET /api/tasks?compact=true&limit=2&offset=2&query=Go%26JS&status=todo&status=in_review&workspace_id=1 {"workspace_id":1,"compact":true,"status":["todo","in_review"],"query":"Go&JS","limit":2,"offset":2}

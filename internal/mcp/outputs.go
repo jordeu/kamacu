@@ -21,7 +21,7 @@ func outputSchema(name string) fields {
 	list := func(item fields) fields {
 		return shape(fields{"items": array(item, 0)}, "items")
 	}
-	task := shape(fields{"id": number, "project_id": number, "title": text, "status": text, "agent_id": nullableID, "model": text, "project_folder": nullableText, "worktree_path": nullableText, "worktree_error": nullableText})
+	task := shape(fields{"id": number, "project_id": number, "title": text, "status": text, "agent_id": nullableID, "model": text, "project_folder": nullableText, "worktree_path": nullableText, "worktree_error": nullableText, "context_summary": record, "context_error": text})
 	project := shape(fields{"id": number, "name": text, "workspace_id": number, "agent_id": nullableID, "repo_path": text, "from_scratch": flag, "managed": flag, "pinned": flag})
 	session := shape(fields{"id": text, "status": text, "kind": text, "label": text, "orphaned": flag, "prompt_delivery": text})
 	artifact := shape(fields{"id": text, "task_id": number, "title": text, "revision": text})
@@ -44,10 +44,22 @@ func outputSchema(name string) fields {
 		return list(shape(fields{"id": number, "name": text, "default_agent_id": nullableID}))
 	case "create_workspace", "update_workspace":
 		return shape(fields{"id": number, "name": text, "default_agent_id": nullableID})
-	case "list_project_context", "list_agents", "list_agent_statuses", "list_integrations", "list_notification_sources", "preview_notification_repair", "list_pending_reviews", "list_recently_reviewed":
+	case "list_project_context":
+		return shape(fields{"items": array(record, 0), "mode": text, "revision": text, "always_skills": number, "always_memories": number, "unavailable": array(text, 0)}, "items")
+	case "list_context_sources":
+		return shape(fields{"items": array(record, 0), "revision": text, "total": number, "next_cursor": text, "policy_problems": records}, "items", "revision", "total")
+	case "get_skill_source":
+		return shape(fields{"source_id": text, "variant": text, "content_revision": text, "text": text, "truncated": flag, "next_cursor": text}, "text", "truncated", "content_revision", "source_id")
+	case "get_context_policy":
+		return shape(fields{"scope": text, "owner_id": number, "name": text, "mode": text, "local": record, "entries": records, "revision": text, "missing": records, "coverage": records}, "revision", "entries", "scope")
+	case "preview_context_policy", "update_context_policy":
+		return shape(fields{"preview_id": text, "expires_at": number, "policy": record, "affected": records, "unchanged_siblings": records, "unchanged": number}, "policy", "affected")
+	case "set_recurring_task_context":
+		return shape(fields{"task_id": number, "next_dynamic_context": array(text, 0)}, "task_id", "next_dynamic_context")
+	case "list_agents", "list_agent_statuses", "list_integrations", "list_notification_sources", "preview_notification_repair", "list_pending_reviews", "list_recently_reviewed":
 		return list(record)
 	case "get_task_context":
-		return shape(fields{"entries": records, "warning": text})
+		return shape(fields{"entries": records, "warning": text, "decision": record, "template_revision": text, "next_dynamic_context": array(text, 0), "uses_defaults": flag})
 	case "get_task_context_entry":
 		return shape(fields{"text": text, "truncated": flag})
 	case "get_task_worktree":

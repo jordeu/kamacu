@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -27,8 +28,9 @@ import (
 // Tasks started before a project's first commit use ProjectFolder directly.
 // Git tasks instead have a worktree, a provisioning error, or neither after cleanup.
 type Task struct {
-	ContextError     *string `json:"context_error,omitempty"`
-	WorkspaceAgentID *int64  `json:"workspace_agent_id"`
+	ContextSummary   *projectcontext.Decision `json:"context_summary,omitempty"`
+	ContextError     *string                  `json:"context_error,omitempty"`
+	WorkspaceAgentID *int64                   `json:"workspace_agent_id"`
 
 	AgentID       *int64              `json:"agent_id"`
 	Model         string              `json:"model"`
@@ -431,19 +433,33 @@ func (h *taskHandlers) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Context     json.RawMessage `json:"context"`
-		AgentID     *int64          `json:"agent_id"`
-		Model       string          `json:"model"`
-		Title       string          `json:"title"`
-		Description string          `json:"description"`
+		DynamicContext  json.RawMessage `json:"dynamic_context"`
+		ContextRevision json.RawMessage `json:"context_revision"`
+		Context         json.RawMessage `json:"context"`
+		AgentID         *int64          `json:"agent_id"`
+		Model           string          `json:"model"`
+		Title           string          `json:"title"`
+		Description     string          `json:"description"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	var contextIDs []string
+	choice := projectcontext.Choice{Route: contextClient(r)}
+	if req.DynamicContext != nil {
+		if err := json.Unmarshal(req.DynamicContext, &choice.Dynamic); err != nil || choice.Dynamic == nil {
+			writeError(w, 400, "dynamic_context must be an array of catalog IDs")
+			return
+		}
+	}
+	if req.ContextRevision != nil {
+		if err := json.Unmarshal(req.ContextRevision, &choice.Revision); err != nil || choice.Revision == "" {
+			writeError(w, 400, "context_revision must be a nonempty string")
+			return
+		}
+	}
 	if req.Context != nil {
-		if err := json.Unmarshal(req.Context, &contextIDs); err != nil || contextIDs == nil {
+		if err := json.Unmarshal(req.Context, &choice.Legacy); err != nil || choice.Legacy == nil {
 			writeError(w, http.StatusBadRequest, "context must be an array of catalog IDs")
 			return
 		}
@@ -472,17 +488,13 @@ func (h *taskHandlers) create(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	t, err := h.insertTask(r.Context(), pid, contextIDs,
+	t, err := h.insertTask(r.Context(), pid, choice,
 		`INSERT INTO tasks (project_id, title, description, agent_id, model, workspace_agent_id, status, position)
 		 VALUES (?, ?, ?, ?, ?, `+newTaskWorkspaceAgent+`, 'todo',
 		   (SELECT COALESCE(MIN(position), 2.0) - 1.0 FROM tasks WHERE project_id = ? AND status = 'todo' AND source = 'manual'))
 		 RETURNING `+taskColumns, pid, title, req.Description, agentID, model, pid, pid)
-	if errors.Is(err, projectcontext.ErrSelection) {
-		writeError(w, 400, err.Error())
-		return
-	}
 	if err != nil {
-		writeError(w, 500, err.Error())
+		contextError(w, err)
 		return
 	}
 	// GIT-01: provision synchronously (30s cap). ALWAYS 201 with the task —
@@ -799,7 +811,7 @@ func (h *taskHandlers) move(w http.ResponseWriter, r *http.Request) {
 
 	t, afterCommit, err := h.persistTaskMove(ctx, tx, id, req.Status, pos)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		contextError(w, err)
 		return
 	}
 
@@ -978,7 +990,8 @@ func (h *taskHandlers) persistTaskMove(ctx context.Context, tx *sql.Tx, id int64
 	var projectID int64
 	var previousStatus string
 	var recurrent, spawned bool
-	if err := tx.QueryRowContext(ctx, `SELECT project_id,status,recurrent,recurrence_spawned FROM tasks WHERE id=?`, id).Scan(&projectID, &previousStatus, &recurrent, &spawned); err != nil {
+	var template sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT project_id,status,recurrent,recurrence_spawned,context_template FROM tasks WHERE id=?`, id).Scan(&projectID, &previousStatus, &recurrent, &spawned, &template); err != nil {
 		return Task{}, nil, err
 	}
 	// 5. Persist and return the updated task. Stamp the entered status's *_at
@@ -1027,6 +1040,16 @@ func (h *taskHandlers) persistTaskMove(ctx context.Context, tx *sql.Tx, id int64
 			FROM tasks WHERE id = ? RETURNING `+taskColumns, projectID, projectID, id))
 		if err != nil {
 			return Task{}, nil, err
+		}
+		// Dynamic series resolve the current policy and the exact saved
+		// additions before committing either side of the move.
+		if template.Valid {
+			if h.folders == nil {
+				return Task{}, nil, fmt.Errorf("%w: context folders unavailable", projectcontext.ErrPolicy)
+			}
+			if err := h.folders.SaveSuccessor(ctx, tx, successor.ID, projectID, template.String); err != nil {
+				return Task{}, nil, err
+			}
 		}
 		// Date only the completed instance, after copying its original title.
 		completedAt, err := time.Parse(time.RFC3339Nano, t.UpdatedAt)

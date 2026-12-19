@@ -539,7 +539,7 @@ function TaskPageContent({ task }: { task: Task }) {
     {
       id: "context",
       label: "Context",
-      content: <ContextTab key={task.id} taskId={task.id} agent={activeAgent} />,
+      content: <ContextTab key={task.id} taskId={task.id} projectId={task.project_id} agent={activeAgent} />,
     },
     ...(artifacts ?? []).map((artifact): TabDef => ({
       id: `artifact:${artifact.id}`,

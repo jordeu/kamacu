@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ApiError, del, patch, post } from "./client";
+import { boardWrite } from "./taskContext";
 import type { Agent, Project, Status, Task, Workspace } from "./types";
 
 export type MoveArgs = { id: number; status: Status; afterId: number | null };
@@ -177,8 +178,10 @@ export function useDeleteProject() {
 export function useCreateTask(projectId: number) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: { title: string; description?: string; agent_id?: number; model?: string }) =>
-      post<Task>(`/api/projects/${projectId}/tasks`, body),
+    mutationFn: (body: {
+      title: string; description?: string; agent_id?: number; model?: string;
+      dynamic_context?: string[]; context_revision?: string;
+    }) => boardWrite<Task>("POST", `/api/projects/${projectId}/tasks`, body),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
     },
@@ -207,7 +210,8 @@ export function useUpdateTask(projectId: number) {
         queryClient.invalidateQueries({ queryKey: ["sessions", id] });
       }
     },
-    onSuccess: (task, { id, agent_id, model }) => {
+    onSuccess: (task, { id, agent_id, model, recurrent }) => {
+      if (recurrent !== undefined) queryClient.invalidateQueries({ queryKey: ["task-context", id] });
       queryClient.setQueryData<Task>(["task", id], (current) => ({ ...current, ...task }));
       if (agent_id !== undefined || model !== undefined) {
         queryClient.invalidateQueries({ queryKey: ["agent-statuses"] });

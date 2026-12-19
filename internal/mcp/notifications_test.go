@@ -28,6 +28,13 @@ func TestNotificationMCPFullCatalogAndRealBridge(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["message"] != "Fix review feedback" {
 				t.Errorf("body: %v %v", body, err)
 			}
+		case "GET /api/projects/2/context":
+			if r.URL.Query().Get("view") != "dynamic" {
+				t.Error("expected dynamic discovery")
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"mode":"legacy","items":[]}`))
+			return
 		case "POST /api/projects/2/tasks":
 			var body map[string]string
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body["title"] != "Fix notification" {
@@ -88,7 +95,7 @@ func TestNotificationMCPFullCatalogAndRealBridge(t *testing.T) {
 	if _, err = client.client.CallTool(context.Background(), &sdk.CallToolParams{Name: "unknown_tool", Arguments: map[string]any{}}); err == nil {
 		t.Fatal("server accepted unknown tool")
 	}
-	if calls != 4 {
+	if calls != 5 {
 		t.Fatalf("unexpected requests: %d", calls)
 	}
 }

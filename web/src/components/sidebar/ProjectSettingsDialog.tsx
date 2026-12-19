@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { useState, type FormEvent } from "react";
 import { Check } from "lucide-react";
 import { ApiError } from "@/api/client";
@@ -183,6 +184,11 @@ export function ProjectSettingsDialog({
             <ProjectAvatar size="rail" letters={letters} color={color} />
           </div>
 
+          <Button asChild variant="outline">
+            <Link to={`/settings?section=context&scope=project&owner_id=${project.id}`} onClick={() => onOpenChange(false)}>
+              Task context
+            </Link>
+          </Button>
           {project.from_scratch && (
             <div className="flex min-w-0 flex-col gap-1">
               <div className="flex items-center justify-between gap-2">

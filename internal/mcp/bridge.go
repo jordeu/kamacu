@@ -30,6 +30,7 @@ type bridge struct {
 	taskID        int64
 	sessionID     string
 	readOnly      bool
+	notification  bool
 	// A non-nil selection starts with false values. Registration marks the
 	// requested tools it actually exposed so invalid names fail at startup.
 	selection map[string]bool
@@ -89,9 +90,15 @@ func (b *bridge) request(ctx context.Context, method, path string, body io.Reade
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("X-Kamacu-Token", b.token)
+	if b.notification {
+		req.Header.Set("X-Kamacu-Client", "notification")
+	} else {
+		req.Header.Set("X-Kamacu-Client", "mcp")
+	}
 	route, _, _ := strings.Cut(path, "?")
 	monitor := route == "/api/inbox/pending/changes" || (strings.HasPrefix(route, "/api/inbox/") && req.URL.Query().Get("pending") == "1")
-	if strings.HasPrefix(path, "/api/agent-feedback/") || (monitor && b.sessionID != "") {
+	policyUpdate := route == "/api/context/policy" && method == http.MethodPut
+	if strings.HasPrefix(path, "/api/agent-feedback/") || ((monitor || policyUpdate) && b.sessionID != "") {
 		req.Header.Set("X-Kamacu-Task-ID", fmt.Sprint(b.taskID))
 		req.Header.Set("X-Kamacu-Session-ID", b.sessionID)
 	}

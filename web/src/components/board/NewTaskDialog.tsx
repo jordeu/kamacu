@@ -17,6 +17,9 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useAgents, useProjects } from "@/api/queries";
 import { useCreateTask } from "@/api/mutations";
+import { ApiError } from "@/api/client";
+import { useDynamicContext } from "@/api/taskContext";
+import { ContextChoices } from "@/components/ContextChoices";
 
 interface NewTaskDialogProps {
   projectId: number;
@@ -54,9 +57,24 @@ export function NewTaskDialog({ projectId, open, onOpenChange }: NewTaskDialogPr
   const sendDescription = sendTo !== null && sendTo.agent === selectedAgentId && sendTo.model === model;
   const navigate = useNavigate();
   const createTask = useCreateTask(projectId);
+  const catalog = useDynamicContext(projectId, open);
+  const [choice, setChoice] = useState<{ revision?: string; ids: string[] }>();
+  const dynamic = catalog.data?.mode === "dynamic" ? catalog.data : undefined;
+  const ids = choice?.revision === dynamic?.revision ? choice?.ids ?? [] : [];
+  const stale = (choice && choice.revision !== dynamic?.revision) ||
+    (createTask.error instanceof ApiError && (createTask.error.status === 409 ||
+      (createTask.error.status === 400 && createTask.error.message.includes("context"))));
+  const ready = catalog.isSuccess && !catalog.isFetching && !stale && !createTask.isPending;
+  function refreshContext() {
+    setChoice(undefined);
+    createTask.reset();
+    void catalog.refetch();
+  }
 
   function handleOpenChange(nextOpen: boolean) {
     if (!nextOpen) {
+      setChoice(undefined);
+      if (!createTask.isPending) createTask.reset();
       setSendTo(null);
       setAgentId(null);
       setModelSelection(null);
@@ -67,14 +85,17 @@ export function NewTaskDialog({ projectId, open, onOpenChange }: NewTaskDialogPr
   function handleSubmit(startAgent = false) {
     const trimmed = title.trim();
     if (startAgent && setupRequired) return;
-    if (trimmed === "" || !selectedAgent || createTask.isPending) return;
+    if (trimmed === "" || !selectedAgent || !ready) return;
     const sendFirstPrompt = sendDescription && description.trim() !== "";
     // Keep an opt-in prompt addressed to the agent the user chose even if
     // another tab updates the project default right before creation.
     const agentOverride =
       model || (startAgent && sendFirstPrompt) ? selectedAgent.id : (agentId ?? undefined);
     createTask.mutate(
-      { title: trimmed, description, agent_id: agentOverride, model },
+      {
+        title: trimmed, description, agent_id: agentOverride, model,
+        ...(dynamic && { dynamic_context: ids, context_revision: dynamic.revision }),
+      },
       {
         onSuccess: (task) => {
           setTitle("");
@@ -155,6 +176,32 @@ export function NewTaskDialog({ projectId, open, onOpenChange }: NewTaskDialogPr
               </div>
             </div>
           )}
+          {catalog.isFetching && <p className="text-xs text-muted-foreground" role="status">Checking task context…</p>}
+          {(catalog.isError || stale) && (
+            <div className="space-y-2" role="alert">
+              <p>{catalog.isError ? catalog.error.message : "The project context changed. Refresh and review the available choices."}</p>
+              <Button size="sm" variant="outline" disabled={catalog.isFetching} onClick={refreshContext}>Refresh context</Button>
+            </div>
+          )}
+          {dynamic && !catalog.isError && !stale && (
+            <div className="min-w-0 space-y-2">
+              {dynamic.items.length > 0 && (
+                <details className="group rounded-lg border px-3 py-2.5">
+                  <summary className="cursor-pointer font-medium">
+                    Additional context <span className="text-xs font-normal text-muted-foreground"> · {ids.length} of {dynamic.items.length} selected</span>
+                  </summary>
+                  <div className="mt-3">
+                    <ContextChoices items={dynamic.items} selected={ids} disabled={createTask.isPending}
+                      onChange={ids => setChoice({ ids, revision: dynamic.revision })} />
+                  </div>
+                </details>
+              )}
+              <p className="text-xs text-muted-foreground">
+                Always included · {dynamic.always_skills} {dynamic.always_skills === 1 ? "skill" : "skills"} · {dynamic.always_memories} {dynamic.always_memories === 1 ? "memory" : "memories"}
+              </p>
+              {!!dynamic.unavailable?.length && <p className="text-xs text-amber-400">{dynamic.unavailable.length} optional {dynamic.unavailable.length === 1 ? "source" : "sources"} unavailable. Check Task context in Settings.</p>}
+            </div>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <label htmlFor="task-agent" className="text-xs font-medium">
@@ -223,7 +270,7 @@ export function NewTaskDialog({ projectId, open, onOpenChange }: NewTaskDialogPr
           )}
         </div>
         {open && <MonitoringSetup workspaceId={project?.workspace_id} />}
-        {createTask.isError && (
+        {createTask.isError && !stale && (
           <p role="alert" className="text-sm text-destructive">
             Could not create the task. {createTask.error.message}
           </p>
@@ -235,13 +282,13 @@ export function NewTaskDialog({ projectId, open, onOpenChange }: NewTaskDialogPr
           <Button
             variant="outline"
             onClick={() => handleSubmit()}
-            disabled={title.trim() === "" || !selectedAgent || createTask.isPending}
+            disabled={title.trim() === "" || !selectedAgent || !ready}
           >
             Create task
           </Button>
           <Button
             onClick={() => handleSubmit(true)}
-            disabled={setupRequired || title.trim() === "" || !selectedAgent || createTask.isPending}
+            disabled={setupRequired || title.trim() === "" || !selectedAgent || !ready}
           >
             Create &amp; Start{" "}
             <kbd aria-hidden="true" className="hidden text-xs sm:inline">

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUpCircle, Bot, FolderGit2, GitPullRequest, MessageSquareText, Eraser } from "lucide-react";
+import { ArrowUpCircle, Bot, FolderGit2, GitPullRequest, MessageSquareText, Eraser, Layers } from "lucide-react";
+import { TaskContextSettings } from "@/components/settings/TaskContextSettings";
 import { SettingsSearch } from "@/components/settings/SettingsSearch";
 import { GuideLink } from "@/components/shared/GuideLink";
 import { useLocation, useSearchParams } from "react-router";
@@ -146,6 +147,12 @@ const SETTINGS_GROUPS = [
     description: "Configure coding agents, integrations, and Kamacu automation.",
   },
   {
+    id: "context",
+    icon: Layers,
+    label: "Task context",
+    description: "Choose which skills and memories come with a task. Review changes before saving.",
+  },
+  {
     id: "prompts",
     icon: MessageSquareText,
     label: "Prompts",
@@ -222,7 +229,7 @@ export default function SettingsPage() {
               <GuideLink guide="settings" />
             </div>
             <p className="mt-2 max-w-lg text-sm leading-relaxed text-muted-foreground">
-              {activeGroup === "updates"
+              {activeGroup === "updates" || activeGroup === "context"
                 ? selectedGroup.description
                 : "Text fields save when you leave them. Switches apply immediately. Use Save where shown."}
             </p>
@@ -252,16 +259,16 @@ export default function SettingsPage() {
           >
             <TabsList
               aria-label="Settings categories"
-              className="sticky -top-4 z-10 grid h-auto! w-full grid-cols-3 gap-1 border bg-sidebar p-1 shadow-sm md:-top-7 @3xl:grid-cols-6"
+              className="sticky -top-4 z-10 grid h-auto! w-full grid-cols-4 gap-1 border bg-sidebar p-1 shadow-sm md:-top-7 @4xl:grid-cols-7"
             >
               {SETTINGS_GROUPS.map((group) => (
                 <TabsTrigger
                   key={group.id}
                   value={group.id}
-                  className="min-h-10 px-1 dark:data-active:bg-accent dark:data-active:text-primary @md:px-2"
+                  className="min-h-10 min-w-0 px-0 text-[11px] dark:data-active:bg-accent dark:data-active:text-primary @sm:px-1 @sm:text-xs @xl:px-2 @xl:text-sm"
                 >
-                  <group.icon className="hidden @md:block" aria-hidden="true" />
-                  {group.label}
+                  <group.icon className="hidden @xl:block @4xl:hidden @5xl:block" aria-hidden="true" />
+                  {group.id === "context" ? <><span className="@sm:hidden">Context</span><span className="hidden @sm:inline">{group.label}</span></> : group.label}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -331,6 +338,9 @@ export default function SettingsPage() {
                 className="space-y-6"
               >
                 <AgentSettings active={activeGroup === "agents"} />
+              </TabsContent>
+              <TabsContent value="context" forceMount hidden={activeGroup !== "context"}>
+                <TaskContextSettings active={activeGroup === "context"} />
               </TabsContent>
               <TabsContent
                 value="prompts"

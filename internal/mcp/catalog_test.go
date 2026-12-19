@@ -123,11 +123,21 @@ func catalogHandler(t *testing.T, requests chan<- httpCall) http.HandlerFunc {
 		if r.Header.Get("X-Kamacu-Token") != "instance-secret" || len(body) > 0 && r.Header.Get("Content-Type") != "application/json" {
 			t.Errorf("%s missing bridge credentials or incorrect content type", r.URL)
 		}
-		if (strings.HasPrefix(r.URL.Path, "/api/agent-feedback/") || r.URL.Path == "/api/inbox/pending/changes") != (r.Header.Get("X-Kamacu-Session-ID") == "s" && r.Header.Get("X-Kamacu-Task-ID") == "3") {
+		if (strings.HasPrefix(r.URL.Path, "/api/agent-feedback/") || r.URL.Path == "/api/inbox/pending/changes" || (r.URL.Path == "/api/context/policy" && r.Method == "PUT")) != (r.Header.Get("X-Kamacu-Session-ID") == "s" && r.Header.Get("X-Kamacu-Task-ID") == "3") {
 			t.Error("incorrect scope for feedback identity")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method + " " + r.URL.Path {
+		case "GET /api/context/sources":
+			fmt.Fprint(w, `{"items":[],"revision":"r","total":0}`)
+		case "GET /api/context/skill":
+			fmt.Fprint(w, `{"source_id":"global/skill/a","content_revision":"v","text":"Hello","truncated":false}`)
+		case "GET /api/context/policy":
+			fmt.Fprint(w, `{"scope":"global","revision":"r","entries":[]}`)
+		case "POST /api/context/policy/preview", "PUT /api/context/policy":
+			fmt.Fprint(w, `{"policy":{},"affected":[]}`)
+		case "PUT /api/tasks/3/context/recurrence":
+			fmt.Fprint(w, `{"task_id":3,"next_dynamic_context":[]}`)
 		case "GET /api/healthz":
 			fmt.Fprint(w, `{"status":"ok","version":"1"}`)
 		case "GET /api/sessions/events":
@@ -219,7 +229,7 @@ func TestCatalogCoversAPI(t *testing.T) {
 				t.Fatalf("missing tool %s", name)
 			}
 			covered[name] = true
-			wantRead := parts[1] == "GET" || name == "preview_worktree_cleanup" || name == "preview_pending_check" || name == "list_feedback" || name == "refresh_task_pr_status"
+			wantRead := parts[1] == "GET" || name == "preview_context_policy" || name == "preview_worktree_cleanup" || name == "preview_pending_check" || name == "list_feedback" || name == "refresh_task_pr_status"
 			if tool.Annotations.ReadOnlyHint != wantRead || (ro[name] != nil) != wantRead || wantRead && *tool.Annotations.DestructiveHint {
 				t.Errorf("incorrect read-only metadata or availability for %s", name)
 			}

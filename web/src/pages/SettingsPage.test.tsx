@@ -15,7 +15,7 @@ vi.mock("@/api/settings", () => ({
   useSettings: () => ({ data: { github_integration: { value: github.enabled } } }),
   useSaveSetting: () => ({}),
 }));
-vi.mock("@/api/queries", () => ({ useGithubStatus: github.status }));
+vi.mock("@/api/queries", () => ({ useGithubStatus: github.status, useProjects: () => ({data: []}), useWorkspaces: () => ({data: []}) }));
 vi.mock("@/components/settings/SettingsField", () => ({ SettingsField: ({ label }: { label: string }) => <div>{label}</div> }));
 vi.mock("@/components/settings/AgentsSection", () => ({ AgentsSection: () => <div>Agent controls</div> }));
 vi.mock("@/components/settings/AgentIntegrations", () => ({ AgentIntegrations: () => <div>Integration controls</div> }));
@@ -57,6 +57,7 @@ describe("settings categories", () => {
     const expected = {
       workspace: ["Worktree base directory", "Shell", "Branch name template", "Browser notifications", "Telegram inbox"],
       agents: ["Agent controls", "Import recent sessions", "Integration controls", "Profile controls", "Scratchpad controls", "Monitor controls", "Notification model controls", "Notification rules controls", "Inbox agent controls"],
+      context: ["Always included", "Edit rules for"],
       prompts: ["Custom prompts", "Add prompt"],
       github: ["GitHub integration", "Notification controls"],
       cleanup: ["Done session timeout", "Cleanup controls"],
@@ -76,7 +77,7 @@ describe("settings categories", () => {
   it("starts with workspace and keeps other panels mounted but hidden", () => {
     const html = render();
     expect(panel(html, "workspace")).toContain('data-state="active"');
-    for (const name of ["agents", "prompts", "github", "cleanup", "updates"]) {
+    for (const name of ["agents", "context", "prompts", "github", "cleanup", "updates"]) {
       expect(panel(html, name)).toContain('hidden=""');
     }
     expect(html).toContain("Agent controls");

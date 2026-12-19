@@ -163,43 +163,17 @@ func (f *Folders) Catalog(ctx context.Context, tx *sql.Tx, pid int64) ([]Entry, 
 	entries := []Entry{}
 	seen := map[string]bool{}
 	for _, s := range []Source{project, workspace, {Scope: "global"}} {
-		root := f.scopeDir(s.Scope, s.Owner)
-		prefix := s.Scope
-		if s.Scope != "global" {
-			prefix += fmt.Sprintf("/%d/%s", s.Owner, s.Generation)
-		}
-		s.Kind = "memory"
-		s.Name = "memory.md"
-		meta, ok, err := metadata(filepath.Join(root, s.Name), false)
+		sources, err := f.scanSources(s, false)
 		if err != nil {
 			return nil, err
 		}
-		if ok {
-			entries = append(entries, Entry{Source: s, ID: prefix + "/memory", DisplayName: s.Scope + " memory", Description: meta.Description, Default: true})
-		}
-		skills, err := os.ReadDir(filepath.Join(root, "skills"))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, err
-		}
-		for _, skill := range skills {
-			s.Name = skill.Name()
-			s.Kind = "skill"
-			path := filepath.Join(root, s.relative())
-			if target, _ := os.Readlink(path); s.Scope == "project" && target == filepath.Join(f.sharedSkills, s.Name) {
-				continue
+		for _, v := range sources {
+			entry := v.Entry
+			entry.Default = entry.Kind == "memory" || !seen[entry.Name]
+			if entry.Kind == "skill" {
+				seen[entry.Name] = true
 			}
-			meta, ok, err := metadata(filepath.Join(path, "SKILL.md"), true)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				continue
-			}
-			if meta.Name == "" {
-				meta.Name = s.Name
-			}
-			entries = append(entries, Entry{Source: s, ID: prefix + "/skill/" + s.Name, DisplayName: meta.Name, Description: meta.Description, Default: !seen[s.Name]})
-			seen[s.Name] = true
+			entries = append(entries, entry)
 		}
 	}
 	return entries, nil

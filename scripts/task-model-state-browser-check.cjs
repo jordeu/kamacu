@@ -45,6 +45,8 @@ createRoot(document.getElementById('root')!).render(
 import { injectIntoGlobalHook } from '/@react-refresh';
 injectIntoGlobalHook(window); window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => type => type;
 </script></head><body><div id="root"></div><script type="module" src="/src/${filename}"></script></body></html>` }));
+    await page.route('**/api/projects/1/context?view=dynamic', route =>
+      route.fulfill({ json: { mode: 'legacy', items: [], always_skills: 0, always_memories: 0 } }));
     await page.route('**/api/projects/1/tasks', route => {
       created = route.request().postDataJSON();
       return route.fulfill({ json: { id: 1, project_id: 1, ...created } });

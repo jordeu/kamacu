@@ -8,12 +8,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
 )
 
 type TaskEntry struct {
+	SourceID       string `json:"source_id"`
+	Inclusion      string `json:"inclusion"`
 	ID             string `json:"id"`
 	Scope          string `json:"scope"`
 	Kind           string `json:"kind"`
@@ -25,8 +28,12 @@ type TaskEntry struct {
 }
 
 type TaskView struct {
-	Entries []TaskEntry `json:"entries"`
-	Warning *string     `json:"warning,omitempty"`
+	Decision           *Decision   `json:"decision,omitempty"`
+	TemplateRevision   string      `json:"template_revision,omitempty"`
+	NextDynamicContext *[]string   `json:"next_dynamic_context,omitempty"`
+	UsesDefaults       bool        `json:"uses_defaults"`
+	Entries            []TaskEntry `json:"entries"`
+	Warning            *string     `json:"warning,omitempty"`
 }
 
 type Preview struct {
@@ -39,16 +46,25 @@ type selection struct {
 	generation string
 	sources    []Source
 	warning    *string
+	decision   *Decision
+	template   sql.NullString
+	editable   bool
+	defaults   bool
 }
 
 func (f *Folders) savedSelection(ctx context.Context, db *sql.DB, id int64) (selection, error) {
 	var saved selection
-	var key, data sql.NullString
-	if err := db.QueryRowContext(ctx, "SELECT context_key,context_selection,context_error FROM tasks WHERE id=?", id).Scan(&key, &data, &saved.warning); err != nil {
+	var key, data, decision sql.NullString
+	if err := db.QueryRowContext(ctx, "SELECT context_key,context_selection,context_error,context_decision,context_template,recurrent AND NOT recurrence_spawned,context_uses_defaults FROM tasks WHERE id=?", id).Scan(&key, &data, &saved.warning, &decision, &saved.template, &saved.editable, &saved.defaults); err != nil {
 		return saved, err
 	}
 	if uuid.Validate(key.String) != nil || json.Unmarshal([]byte(data.String), &saved.sources) != nil || saved.sources == nil {
 		return saved, ErrSelection
+	}
+	if decision.Valid {
+		if err := json.Unmarshal([]byte(decision.String), &saved.decision); err != nil {
+			return saved, err
+		}
 	}
 	saved.generation = key.String
 	saved.dir = f.taskDir(id, key.String)
@@ -101,10 +117,26 @@ func (f *Folders) InspectTask(ctx context.Context, db *sql.DB, id int64) (TaskVi
 	if err != nil {
 		return TaskView{}, err
 	}
-	view := TaskView{Entries: make([]TaskEntry, 0, len(saved.sources)), Warning: saved.warning}
+	view := TaskView{Entries: make([]TaskEntry, 0, len(saved.sources)), Warning: saved.warning, Decision: saved.decision, UsesDefaults: saved.defaults}
+	if saved.editable {
+		view.TemplateRevision = templateRevision(saved.generation, saved.template)
+		if saved.template.Valid {
+			if err := json.Unmarshal([]byte(saved.template.String), &view.NextDynamicContext); err != nil {
+				return TaskView{}, err
+			}
+		}
+	}
 	for i, s := range saved.sources {
 		rel, path := f.linkedFile(saved.dir, s)
 		entry := TaskEntry{ID: fmt.Sprintf("%s/%d", saved.generation, i), Scope: s.Scope, Kind: s.Kind, Path: rel, DisplayName: s.Name}
+		entry.SourceID = s.ID()
+		entry.Inclusion = Legacy
+		if saved.decision != nil && saved.decision.Mode == Dynamic {
+			entry.Inclusion = Always
+			if slices.Contains(saved.decision.SelectedIDs, entry.SourceID) {
+				entry.Inclusion = Dynamic
+			}
+		}
 		if file, err := openPreview(path); err == nil {
 			meta, ok, err := readMetadata(file, s.Kind == "skill")
 			file.Close()
