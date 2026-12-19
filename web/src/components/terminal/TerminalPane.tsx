@@ -30,7 +30,7 @@ export interface TerminalPaneProps {
   onClosed?: () => void; // user clicked Close on a terminal banner
   onSessionExit?: () => void; // 'x' frame received — parent invalidates ["sessions"]
   onNewTerminal?: () => void; // banner "New terminal" — parent spawns; the pane NEVER spawns
-  headerActions?: ReactNode; // header right group, BEFORE Stop (D-36 slot)
+  headerActions?: ReactNode; // optional content between the status and terminal controls
   headerMenu?: ReactNode; // agent-only ⋯ menu (D-07): when set, SUPERSEDES the Stop button (its own Stop item lives in AgentTab). Bash panes pass nothing → inline Stop unchanged.
   exitedPrimaryLabel?: string; // exited-banner primary action label; default "New terminal"
   showExitedClose?: boolean; // default true; false hides the banner's ghost Close (D-38)
@@ -318,17 +318,22 @@ function SessionTerminal({
       ref={paneRef}
       className={`flex min-h-0 min-w-0 flex-col overflow-hidden border border-border bg-background has-[.xterm-helper-textarea:focus-visible]:ring-2 has-[.xterm-helper-textarea:focus-visible]:ring-blue-500 ${fullscreen ? "fixed inset-0 z-50 h-dvh pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]" : "h-full rounded-lg"}`}
     >
-      {/* Compact header on desktop, with 44px touch targets on phones. */}
+      {/* Keep status and prompt messages with the title so the controls can wrap below them. */}
       <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 border-b border-border px-2 md:min-h-9">
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{label}</span>
-        <div className="ml-auto flex max-w-full items-center gap-1">
-          {headerStatus && (
-            <span className="text-xs text-muted-foreground">
-              {headerStatus}
-            </span>
-          )}
-          {headerActions}
-          {fullscreen && <AudioButton compact />}
+        <span className="min-w-6 flex-1 truncate text-sm font-medium">{label}</span>
+        {headerStatus && (
+          <span className="text-xs text-muted-foreground">
+            {headerStatus}
+          </span>
+        )}
+        {headerActions}
+        <div
+          role="group"
+          aria-label="Terminal controls"
+          className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-0.5 md:gap-1"
+        >
+          {/* The sessions bar announces audio status until full screen makes it inert. */}
+          <AudioButton compact announceStatus={fullscreen} />
           <Button
             type="button"
             variant="ghost"
