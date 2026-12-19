@@ -98,7 +98,9 @@ export function InboxMessage({
               ? "Unanswered"
               : q.status === "dismissed"
                 ? "Dismissed"
-                : "Answered";
+                : q.answer_source === "mcp"
+                  ? "Answered via MCP"
+                  : "Answered";
   const timestamp = pending ? q.created_at : q.updated_at;
   const date = new Date(timestamp);
   const shortDate =
@@ -223,6 +225,9 @@ export function InboxMessage({
               <time dateTime={new Date(q.updated_at).toISOString()}>
                 {new Date(q.updated_at).toLocaleString()}
               </time>
+              {q.answer_source === "mcp" && q.answer_session_id && (
+                <span className="break-all"> · Session {q.answer_session_id}</span>
+              )}
               {q.origin === "observer" &&
                 q.status === "answered" &&
                 (completionClosesSession(q)

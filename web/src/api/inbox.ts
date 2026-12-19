@@ -77,6 +77,7 @@ export interface FeedbackQuestion {
   reason: string;
   answer: string;
   answer_source: string;
+  answer_session_id?: string;
   revision: number;
   created_at: number;
   updated_at: number;

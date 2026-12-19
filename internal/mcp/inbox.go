@@ -49,7 +49,7 @@ func registerInboxTools(s *mcp.Server, b *bridge) {
 	props := common()
 	props["answer"] = str("User's terminal answer to pending feedback; report before acting. Fresh instructions after dismissal are new requests, not answers to the archive. Do not treat clarification as an answer.")
 	props["option_id"] = str("Alternatively the selected option ID; do not also supply answer")
-	add("resolve_feedback", "resolve", "Record the user's terminal answer to pending feedback and archive the question. First recorded answer wins; obey saved answers and review stale_revision. If the message was dismissed or expired, its empty answer does not override an explicit fresh terminal instruction; handle that as a new request without resolving or reopening the archive.", props, "question_id", "revision")
+	add("resolve_feedback", "resolve", "Legacy compatibility only. With terminal monitoring, a session cannot resolve its own pending feedback. Obey saved answers and review stale_revision. Treat fresh terminal instructions after dismissal or expiry as new requests.", props, "question_id", "revision")
 	props = common()
 	props["user_requested"] = map[string]any{"type": "boolean", "description": "Set true ONLY when the user explicitly instructed reopening a dismissed question"}
 	add("reopen_feedback", "reopen", "Explicitly reopen an unanswered question still needed by this task; transfers ownership to this session and returns a new revision. Dismissed questions require explicit user instruction. Answered questions cannot reopen.", props, "question_id", "revision")

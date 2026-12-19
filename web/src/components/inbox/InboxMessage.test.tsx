@@ -95,6 +95,11 @@ it("renders new-tab links throughout pending and answered message dialogs", () =
     expect(button[0]).not.toContain("<a ");
   }
   expect(render("answered")).toContain(">answer#5</a>");
+  question.answer_source = "mcp";
+  question.answer_session_id = "director-session";
+  const archived = render("answered");
+  expect(archived).toContain("Answered via MCP");
+  expect(archived).toContain("Session director-session");
 });
 
 it("keeps task navigation independent of notification actions in pending and archived cards", () => {

@@ -19,6 +19,13 @@ import (
 func TestMCPStdio(t *testing.T) {
 	attached, detached := make(chan struct{}), make(chan struct{})
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/api/inbox/pending/changes" {
+			if r.Header.Get("X-Kamacu-Session-ID") != "director" || r.Header.Get("X-Kamacu-Task-ID") != "7" || r.URL.Query().Get("since") != "41" {
+				t.Error("Inbox wait did not forward the launch identity and cursor")
+			}
+			fmt.Fprintln(w, `{"changed":true,"next_cursor":42,"items":[{"id":"q","revision":2,"summary":"Merge?","task_id":8,"task_title":"Release","project_id":2,"project_name":"Demo"}]}`)
+			return
+		}
 		if r.Method == "GET" && r.URL.Path == "/api/sessions/events" {
 			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(w, "data: changed\n\n")
@@ -54,7 +61,7 @@ func TestMCPStdio(t *testing.T) {
 				args = append(args, "--tools=get_task,list_projects")
 			}
 			cmd := exec.CommandContext(ctx, os.Args[0], args...)
-			cmd.Env = append(os.Environ(), "KAMACU_HOOK_BASE="+api.URL, "KAMACU_HOOK_TOKEN=", "KAMACU_TELEGRAM_BOT_TOKEN=")
+			cmd.Env = append(os.Environ(), "KAMACU_HOOK_BASE="+api.URL, "KAMACU_HOOK_TOKEN=", "KAMACU_TELEGRAM_BOT_TOKEN=", "KAMACU_TASK_ID=7", "KAMACU_SESSION_ID=director")
 			input, err := cmd.StdinPipe()
 			if err != nil {
 				t.Fatal(err)
@@ -113,19 +120,26 @@ func TestMCPStdio(t *testing.T) {
 				}
 				return response.Result
 			}
+			var capabilities obj
 			if modern {
 				result := call("server/discover", obj{}, false)
+				capabilities = result["capabilities"].(obj)
 				if result["supportedVersions"] == nil || result["capabilities"].(obj)["tools"] == nil {
 					t.Fatal(result)
 				}
 			} else {
 				init := call("initialize", obj{"protocolVersion": "2025-06-18", "capabilities": obj{}, "clientInfo": obj{"name": "legacy", "version": "1"}}, false)
+				capabilities = init["capabilities"].(obj)
 				if init["serverInfo"].(obj)["version"] != version || init["protocolVersion"] != "2025-06-18" {
 					t.Fatal(init)
 				}
 				if err := writer.Encode(obj{"jsonrpc": "2.0", "method": "notifications/initialized"}); err != nil {
 					t.Fatal(err)
 				}
+			}
+			resources, ok := capabilities["resources"].(obj)
+			if ok == tc.selected || (ok && (resources["subscribe"] != true || resources["listChanged"] != true)) {
+				t.Fatalf("unexpected resource capabilities: %v", capabilities)
 			}
 			names := map[string]bool{}
 			page := call("tools/list", obj{}, false)
@@ -152,8 +166,15 @@ func TestMCPStdio(t *testing.T) {
 						t.Fatal("hidden tool accessible", hidden, e)
 					}
 				}
-			} else if names["delete_task"] == modern || !names["wait_for_session_change"] {
+			} else if names["delete_task"] == modern || !names["wait_for_session_change"] || !names["wait_for_inbox_change"] {
 				t.Fatal("read-only flag did not control tool listing")
+			}
+			if !tc.selected {
+				result := call("tools/call", obj{"name": "wait_for_inbox_change", "arguments": obj{"since": 41}}, false)
+				got, ok := result["structuredContent"].(obj)
+				if !ok || got["changed"] != true || got["next_cursor"] != float64(42) {
+					t.Fatal(result)
+				}
 			}
 			if e := call("tools/call", obj{"name": "unknown_tool"}, true); e["code"] != float64(-32602) {
 				t.Fatal(e)

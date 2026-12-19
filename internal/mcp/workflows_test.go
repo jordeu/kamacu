@@ -113,7 +113,7 @@ func newTestApp(t *testing.T) *testApp {
 	api.NotificationRoutes(mux, notifications.New(db, box, nil, nil))
 	httpServer := httptest.NewServer(mux)
 	t.Cleanup(httpServer.Close)
-	b := &bridge{base: httpServer.URL, client: httpServer.Client(), token: "test-instance-secret"}
+	b := &bridge{base: httpServer.URL, client: httpServer.Client(), token: "test-instance-secret", taskID: -1}
 	return &testApp{client: connectTools(t, newServer("test", b), nil), box: box, mgr: mgr}
 }
 
@@ -431,6 +431,9 @@ func TestMCPInboxAndRules(t *testing.T) {
 	answer["revision"] = read()["revision"]
 	if result := app.call(t, "answer_inbox_message", answer); result["outcome"] != "accepted" || read()["answer"] != "The second" {
 		t.Fatal(result)
+	}
+	if saved := read(); saved["answer_source"] != "mcp" || !strings.HasPrefix(saved["answer_session_id"].(string), "mcp:") {
+		t.Fatal(saved)
 	}
 
 	cfg := app.call(t, "get_inbox_agent_config", nil)

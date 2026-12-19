@@ -94,18 +94,11 @@ func (b *bridge) tool(s *mcp.Server, name string, effect effects, description st
 	tool := &mcp.Tool{Name: name, Description: description, InputSchema: input, OutputSchema: outputSchema(name), Annotations: effect.annotations()}
 	handle = withRecover(name, handle)
 	mcp.AddTool(s, tool, func(ctx context.Context, req *mcp.CallToolRequest, args json.RawMessage) (*mcp.CallToolResult, any, error) {
-		if b.limit != nil && !b.limit.Allow() {
-			return nil, nil, errors.New("Kamacu tool rate limit reached. Wait briefly before trying again.")
+		release, err := b.acquire()
+		if err != nil {
+			return nil, nil, err
 		}
-		// Bound simultaneous long reads and large responses as well as bursts.
-		if b.inFlight != nil {
-			select {
-			case b.inFlight <- struct{}{}:
-				defer func() { <-b.inFlight }()
-			default:
-				return nil, nil, errors.New("too many active Kamacu calls. Wait for one to finish")
-			}
-		}
+		defer release()
 		// Dispatch exactly the validated arguments, including the SDK's {}
 		// when a client omits the optional arguments property.
 		req.Params.Arguments = args
@@ -146,6 +139,22 @@ func (b *bridge) tool(s *mcp.Server, name string, effect effects, description st
 			return res, fields{"value": raw}, nil
 		}
 	})
+}
+
+// Tools and resources share the same request and concurrency limits.
+func (b *bridge) acquire() (func(), error) {
+	if b.limit != nil && !b.limit.Allow() {
+		return nil, errors.New("Kamacu tool rate limit reached. Wait briefly before trying again.")
+	}
+	if b.inFlight == nil {
+		return func() {}, nil
+	}
+	select {
+	case b.inFlight <- struct{}{}:
+		return func() { <-b.inFlight }, nil
+	default:
+		return nil, errors.New("too many active Kamacu calls. Wait for one to finish")
+	}
 }
 
 // Do not echo instance credentials, even when an upstream error includes

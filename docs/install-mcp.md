@@ -69,7 +69,8 @@ do not expand `~` or `$HOME` — always write the fully resolved absolute path.*
 - `KAMACU_HOOK_BASE` defaults to `http://127.0.0.1:7333`. Set it for a
   non-default address. Use a URL without credentials, query or fragment.
 - `KAMACU_HOOK_TOKEN` is required for artifact upload control, artifact source
-  reads, presence snapshots and legacy feedback. Built-in agents started by
+  reads, presence snapshots, legacy feedback and [Inbox answers attributed to
+  a Kamacu session](mcp.md#monitor-and-answer-the-inbox). Built-in agents started by
   Kamacu receive it automatically. For an external client, supply the current
   token through a trusted environment only if these operations are needed.
 - Initial Telegram setup can read `KAMACU_TELEGRAM_BOT_TOKEN` from the MCP
@@ -254,8 +255,9 @@ your client's equivalent), and report both results to the user.
 Task agents also receive `KAMACU_TASK_ID` and `KAMACU_SESSION_ID`. Keep these
 inherited from the launcher. New questions and completions are detected from
 terminal output. The [Inbox guide](inbox.md) covers user replies and recovery.
-Use the separate [user-side tools](mcp.md#inbox-notifications-and-automations)
-only for the user's explicit decisions.
+To watch other sessions, [wait for Inbox changes](mcp.md#monitor-and-answer-the-inbox).
+Use the [reply tools](mcp.md#inbox-notifications-and-automations) only for the
+user's explicit decisions.
 
 ## HTML artifacts
 

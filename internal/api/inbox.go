@@ -66,6 +66,7 @@ func inboxRoutes(mux *http.ServeMux, service *inbox.Service, token string, deliv
 		h.stop = stop[0]
 	}
 	mux.HandleFunc("GET /api/inbox", h.list)
+	mux.HandleFunc("GET /api/inbox/pending/changes", h.changes)
 	mux.HandleFunc("GET /api/inbox/tasks/{taskID}/completions", h.pendingCompletions)
 	mux.HandleFunc("GET /api/inbox/catch-up", h.catchUp)
 	mux.HandleFunc("GET /api/inbox/{id}/history", h.history)
@@ -84,7 +85,7 @@ func inboxError(w http.ResponseWriter, err error) {
 	case errors.Is(err, inbox.ErrInvalid):
 		status = http.StatusBadRequest
 		message = err.Error()
-	case errors.Is(err, inbox.ErrIdentity), errors.Is(err, inbox.ErrOwner):
+	case errors.Is(err, inbox.ErrIdentity), errors.Is(err, inbox.ErrOwner), errors.Is(err, inbox.ErrSelfAnswer):
 		status = http.StatusForbidden
 		message = err.Error()
 	case errors.Is(err, inbox.ErrNotFound):
@@ -145,12 +146,48 @@ func (h *inboxHandlers) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *inboxHandlers) get(w http.ResponseWriter, r *http.Request) {
-	q, err := h.service.Get(r.Context(), r.PathValue("id"))
+	var q inbox.Question
+	var err error
+	if r.URL.Query().Get("pending") == "1" {
+		q, err = h.service.PendingQuestion(r.Context(), r.PathValue("id"), r.Header.Get("X-Kamacu-Session-ID"))
+	} else {
+		q, err = h.service.Get(r.Context(), r.PathValue("id"))
+	}
 	if err != nil {
 		inboxError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, q)
+}
+
+func (h *inboxHandlers) changes(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	var since int64
+	var err error
+	if query.Has("since") {
+		since, err = strconv.ParseInt(query.Get("since"), 10, 64)
+		if err != nil || since < 0 {
+			writeError(w, http.StatusBadRequest, "invalid inbox cursor")
+			return
+		}
+	}
+	seconds := 30
+	if query.Has("duration_seconds") {
+		seconds, err = strconv.Atoi(query.Get("duration_seconds"))
+		if err != nil || seconds < 0 || seconds > 300 {
+			writeError(w, http.StatusBadRequest, "duration_seconds must be between 0 and 300")
+			return
+		}
+	}
+	page, err := h.service.WaitForChange(r.Context(), r.Header.Get("X-Kamacu-Session-ID"), since, time.Duration(seconds)*time.Second, query.Get("snapshot") == "1")
+	if err != nil {
+		if r.Context().Err() == nil {
+			inboxError(w, err)
+		}
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, page)
 }
 
 type inboxAnswer struct {
@@ -160,11 +197,18 @@ type inboxAnswer struct {
 }
 
 func (h *inboxHandlers) answer(w http.ResponseWriter, r *http.Request) {
-	var body inboxAnswer
+	var body struct {
+		inboxAnswer
+		MCP *inbox.Identity `json:"mcp,omitempty"`
+	}
 	if !inboxDecode(w, r, &body) {
 		return
 	}
-	out, err := h.respond(r.Context(), inbox.Response{ID: r.PathValue("id"), Revision: body.Revision, Answer: body.Answer, OptionID: body.OptionID}, nil)
+	if body.MCP != nil && body.MCP.TaskID >= 0 && (h.token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Kamacu-Token")), []byte(h.token)) != 1) {
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	out, err := h.respond(r.Context(), inbox.Response{ID: r.PathValue("id"), Revision: body.Revision, Answer: body.Answer, OptionID: body.OptionID, MCP: body.MCP}, nil)
 	if err != nil {
 		if out.Outcome == "accepted" {
 			writeError(w, http.StatusBadGateway, err.Error())
@@ -215,7 +259,7 @@ func (h *inboxHandlers) respond(ctx context.Context, req inbox.Response, guard i
 }
 
 func (h *inboxHandlers) stopCompleted(out inbox.Result) {
-	if h.stop != nil && out.Outcome != "stale_revision" && out.Question.Kind == "completion" && out.Question.Status == "answered" && (out.Question.Reason == "exit" || inbox.CompletionTarget(out.Question.Reason) != "") {
+	if h.stop != nil && out.Outcome == "accepted" && out.Question.Kind == "completion" && out.Question.Status == "answered" && (out.Question.Reason == "exit" || inbox.CompletionTarget(out.Question.Reason) != "") {
 		h.stop(out.Question.SessionID)
 	}
 }

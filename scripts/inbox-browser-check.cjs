@@ -146,6 +146,16 @@ const path = require('node:path');
     await page.getByText('Awaiting agent', { exact: false }).waitFor();
     await agent('acknowledge', { question_id: first.question.id, revision: 1 });
     await firstRow.getByText('Received by agent', { exact: false }).waitFor();
+    const monitored = await ask('mcp');
+    const reply = await fetch(base + '/api/inbox/' + monitored.question.id + '/answer', {
+      method: 'POST', headers: { 'X-Kamacu-Token': 'test-token' },
+      body: JSON.stringify({ revision: monitored.question.revision, answer: 'Wait for CI', mcp: { task_id: 0, session_id: 'scratch-session' } }),
+    });
+    assert.equal(reply.status, 200, await reply.clone().text());
+    await expand(monitored.question);
+    await page.getByText('Answered via MCP', { exact: true }).waitFor();
+    await page.getByText('Session scratch-session', { exact: false }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'MCP answer overflows on mobile');
     await page.getByRole('button', { name: /^Pending/ }).click();
     const custom = await ask('custom');
     await expand(custom.question);

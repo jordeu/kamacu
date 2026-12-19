@@ -123,7 +123,7 @@ func catalogHandler(t *testing.T, requests chan<- httpCall) http.HandlerFunc {
 		if r.Header.Get("X-Kamacu-Token") != "instance-secret" || len(body) > 0 && r.Header.Get("Content-Type") != "application/json" {
 			t.Errorf("%s missing bridge credentials or incorrect content type", r.URL)
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/agent-feedback/") != (r.Header.Get("X-Kamacu-Session-ID") == "s" && r.Header.Get("X-Kamacu-Task-ID") == "3") {
+		if (strings.HasPrefix(r.URL.Path, "/api/agent-feedback/") || r.URL.Path == "/api/inbox/pending/changes") != (r.Header.Get("X-Kamacu-Session-ID") == "s" && r.Header.Get("X-Kamacu-Task-ID") == "3") {
 			t.Error("incorrect scope for feedback identity")
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -166,6 +166,8 @@ func catalogHandler(t *testing.T, requests chan<- httpCall) http.HandlerFunc {
 			fmt.Fprint(w, "[]")
 		case "GET /api/inbox", "GET /api/inbox/q/history", "GET /api/notifications":
 			fmt.Fprint(w, `{"items":[],"pending_count":0,"has_more":false}`)
+		case "GET /api/inbox/pending/changes":
+			fmt.Fprint(w, `{"items":[],"changed":false,"next_cursor":12}`)
 		case "GET /api/tasks/3", "POST /api/projects/2/tasks", "PATCH /api/tasks/3", "POST /api/tasks/3/worktree":
 			fmt.Fprint(w, `{"id":3,"project_id":2,"title":"Fix","status":"todo"}`)
 		case "GET /api/tasks/3/diff":

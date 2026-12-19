@@ -38,6 +38,9 @@ func (s *Service) SetSnooze(ctx context.Context, id string, revision int64, unti
 	if err != nil {
 		return Result{}, err
 	}
+	if n > 0 {
+		s.signal()
+	}
 	q, err := s.get(ctx, id)
 	if err != nil {
 		return Result{}, err
@@ -155,7 +158,12 @@ func (s *Service) finishSnoozeReview(ctx context.Context, q Question, reason str
 	const sameSnooze = `id=? AND snoozed_until=? AND status='pending' AND publishing=0`
 	args := []any{q.ID, q.SnoozedUntil}
 	if reason == "" {
-		_, err := s.db.ExecContext(ctx, `UPDATE inbox_questions SET snoozed_until=NULL WHERE `+sameSnooze, args...)
+		result, err := s.db.ExecContext(ctx, `UPDATE inbox_questions SET snoozed_until=NULL WHERE `+sameSnooze, args...)
+		if err == nil {
+			if n, _ := result.RowsAffected(); n > 0 {
+				s.signal()
+			}
+		}
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

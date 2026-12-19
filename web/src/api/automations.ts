@@ -38,6 +38,7 @@ export function handoffOutcome(item: Handoff) {
   if (item.assessment === "failed" || item.assessment === "interrupted")
     return "Assessment needs attention";
   if (item.answer_source === "inbox_agent") return "Answered automatically";
+  if (item.answer_source === "mcp") return "Answered via MCP";
   if (item.status === "snoozed") return "Snoozed";
   if (item.status === "pending") return "Left for you";
   if (item.status === "answered") return "Answered by you";
