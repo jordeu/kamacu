@@ -38,11 +38,11 @@ export function ArtifactTab({ artifact, active }: { artifact: Artifact; active: 
         : "h-full min-h-[320px]"}`}
     >
       {active && revision && (
-        <div className={`flex shrink-0 items-center gap-2 ${fullscreen
+        <div className={`flex shrink-0 flex-wrap items-center gap-1 sm:gap-2 ${fullscreen
           ? "pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
           : ""}`}>
           {revision !== artifact.revision && (
-            <div role="status" className="flex flex-1 items-center justify-between gap-3 text-sm text-muted-foreground">
+            <div role="status" className="flex flex-1 items-center justify-between gap-1 text-sm text-muted-foreground sm:gap-3">
               <span>Updated</span>
               <Button variant="outline" size="sm" onClick={reload}>Reload</Button>
             </div>

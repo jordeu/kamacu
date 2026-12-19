@@ -319,7 +319,7 @@ function SessionTerminal({
       className={`flex min-h-0 min-w-0 flex-col overflow-hidden border border-border bg-background has-[.xterm-helper-textarea:focus-visible]:ring-2 has-[.xterm-helper-textarea:focus-visible]:ring-blue-500 ${fullscreen ? "fixed inset-0 z-50 h-dvh pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]" : "h-full rounded-lg"}`}
     >
       {/* Keep status and prompt messages with the title so the controls can wrap below them. */}
-      <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 border-b border-border px-2 md:min-h-9">
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 border-b border-border px-2 md:min-h-9 md:max-lg:px-1">
         <span className="min-w-6 flex-1 truncate text-sm font-medium">{label}</span>
         {headerStatus && (
           <span className="text-xs text-muted-foreground">
@@ -330,7 +330,7 @@ function SessionTerminal({
         <div
           role="group"
           aria-label="Terminal controls"
-          className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-0.5 md:gap-1"
+          className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-0.5 lg:gap-1"
         >
           {/* The sessions bar announces audio status until full screen makes it inert. */}
           <AudioButton compact announceStatus={fullscreen} />
@@ -371,7 +371,7 @@ function SessionTerminal({
                 size="sm"
                 disabled={stopping}
                 onClick={handleStop}
-                className="text-red-500 hover:text-red-500"
+                className="text-red-500 hover:text-red-500 max-lg:px-1"
               >
                 {stopping ? "Stopping…" : "Stop"}
               </Button>

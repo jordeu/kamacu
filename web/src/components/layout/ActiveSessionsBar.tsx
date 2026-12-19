@@ -140,11 +140,12 @@ export function ActiveSessionsBar() {
   // --- Collapsed-bar aria-label describing current counts (mirror ReviewColumn /
   // ProjectSidebar pluralized count aria). ---
   const attention = waiting + errors;
-  const summary = `${total} ${total === 1 ? "session" : "sessions"}`;
-  const attentionLabel = `${attention} ${attention === 1 ? "needs" : "need"} input`;
+  const sessionLabel = total === 1 ? "session" : "sessions";
+  const attentionLabel = attention === 1 ? "needs input" : "need input";
+  const Chevron = collapsed ? ChevronUp : ChevronDown;
   const details = `${working} working, ${waiting} waiting, ${idle} idle, ${errors} ${errors === 1 ? "needs" : "need"} attention`;
   const counts = loading ? "Loading" : total === 0 ? "No active sessions" :
-    compact ? summary + (attention ? ", " + attentionLabel : "") : details;
+    compact ? `${total} ${sessionLabel}` + (attention ? `, ${attention} ${attentionLabel}` : "") : details;
   const barAriaLabel = `Active agent sessions: ${counts} — ${
     collapsed ? "expand" : "collapse"
   }`;
@@ -233,18 +234,22 @@ export function ActiveSessionsBar() {
           aria-label={barAriaLabel}
           aria-description={compact && total ? details : undefined}
           onClick={toggle}
-          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 overflow-x-auto rounded-md focus-visible:outline-2 focus-visible:outline-ring [scrollbar-width:none]"
+          className="@container flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1 overflow-x-auto rounded-md focus-visible:outline-2 focus-visible:outline-ring sm:gap-2 [scrollbar-width:none]"
         >
           {loading ? (
             <Skeleton className="h-3 w-24" />
+          ) : compact ? (
+            <span className="flex flex-col items-start gap-x-3 whitespace-nowrap text-xs font-medium text-muted-foreground tabular-nums @min-[12rem]:flex-row">
+              <span>{total}<span className="@max-[5rem]:hidden"> {sessionLabel}</span></span>
+              {attention > 0 && (
+                <span className="text-amber-400">
+                  {attention}<span className="@max-[7rem]:hidden"> {attentionLabel}</span><span className="@min-[7rem]:hidden">!</span>
+                </span>
+              )}
+            </span>
           ) : total === 0 ? (
             <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
               No active sessions
-            </span>
-          ) : compact ? (
-            <span className="flex flex-col items-start gap-x-3 whitespace-nowrap text-xs font-medium text-muted-foreground tabular-nums sm:flex-row">
-              <span>{summary}</span>{" "}
-              {attention > 0 && <span className="text-amber-400">{attentionLabel}</span>}
             </span>
           ) : (
             <>
@@ -257,6 +262,8 @@ export function ActiveSessionsBar() {
               {errors > 0 && <CountGroup status="error" count={errors} />}
             </>
           )}
+          {/* Share the count's tap target when a separate chevron would crowd out the count. */}
+          <Chevron className="size-3.5 shrink-0 text-muted-foreground sm:hidden" />
         </button>
 
         <AudioButton />
@@ -269,13 +276,9 @@ export function ActiveSessionsBar() {
           }
           aria-expanded={!collapsed}
           onClick={toggle}
-          className="text-muted-foreground"
+          className="text-muted-foreground max-sm:hidden"
         >
-          {collapsed ? (
-            <ChevronUp className="size-3.5 text-muted-foreground" />
-          ) : (
-            <ChevronDown className="size-3.5 text-muted-foreground" />
-          )}
+          <Chevron className="size-3.5" />
         </Button>
         <PendingDialog />
       </div>

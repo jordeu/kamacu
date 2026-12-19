@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { AudioLines, CircleAlert, LoaderCircle, Mic, MicOff, Volume2 } from "lucide-react";
+import { AudioLines, CircleAlert, LoaderCircle, Mic, MicOff, Sun, SunDim, TriangleAlert, Volume2 } from "lucide-react";
 import { useAgentStatuses } from "@/api/agents";
 import { get } from "@/api/client";
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { browserIssue, startAudio, type AudioRoutes } from "./connection";
+import { useScreenWakeLock } from "./wakeLock";
 
 interface Capabilities {
   available: boolean;
@@ -19,19 +20,25 @@ interface Capabilities {
 interface Sharing {
   phase: "off" | "checking" | "starting" | "sharing";
   routes: AudioRoutes;
+  wakeLock: ReturnType<typeof useScreenWakeLock>;
   toggle: () => void;
   details: () => void;
 }
 
 const SharingContext = createContext<Sharing | null>(null);
 const empty: AudioRoutes = { listening: [], playing: [] };
+const screenLabel = "Keep screen on while sharing";
+const screenUnsupported = "This browser doesn’t support keeping the screen on.";
+const screenUnavailable = "The browser couldn’t keep the screen on. Auto-lock may interrupt the microphone.";
 
 // The provider lives outside the router outlet so all audio controls share
 // one connection even as terminal components come and go.
 export function AudioSharingProvider({ children }: { children: ReactNode }) {
   const [phase, setPhase] = useState<Sharing["phase"]>("off");
   const [routes, setRoutes] = useState<AudioRoutes>(empty);
+  const wakeLock = useScreenWakeLock(phase === "sharing");
   const [setup, setSetup] = useState<Capabilities>();
+  const [screenChoice, setScreenChoice] = useState<boolean>();
   const [adopt, setAdopt] = useState(false);
   const [error, setError] = useState("");
   const [details, setDetails] = useState(false);
@@ -58,6 +65,7 @@ export function AudioSharingProvider({ children }: { children: ReactNode }) {
   }, []);
 
   function begin(includeExisting: boolean) {
+    if (setup && screenChoice !== undefined) wakeLock.setEnabled(screenChoice);
     setSetup(undefined);
     setPhase("starting");
     cancel.current = startAudio(includeExisting, {
@@ -87,6 +95,7 @@ export function AudioSharingProvider({ children }: { children: ReactNode }) {
       if (caps.busy) return stop("Another tab is sharing audio. Stop sharing there before connecting here.");
       setPhase("off");
       setAdopt(false);
+      setScreenChoice(undefined);
       setSetup(caps);
     } catch {
       if (!check.signal.aborted) stop("Could not check the audio devices on the Kamacu server.");
@@ -94,7 +103,7 @@ export function AudioSharingProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <SharingContext.Provider value={{ phase, routes, toggle, details: () => setDetails(true) }}>
+    <SharingContext.Provider value={{ phase, routes, wakeLock, toggle, details: () => setDetails(true) }}>
       {children}
       <Dialog open={!!setup} onOpenChange={(open) => { if (!open) setSetup(undefined); }}>
         <DialogContent className="sm:max-w-md">
@@ -109,6 +118,18 @@ export function AudioSharingProvider({ children }: { children: ReactNode }) {
             <AudioLines className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <p>Start your voice call after sharing connects. If a call is already open, end it and call again. You can keep the agent running.</p>
           </div>
+          {wakeLock.supported && (
+            <label className="flex cursor-pointer items-start gap-3 text-sm">
+              <Checkbox checked={screenChoice ?? wakeLock.enabled} className="mt-0.5"
+                onCheckedChange={(value) => setScreenChoice(value === true)} />
+              <span>
+                {screenLabel}
+                <span className="mt-1 block text-xs text-muted-foreground">
+                  Prevents auto-lock while this tab is visible. Pressing the power button can still stop the microphone.
+                </span>
+              </span>
+            </label>
+          )}
           {!!setup?.existing && (setup.canAdopt ? (
             <label className="flex cursor-pointer items-start gap-3 text-sm">
               <Checkbox checked={adopt} onCheckedChange={(value) => setAdopt(value === true)} className="mt-0.5" />
@@ -142,12 +163,14 @@ export function AudioSharingProvider({ children }: { children: ReactNode }) {
           <DialogFooter><Button onClick={() => setError("")}>Close</Button></DialogFooter>
         </DialogContent>
       </Dialog>
-      {details && <AudioDetails routes={routes} close={() => setDetails(false)} stop={() => stop()} />}
+      {details && <AudioDetails routes={routes} wakeLock={wakeLock} close={() => setDetails(false)} stop={() => stop()} />}
     </SharingContext.Provider>
   );
 }
 
-function AudioDetails({ routes, close, stop }: { routes: AudioRoutes; close: () => void; stop: () => void }) {
+function AudioDetails({ routes, wakeLock, close, stop }: {
+  routes: AudioRoutes; wakeLock: Sharing["wakeLock"]; close: () => void; stop: () => void;
+}) {
   const { data } = useAgentStatuses();
   const ids = [...new Set([...routes.listening, ...routes.playing])];
   return (
@@ -159,6 +182,9 @@ function AudioDetails({ routes, close, stop }: { routes: AudioRoutes; close: () 
             {routes.warning || (ids.length ? "These sessions are using your browser’s audio." : "Ready for a call. No sessions are using audio yet.")}
           </DialogDescription>
         </DialogHeader>
+        {wakeLock.state === "unavailable" && (
+          <p className="text-sm text-amber-400">{screenUnavailable}</p>
+        )}
         {ids.map((id) => {
           const agent = data?.find((row) => row.sessionId === id);
           return (
@@ -183,14 +209,14 @@ export function AudioButton({ compact = false, announceStatus = true }: {
 }) {
   const audio = useContext(SharingContext);
   if (!audio) return null;
-  const { phase, routes } = audio;
+  const { phase, routes, wakeLock } = audio;
   const pending = phase === "starting" || phase === "checking";
   const active = phase === "sharing";
   const label = pending ? "Cancel audio sharing" : active ? "Stop sharing microphone and audio" : "Share microphone and audio";
   const count = routes.listening.length;
   const status = routes.warning ? "Paused" : count ? count + " listening" : routes.playing.length ? "Playing" : "Ready";
   return (
-    <div className="flex shrink-0 items-center gap-0.5">
+    <div data-slot="audio-controls" className="flex shrink-0 items-center gap-0.5">
       <Button
         type="button" variant="ghost" size="sm" title={label} aria-label={label} aria-pressed={active}
         onClick={audio.toggle}
@@ -199,6 +225,7 @@ export function AudioButton({ compact = false, announceStatus = true }: {
         {pending ? <LoaderCircle className="animate-spin" /> : active ? <Mic /> : <MicOff />}
         {!compact && <span className="hidden sm:inline">{pending ? "Cancel" : active ? "Stop sharing" : "Share audio"}</span>}
       </Button>
+      <ScreenButton wakeLock={wakeLock} />
       {active && (
         <Button type="button" variant="ghost" size="xs" title={"Audio details · " + status}
           aria-label={"Audio details · " + status} onClick={audio.details} className="gap-1 px-1 text-muted-foreground">
@@ -213,5 +240,31 @@ export function AudioButton({ compact = false, announceStatus = true }: {
         </Button>
       )}
     </div>
+  );
+}
+
+function ScreenButton({ wakeLock }: { wakeLock: Sharing["wakeLock"] }) {
+  const { supported, enabled, state, setEnabled } = wakeLock;
+  const held = state === "held";
+  const failed = state === "unavailable";
+  const description = !supported ? screenUnsupported
+    : failed ? screenUnavailable
+    : held ? "Keeping the screen on."
+    : enabled ? "Enabled for audio sharing." : "Off.";
+  return (
+    <Button
+      type="button" variant="ghost" size="icon-sm"
+      aria-label={screenLabel} aria-pressed={enabled} aria-description={description}
+      title={supported ? screenLabel + " · " + description : screenUnsupported}
+      disabled={!supported} onClick={() => setEnabled(!enabled)}
+      className={cn(
+        "text-muted-foreground disabled:pointer-events-auto",
+        enabled && "text-foreground",
+        held && "bg-amber-400/15 text-amber-400 hover:bg-amber-400/20 hover:text-amber-400",
+        failed && "text-amber-400",
+      )}
+    >
+      {failed ? <TriangleAlert /> : enabled ? <Sun className={held ? "fill-current" : undefined} /> : <SunDim />}
+    </Button>
   );
 }
