@@ -86,6 +86,7 @@ type Info struct {
 // markExited just before Done() fires; replay via Attach still works after
 // exit so late attachers can render the final output.
 type Session struct {
+	agentPID        int // immutable, received from a persistent worker over its private socket
 	projectID       int64
 	contextDir      string // immutable context directory passed to this agent
 	id              string

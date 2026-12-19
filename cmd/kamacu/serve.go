@@ -22,6 +22,7 @@ import (
 
 	"kamacu/internal/api"
 	"kamacu/internal/artifact"
+	"kamacu/internal/audio"
 	"kamacu/internal/codex"
 	"kamacu/internal/diagnostics"
 	"kamacu/internal/github"
@@ -309,7 +310,10 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 		return subcommands.ExitFailure
 	}
 	integrationManager, integrationErr := integration.Default()
+	audioService := audio.New(mgr, originPatterns)
+	defer audioService.Close()
 	mgr.SetAgentConfig(session.AgentConfig{
+		ALSAConfig:      audioService.ALSAConfig(),
 		CodexMCPEnvArgs: codex.FeedbackEnvironmentArgs,
 		PiMCPEnabled: func() (bool, error) {
 			if integrationManager == nil {
@@ -496,6 +500,7 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	// no worktrees exist for the global scope.
 	api.GlobalRoutes(mux, db, mgr, tmuxClient)
 	mux.Handle("GET /api/sessions/{id}/ws", ws.NewHandler(mgr, originPatterns, c.insecureAllowRemote, presenceTracker))
+	audioService.Register(mux)
 	restart := make(chan struct{})
 	updates := update.New(version, func(replacement update.Replacement) error {
 		if err := json.NewEncoder(c.supervisor).Encode(replacement); err != nil {

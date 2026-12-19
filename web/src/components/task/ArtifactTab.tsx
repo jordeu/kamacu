@@ -3,6 +3,7 @@ import { Maximize, Minimize } from "lucide-react";
 import type { Artifact } from "@/api/artifacts";
 import { followVisualViewport, isolateFullscreenPane } from "@/components/terminal/fullscreenViewport";
 import { Button } from "@/components/ui/button";
+import { AudioButton } from "@/audio/AudioSharing";
 
 // The displayed revision is intentionally independent of the polled revision.
 // Hidden tabs remain mounted; unopened tabs do not start a document or scripts.
@@ -58,6 +59,7 @@ export function ArtifactTab({ artifact, active }: { artifact: Artifact; active: 
               <Button variant="outline" size="sm" onClick={reload}>Reload</Button>
             </div>
           )}
+          {fullscreen && <AudioButton compact />}
           <Button
             type="button"
             variant="ghost"

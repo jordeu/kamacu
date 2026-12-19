@@ -346,6 +346,9 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 		// leaves the server's PWD in place. Some CLIs (including OpenCode)
 		// use PWD as their session directory. Keep both in sync.
 		cmd.Env = append(cmd.Env, "PWD="+dir)
+		if cfg.ALSAConfig != "" && os.Getenv("ALSA_CONFIG_PATH") == "" {
+			cmd.Env = append(cmd.Env, "ALSA_CONFIG_PATH="+cfg.ALSAConfig)
+		}
 		if opts.ProjectID > 0 && opts.TaskID > 0 && cfg.ProjectContext != nil {
 			path, err := cfg.ProjectContext(opts.TaskID, opts.AgentEngine)
 			if err != nil {
