@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Maximize, Minimize } from "lucide-react";
 import type { Artifact } from "@/api/artifacts";
-import { followVisualViewport, isolateFullscreenPane } from "@/components/terminal/fullscreenViewport";
+import { useFullscreenPane } from "@/components/terminal/fullscreenViewport";
 import { Button } from "@/components/ui/button";
 import { AudioButton } from "@/audio/AudioSharing";
 
@@ -10,20 +10,8 @@ import { AudioButton } from "@/audio/AudioSharing";
 export function ArtifactTab({ artifact, active }: { artifact: Artifact; active: boolean }) {
   const [revision, setRevision] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [fullscreen, setFullscreen] = useState(false);
-  const paneRef = useRef<HTMLDivElement>(null);
+  const { paneRef, fullscreen, setFullscreen } = useFullscreenPane(active);
   if (active && revision === null) setRevision(artifact.revision);
-  if (!active && fullscreen) setFullscreen(false);
-
-  useEffect(() => {
-    if (!fullscreen || !paneRef.current) return;
-    const detachViewport = followVisualViewport(paneRef.current);
-    const restoreBackground = isolateFullscreenPane(paneRef.current);
-    return () => {
-      detachViewport();
-      restoreBackground();
-    };
-  }, [fullscreen]);
 
   function reload() {
     setRevision(artifact.revision);

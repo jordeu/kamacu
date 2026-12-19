@@ -12,6 +12,16 @@
   overflow: hidden;
   background: var(--background);
 }
+.diff-review[aria-modal="true"] {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  height: 100dvh;
+  border: 0;
+  border-radius: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
 .diff-review,
 .diff-custom-menu,
 .mobile-file-picker,
@@ -863,6 +873,22 @@
   }
   .review-find {
     padding-inline: 6px;
+  }
+}
+@container review (max-width:430px) {
+  .review-toolbar {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    row-gap: 0;
+  }
+  .review-totals {
+    order: -1;
+    flex-basis: 100%;
+    justify-content: center;
+    margin-inline: 0;
+  }
+  .review-totals button.clear-file-filters {
+    min-height: 29px;
   }
 }
 @container review (max-width:395px) {

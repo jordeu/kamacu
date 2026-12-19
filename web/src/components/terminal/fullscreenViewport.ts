@@ -1,5 +1,27 @@
+import { useLayoutEffect, useRef, useState } from "react";
+
+// Task tabs can stay mounted while hidden. Release the rest of the app as
+// soon as the fullscreen tab becomes inactive or unmounts.
+export function useFullscreenPane(active = true) {
+  const paneRef = useRef<HTMLDivElement>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  if (!active && fullscreen) setFullscreen(false);
+
+  useLayoutEffect(() => {
+    if (!fullscreen || !paneRef.current) return;
+    const detachViewport = followVisualViewport(paneRef.current);
+    const restoreBackground = isolateFullscreenPane(paneRef.current);
+    return () => {
+      detachViewport();
+      restoreBackground();
+    };
+  }, [fullscreen]);
+
+  return { paneRef, fullscreen, setFullscreen };
+}
+
 // Keep navigation and screen readers out of the covered app without moving
-// the terminal DOM (moving/remounting it would interrupt the live session).
+// the pane DOM (which would interrupt live terminals and reset review state).
 // Newly opened portal menus remain available while the pane is fullscreen.
 export function isolateFullscreenPane(element: HTMLElement): () => void {
   const siblings: { element: HTMLElement; inert: boolean }[] = [];

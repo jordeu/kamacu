@@ -52,6 +52,19 @@ const path = require("node:path");
   const paths = () =>
     page.locator(".diff-section").evaluateAll((nodes) => nodes.map((n) => n.dataset.diffAnchor));
   const counts = () => page.locator(".diff-types button span").allTextContents();
+  const fullscreen = button("Full screen diff");
+  const exitFullscreen = button("Exit full screen");
+  const review = page.locator(".diff-review");
+  const assertFullscreen = async () => {
+    const dialog = page.getByRole("dialog", { name: "Diff", exact: true });
+    assert.deepEqual(await dialog.boundingBox(), { x: 0, y: 0, ...page.viewportSize() });
+    assert.ok(await page.locator('[role="tablist"]').evaluate((el) => !!el.closest("[inert]")));
+    await dialog.getByRole("button", { name: "Share microphone and audio" }).waitFor();
+    assert.ok(
+      await dialog.locator(".review-totals").evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      "File counts overlap the toolbar controls",
+    );
+  };
   const searchPaths = page.getByRole("searchbox", { name: "Filter paths" });
   const source = section("src/cache.ts");
   const src = file("src/cache.ts");
@@ -96,10 +109,34 @@ const path = require("node:path");
     await page.evaluate(() => document.fonts.ready);
     await shot("desktop");
     assert.deepEqual(await counts(), ["11", "3", "2", "1", "4"]);
+    const embedded = await review.boundingBox();
+    const tree = page.getByRole("navigation", { name: "Changed files" });
+    await tree.getByTitle("internal/cache.go").click();
+    await tree.locator('[title="internal/cache.go"][aria-current="true"]').waitFor();
+    await fullscreen.press("Enter");
+    await assertFullscreen();
+    assert.ok(
+      await section("internal/cache.go").evaluate((el) => Math.abs(el.offsetTop - el.parentElement.scrollTop) <= 1),
+      "Fullscreen lost the current file",
+    );
+    await shot("fullscreen");
     await group("Markdown").click();
     await button("Read offline.md as a document").click();
     await page.getByRole("dialog").getByText("Read your saved maps offline.").waitFor();
     await page.keyboard.press("Escape");
+    await exitFullscreen.waitFor();
+    await button("Find in patch").click();
+    await page.getByRole("textbox", { name: "Find in patch" }).press("Escape");
+    await button("Close search").waitFor({ state: "hidden" });
+    await exitFullscreen.waitFor();
+    await page.locator(".review-toolbar").click({ position: { x: 1, y: 1 } });
+    // Radix consumes Escape until the document trigger's tooltip finishes closing.
+    await page.locator('[role="tooltip"]').waitFor({ state: "detached" });
+    await page.keyboard.press("Escape");
+    await fullscreen.waitFor();
+    assert.deepEqual(await review.boundingBox(), embedded);
+    assert.ok(await page.locator('[role="tablist"]').evaluate((el) => !el.closest("[inert]")));
+    assert.deepEqual(await paths(), ["docs/offline.md"]);
     await group("Config").click();
     assert.equal((await paths()).length, 4);
     await searchPaths.fill("android");
@@ -298,6 +335,13 @@ const path = require("node:path");
     await button("Done").click();
     await page.setViewportSize({ width: 320, height: 720 });
     await shot("narrow");
+    await fullscreen.tap();
+    await assertFullscreen();
+    await button(/Review 1 draft/).waitFor();
+    await shot("narrow-fullscreen");
+    await exitFullscreen.tap();
+    await fullscreen.waitFor();
+    await button(/Review 1 draft/).waitFor();
     for (const selector of [".diff-tools", ".diff-types", ".diff-scroll"]) {
       assert.ok(
         await page.locator(selector).evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
