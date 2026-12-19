@@ -8,6 +8,8 @@ func (s *Service) LinkNotificationTasks(ctx context.Context, questionID string, 
 	if len(links) == 0 {
 		return nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -45,5 +47,11 @@ func (s *Service) LinkNotificationTasks(ctx context.Context, questionID string, 
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if changed {
+		s.signal()
+	}
+	return nil
 }

@@ -280,18 +280,20 @@ func TestScratchpadCompletionClosesSession(t *testing.T) {
 	}
 	svc := inbox.New(db, func(string) inbox.Session { return inbox.Session{Global: true, Live: true} })
 	defer svc.Close()
-	stopped := false
+	stopped := 0
 	mux := http.NewServeMux()
-	InboxRoutes(mux, svc, "token", func(string) { stopped = true })
+	InboxRoutes(mux, svc, "token", func(string) { stopped++ })
 	r, err := svc.Complete(context.Background(), inbox.Identity{SessionID: "scratch"}, inbox.Create{Key: "done", Abstract: "Done", Summary: "Done", Context: "Verified"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(inboxAnswer{Revision: r.Question.Revision, OptionID: "exit"})
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/inbox/"+r.Question.ID+"/answer", bytes.NewReader(raw)))
-	if w.Code != 200 || !stopped || len(r.Question.Options) != 1 {
-		t.Fatalf("scratchpad close: %d %s stopped=%v", w.Code, w.Body, stopped)
+	for range 2 {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/inbox/"+r.Question.ID+"/answer", bytes.NewReader(raw)))
+		if w.Code != 200 || stopped != 1 || len(r.Question.Options) != 1 {
+			t.Fatalf("scratchpad close: %d %s stopped=%v", w.Code, w.Body, stopped)
+		}
 	}
 }
 
@@ -361,6 +363,77 @@ func TestInboxTerminalDelivery(t *testing.T) {
 				t.Fatal("text reply stopped session")
 			}
 		})
+	}
+}
+
+func TestInboxMCPAndBrowserShareOneAnswer(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "inbox.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	svc := inbox.New(db, func(id string) inbox.Session {
+		return inbox.Session{Global: true, Live: id == "worker" || id == "director"}
+	})
+	defer svc.Close()
+	mux := http.NewServeMux()
+	delivered := make(chan inbox.Question, 2)
+	inboxRoutes(mux, svc, "token", func(q inbox.Question) error {
+		delivered <- q
+		return nil
+	})
+	item, err := svc.Create(t.Context(), inbox.Identity{SessionID: "worker"}, inbox.Create{
+		Key: "race", Abstract: "Choice", Summary: "Which?", Context: "Two choices", Question: "Which?",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(body, token string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "/api/inbox/"+item.Question.ID+"/answer", strings.NewReader(body))
+		r.Header.Set("X-Kamacu-Token", token)
+		mux.ServeHTTP(w, r)
+		return w
+	}
+	const browser = `{"revision":1,"answer":"Browser answer"}`
+	const agent = `{"revision":1,"answer":"Agent answer","mcp":{"task_id":0,"session_id":"director"}}`
+	if w := call(agent, ""); w.Code != http.StatusUnauthorized {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	for _, invalid := range []string{"worker", "unknown", ""} {
+		if w := call(strings.Replace(agent, "director", invalid, 1), "token"); w.Code != http.StatusForbidden {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	results := make(chan *httptest.ResponseRecorder, 2)
+	for _, body := range []string{browser, agent} {
+		go func() { results <- call(body, "token") }()
+	}
+	outcomes := map[string]int{}
+	for range 2 {
+		w := <-results
+		var result inbox.Result
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		outcomes[result.Outcome]++
+	}
+	if outcomes["accepted"] != 1 || outcomes["already_resolved"] != 1 || len(delivered) != 1 {
+		t.Fatal(outcomes, len(delivered))
+	}
+	q, err := svc.Get(t.Context(), item.Question.ID)
+	if err != nil || q.Answer != (<-delivered).Answer || q.SessionID != "worker" {
+		t.Fatal(q, err)
+	}
+	if q.Answer == "Agent answer" {
+		if q.AnswerSource != "mcp" || q.AnswerSessionID != "director" {
+			t.Fatal(q)
+		}
+	} else if q.AnswerSource != "inbox" || q.AnswerSessionID != "" {
+		t.Fatal(q)
 	}
 }
 

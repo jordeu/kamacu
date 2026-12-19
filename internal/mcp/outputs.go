@@ -25,7 +25,7 @@ func outputSchema(name string) fields {
 	project := shape(fields{"id": number, "name": text, "workspace_id": number, "agent_id": nullableID, "repo_path": text, "from_scratch": flag, "managed": flag, "pinned": flag})
 	session := shape(fields{"id": text, "status": text, "kind": text, "label": text, "orphaned": flag, "prompt_delivery": text})
 	artifact := shape(fields{"id": text, "task_id": number, "title": text, "revision": text})
-	message := shape(fields{"id": text, "task_id": number, "revision": number, "status": text, "summary": text, "options": records, "answer": text})
+	message := shape(fields{"id": text, "task_id": number, "revision": number, "status": text, "summary": text, "options": records, "answer": text, "answer_source": text, "answer_session_id": text})
 	ruleSet := shape(fields{"id": text, "revision": number, "rules": records})
 	switch name {
 	case "get_health":
@@ -72,6 +72,9 @@ func outputSchema(name string) fields {
 		return session
 	case "wait_for_session_change":
 		return shape(fields{"changed": flag}, "changed")
+	case "wait_for_inbox_change":
+		item := shape(fields{"id": text, "revision": number, "summary": text, "task_id": number, "task_title": text, "project_id": number, "project_name": text, "source_name": text}, "id", "revision", "summary", "task_id", "task_title", "project_id", "project_name")
+		return shape(fields{"changed": flag, "next_cursor": number, "items": array(item, 0)}, "changed", "next_cursor", "items")
 	case "get_session_output", "subscribe_session_output":
 		return shape(fields{"encoding": enum("utf-8", "base64"), "output": text, "bytes": number, "exited": flag, "truncated": flag, "clamped": flag}, "encoding", "output", "bytes")
 	case "send_session_message", "send_session_keys":

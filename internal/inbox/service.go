@@ -21,11 +21,12 @@ import (
 )
 
 var (
-	ErrInvalid  = errors.New("invalid feedback request")
-	ErrIdentity = errors.New("a live Kamacu task or Scratchpad agent session is required")
-	ErrNotFound = errors.New("question not found")
-	ErrOwner    = errors.New("question belongs to another session; explicitly reopen an unanswered question to take ownership")
-	ErrConflict = errors.New("question cannot be changed in its current state")
+	ErrInvalid    = errors.New("invalid feedback request")
+	ErrIdentity   = errors.New("a live Kamacu task or Scratchpad agent session is required")
+	ErrSelfAnswer = errors.New("an agent cannot answer its own Inbox message")
+	ErrNotFound   = errors.New("question not found")
+	ErrOwner      = errors.New("question belongs to another session; explicitly reopen an unanswered question to take ownership")
+	ErrConflict   = errors.New("question cannot be changed in its current state")
 )
 
 type Identity struct {
@@ -107,6 +108,7 @@ type Question struct {
 	Reason               string      `json:"reason"`
 	Answer               string      `json:"answer"`
 	AnswerSource         string      `json:"answer_source"`
+	AnswerSessionID      string      `json:"answer_session_id,omitempty"`
 	Revision             int64       `json:"revision"`
 	CreatedAt            int64       `json:"created_at"`
 	UpdatedAt            int64       `json:"updated_at"`
@@ -150,6 +152,7 @@ type Service struct {
 	lookup          Lookup
 	mu              sync.Mutex
 	changed         chan struct{}
+	lastChangeSeq   int64
 	now             func() time.Time
 	ctx             context.Context
 	cancel          context.CancelFunc
@@ -198,12 +201,12 @@ func (s *Service) valid(who Identity) error {
 	return nil
 }
 
-const selectQuestion = `SELECT q.id,COALESCE(q.task_id,0),COALESCE(t.project_id,0),COALESCE(t.title,'Scratchpad'),COALESCE(p.name,''),q.session_id,q.summary,q.context,q.explanation,q.question,q.options,q.status,q.reason,q.answer,q.answer_source,q.revision,q.created_at,q.updated_at,q.heartbeat_at,q.acknowledged_at,q.kind,q.abstract,q.origin,q.hidden,q.delivery_mode,q.delivery_status,q.evidence_revision,q.input_generation,q.completion_task_status,COALESCE(q.notification_id,0),q.source_name,q.source_url,q.execution_result,COALESCE((SELECT json_group_array(json_object('task_id',lt.id,'project_id',lt.project_id,'title',lt.title,'status',lt.status,'role',link.role,'source',link.source,'evidence',link.evidence)) FROM notification_task_links link JOIN tasks lt ON lt.id=link.task_id WHERE link.question_id=q.id),'[]'),COALESCE((SELECT r.id FROM notification_runs r WHERE r.attention_question_id=q.id),''),q.automation,q.snoozed_until,q.snooze_archive_reason,COALESCE((SELECT json_extract(d.decision,'$.reason') FROM inbox_agent_decisions d WHERE d.question_id=q.id AND d.question_revision=q.revision AND d.outcome='skip'),''),COALESCE(board.id,0),COALESCE(board.automation_board_key,'') FROM inbox_questions q LEFT JOIN tasks t ON t.id=q.task_id LEFT JOIN projects p ON p.id=t.project_id LEFT JOIN projects board ON board.id=(SELECT CASE WHEN min(b.project_id)=max(b.project_id) THEN min(b.project_id) END FROM automation_message_boards b WHERE b.question_id=q.id) `
+const selectQuestion = `SELECT q.id,COALESCE(q.task_id,0),COALESCE(t.project_id,0),COALESCE(t.title,'Scratchpad'),COALESCE(p.name,''),q.session_id,q.summary,q.context,q.explanation,q.question,q.options,q.status,q.reason,q.answer,q.answer_source,q.answer_session_id,q.revision,q.created_at,q.updated_at,q.heartbeat_at,q.acknowledged_at,q.kind,q.abstract,q.origin,q.hidden,q.delivery_mode,q.delivery_status,q.evidence_revision,q.input_generation,q.completion_task_status,COALESCE(q.notification_id,0),q.source_name,q.source_url,q.execution_result,COALESCE((SELECT json_group_array(json_object('task_id',lt.id,'project_id',lt.project_id,'title',lt.title,'status',lt.status,'role',link.role,'source',link.source,'evidence',link.evidence)) FROM notification_task_links link JOIN tasks lt ON lt.id=link.task_id WHERE link.question_id=q.id),'[]'),COALESCE((SELECT r.id FROM notification_runs r WHERE r.attention_question_id=q.id),''),q.automation,q.snoozed_until,q.snooze_archive_reason,COALESCE((SELECT json_extract(d.decision,'$.reason') FROM inbox_agent_decisions d WHERE d.question_id=q.id AND d.question_revision=q.revision AND d.outcome='skip'),''),COALESCE(board.id,0),COALESCE(board.automation_board_key,'') FROM inbox_questions q LEFT JOIN tasks t ON t.id=q.task_id LEFT JOIN projects p ON p.id=t.project_id LEFT JOIN projects board ON board.id=(SELECT CASE WHEN min(b.project_id)=max(b.project_id) THEN min(b.project_id) END FROM automation_message_boards b WHERE b.question_id=q.id) `
 
 func scan(row interface{ Scan(...any) error }) (Question, error) {
 	var q Question
 	var opts, links, automation string
-	err := row.Scan(&q.ID, &q.TaskID, &q.ProjectID, &q.TaskTitle, &q.ProjectName, &q.SessionID, &q.Summary, &q.Context, &q.Explanation, &q.Question, &opts, &q.Status, &q.Reason, &q.Answer, &q.AnswerSource, &q.Revision, &q.CreatedAt, &q.UpdatedAt, &q.HeartbeatAt, &q.AcknowledgedAt, &q.Kind, &q.Abstract, &q.Origin, &q.Hidden, &q.DeliveryMode, &q.DeliveryStatus, &q.EvidenceRevision, &q.InputGeneration, &q.CompletionTaskStatus, &q.NotificationID, &q.SourceName, &q.SourceURL, &q.ExecutionResult, &links, &q.AttentionSourceID, &automation, &q.SnoozedUntil, &q.SnoozeArchiveReason, &q.AssessmentReason, &q.AutomationProjectID, &q.AutomationBoardKey)
+	err := row.Scan(&q.ID, &q.TaskID, &q.ProjectID, &q.TaskTitle, &q.ProjectName, &q.SessionID, &q.Summary, &q.Context, &q.Explanation, &q.Question, &opts, &q.Status, &q.Reason, &q.Answer, &q.AnswerSource, &q.AnswerSessionID, &q.Revision, &q.CreatedAt, &q.UpdatedAt, &q.HeartbeatAt, &q.AcknowledgedAt, &q.Kind, &q.Abstract, &q.Origin, &q.Hidden, &q.DeliveryMode, &q.DeliveryStatus, &q.EvidenceRevision, &q.InputGeneration, &q.CompletionTaskStatus, &q.NotificationID, &q.SourceName, &q.SourceURL, &q.ExecutionResult, &links, &q.AttentionSourceID, &automation, &q.SnoozedUntil, &q.SnoozeArchiveReason, &q.AssessmentReason, &q.AutomationProjectID, &q.AutomationBoardKey)
 	if err == nil && automation != "{}" {
 		err = json.Unmarshal([]byte(automation), &q.Automation)
 	}
@@ -247,8 +250,16 @@ func (s *Service) transitionWith(ctx context.Context, before func(*sql.Tx) error
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, query, args...); err != nil {
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
 		return err
+	}
+	// A conditional transition must still own its revision at write time.
+	// Roll back any queued action or task move along with a lost race.
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrConflict
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO inbox_events(question_id,kind,session_id,created_at) VALUES(?,?,?,?)`, id, kind, session, s.now().UnixMilli()); err != nil {
 		return err
@@ -291,14 +302,33 @@ func (s *Service) reconcile(ctx context.Context) error {
 		}
 	}
 	if s.reviewSnooze == nil {
-		_, err = s.db.ExecContext(ctx, `UPDATE inbox_questions SET snoozed_until=NULL WHERE snoozed_until<=?`, s.now().UnixMilli())
+		result, err := s.db.ExecContext(ctx, `UPDATE inbox_questions SET snoozed_until=NULL WHERE snoozed_until<=?`, s.now().UnixMilli())
+		if err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n > 0 {
+			s.signal()
+		}
 	}
-	return err
+	return nil
 }
 func (s *Service) Reconcile(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.reconcile(ctx)
+	if err := s.reconcile(ctx); err != nil {
+		return err
+	}
+	// Notification rule changes and cascading deletes can bypass Service.
+	// Check once on the existing reconciliation tick for all waiters.
+	var seq int64
+	if err := s.db.QueryRowContext(ctx, `SELECT seq FROM inbox_change_clock`).Scan(&seq); err != nil {
+		return err
+	}
+	if seq != s.lastChangeSeq {
+		s.lastChangeSeq = seq
+		s.signal()
+	}
+	return nil
 }
 func (s *Service) watch(sid string) {
 	if s.watching[sid] {
@@ -495,6 +525,8 @@ type Response struct {
 	Revision int64  `json:"revision"`
 	Answer   string `json:"answer"`
 	OptionID string `json:"option_id"`
+	// MCP is the bridge's launch identity, separate from the question owner.
+	MCP *Identity `json:"-"`
 	// CheckCurrent verifies that a user reply still belongs to the displayed message.
 	CheckCurrent AnswerGuard `json:"-"`
 }
@@ -538,19 +570,39 @@ func (s *Service) answer(ctx context.Context, who *Identity, req Response, sourc
 	if q.Status != "pending" {
 		return Result{"already_resolved", q}, nil
 	}
+	if who != nil && (s.terminalManaged || q.Origin == "observer") {
+		// A monitored session cannot use legacy resolve_feedback to approve
+		// its own pending question, including one created before an upgrade.
+		return Result{}, ErrSelfAnswer
+	}
 	if q.SnoozedUntil != nil && who == nil {
 		return Result{"already_snoozed", q}, nil
 	}
 	if q.AnswerSource == "inbox_agent" && q.DeliveryStatus == "uncertain" {
 		return Result{}, fmt.Errorf("%w: automatic delivery is uncertain; inspect the terminal before sending new instructions", ErrConflict)
 	}
+	var answerSession string
 	if source != "inbox_agent" {
 		var publishing bool
-		if err := s.db.QueryRowContext(ctx, `SELECT publishing FROM inbox_questions WHERE id=?`, q.ID).Scan(&publishing); err != nil {
+		var creator string
+		if err := s.db.QueryRowContext(ctx, `SELECT publishing,created_session_id FROM inbox_questions WHERE id=?`, q.ID).Scan(&publishing, &creator); err != nil {
 			return Result{}, err
 		}
 		if publishing {
 			return Result{}, ErrConflict
+		}
+		if caller := req.MCP; caller != nil {
+			if caller.TaskID >= 0 {
+				if err := s.valid(*caller); err != nil {
+					return Result{}, err
+				}
+			} else if key, ok := strings.CutPrefix(caller.SessionID, "mcp:"); caller.TaskID != -1 || !ok || uuid.Validate(key) != nil {
+				return Result{}, ErrIdentity
+			}
+			if caller.SessionID == q.SessionID || caller.SessionID == creator {
+				return Result{}, ErrSelfAnswer
+			}
+			source, answerSession = "mcp", caller.SessionID
 		}
 	}
 	if q.Origin == "observer" && (q.Hidden || (q.DeliveryMode != "text" && q.DeliveryMode != "claude_question" && q.Kind != "completion")) {
@@ -653,7 +705,13 @@ func (s *Service) answer(ctx context.Context, who *Identity, req Response, sourc
 			return nil
 		}
 	}
-	err = s.transitionWith(ctx, before, id, "answered_"+source, q.SessionID, `UPDATE inbox_questions SET status='answered',answer=?,answer_source=?,updated_at=?,acknowledged_at=?,reason=? WHERE id=?`, answer, source, s.now().UnixMilli(), ack, reason, id)
+	eventSession := q.SessionID
+	if answerSession != "" {
+		eventSession = answerSession
+	}
+	err = s.transitionWith(ctx, before, id, "answered_"+source, eventSession,
+		`UPDATE inbox_questions SET status='answered',answer=?,answer_source=?,answer_session_id=?,updated_at=?,acknowledged_at=?,reason=?
+		WHERE id=? AND status='pending' AND revision=?`, answer, source, answerSession, s.now().UnixMilli(), ack, reason, id, revision)
 	if err != nil {
 		return Result{}, err
 	}

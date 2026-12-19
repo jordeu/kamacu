@@ -33,8 +33,8 @@ catalog to specific names. Unavailable names prevent startup.
 
   KAMACU_HOOK_BASE    Kamacu base URL (default http://127.0.0.1:7333)
   KAMACU_HOOK_TOKEN   Per-instance token for protected routes
-  KAMACU_TASK_ID      Task ID for legacy feedback
-  KAMACU_SESSION_ID   Session ID for legacy feedback
+  KAMACU_TASK_ID      Launching task ID for Inbox and legacy feedback
+  KAMACU_SESSION_ID   Launching session ID for Inbox and legacy feedback
   KAMACU_TELEGRAM_BOT_TOKEN  Optional bot token for initial Telegram setup
 `
 }
@@ -97,13 +97,25 @@ func serverInstructions(b *bridge) string {
 }
 
 func newServer(version string, b *bridge) *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{Name: "kamacu", Version: version}, &mcp.ServerOptions{
+	opts := &mcp.ServerOptions{
 		Instructions: serverInstructions(b),
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 		// Keep tools/list frames modest for line-oriented stdio clients.
 		PageSize: 48,
-	})
+	}
+	// A narrow --tools registration must not acquire another way to read
+	// the Inbox. Both the queue and the full message must be permitted.
+	_, list := b.selection["list_inbox"]
+	_, get := b.selection["get_inbox_message"]
+	if b.selection == nil || (list && get) {
+		opts.SubscribeHandler = subscribeInbox
+		opts.UnsubscribeHandler = func(context.Context, *mcp.UnsubscribeRequest) error { return nil }
+	}
+	server := mcp.NewServer(&mcp.Implementation{Name: "kamacu", Version: version}, opts)
 	registerTools(server, b)
+	if opts.SubscribeHandler != nil {
+		registerInboxResources(server, b)
+	}
 	return server
 }
 

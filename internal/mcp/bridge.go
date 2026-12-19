@@ -89,7 +89,9 @@ func (b *bridge) request(ctx context.Context, method, path string, body io.Reade
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("X-Kamacu-Token", b.token)
-	if strings.HasPrefix(path, "/api/agent-feedback/") {
+	route, _, _ := strings.Cut(path, "?")
+	monitor := route == "/api/inbox/pending/changes" || (strings.HasPrefix(route, "/api/inbox/") && req.URL.Query().Get("pending") == "1")
+	if strings.HasPrefix(path, "/api/agent-feedback/") || (monitor && b.sessionID != "") {
 		req.Header.Set("X-Kamacu-Task-ID", fmt.Sprint(b.taskID))
 		req.Header.Set("X-Kamacu-Session-ID", b.sessionID)
 	}
@@ -109,6 +111,14 @@ func (b *bridge) call(ctx context.Context, method, path string, body io.Reader) 
 		return nil, fmt.Errorf("kamacu bridge: %w", err)
 	}
 	defer resp.Body.Close()
+	data, err := b.readBody(resp, path)
+	if err != nil {
+		return nil, err
+	}
+	return textResult(string(data)), nil
+}
+
+func (b *bridge) readBody(resp *http.Response, path string) ([]byte, error) {
 	if err := b.checkStatus(resp); err != nil {
 		return nil, err
 	}
@@ -118,12 +128,12 @@ func (b *bridge) call(ctx context.Context, method, path string, body io.Reader) 
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, fmt.Errorf("kamacu %s %s: read body: %w", method, path, err)
+		return nil, fmt.Errorf("kamacu %s %s: read body: %w", resp.Request.Method, path, err)
 	}
 	if int64(len(data)) > limit {
 		return nil, fmt.Errorf("%w %d bytes. Narrow the request or use smaller pages where available", errResponseTooLarge, limit)
 	}
-	return textResult(string(data)), nil
+	return data, nil
 }
 
 func (b *bridge) checkStatus(resp *http.Response) error {
