@@ -28,6 +28,7 @@
       <a href="#reviews">PR reviews</a>
       <a href="#workflow">Kanban</a>
       <a href="#sessions">Sessions</a>
+      <a href="#assistant">Assistant</a>
     </nav>
     <a class="docs" href="https://github.com/jordeu/kamacu/tree/master/docs">Docs<svg aria-hidden="true"><use href="#out"/></svg></a>
     <a class="button github" href="https://github.com/jordeu/kamacu"><svg aria-hidden="true"><use href="#github"/></svg>GitHub</a>
@@ -227,6 +228,39 @@
         </article>
       </div>
       <p class="activity">Reviews piling up? Compare cycle time and time spent in each stage in <a class="example" href="assets/activity.png" data-title="Activity" data-alt="Weekly tasks and reviews with cycle time and time in progress and review.">Activity <svg aria-hidden="true"><use href="#expand"/></svg></a></p>
+    </section>
+
+    <section id="assistant" class="wrap chapter split" aria-labelledby="assistant-title">
+      <div class="copy">
+        <div class="eyebrow">Kamacu assistant · v1.22.0</div>
+        <h2 id="assistant-title">Tell Kamacu what to show you.</h2>
+        <p class="lead">Speak into your phone and watch a session open on your laptop. You can also talk to your agent directly in the browser.</p>
+        <h3>Start a voice call</h3>
+        <p>Click the robot at the bottom left of Kamacu and choose <strong>Start</strong>. Kamacu launches your chosen agent in voice mode. By default, Claude Code uses <code>/voice call</code> and Codex uses <code>/voice</code>.</p>
+        <a class="example" href="assets/assistant.png" data-title="Kamacu assistant" data-alt="The floating assistant controls show Start, Open terminal and the connected browser named Office laptop.">See the floating controls <svg aria-hidden="true"><use href="#expand"/></svg></a>
+        <h3>Choose a browser by name</h3>
+        <p>Name each browser in <a href="https://github.com/jordeu/kamacu/blob/master/docs/assistant.md#first-call">Assistant settings</a>. With Kamacu MCP enabled, the assistant can see and control the Kamacu view in each connected browser.</p>
+        <ul class="commands" aria-label="Example voice commands">
+          <li><a class="example" href="assets/agent.png" data-title="Offline maps session" data-alt="The running Codex session shows 12 passing tests and a question about downloading map tiles.">“Show my offline maps session.” <svg aria-hidden="true"><use href="#expand"/></svg></a></li>
+          <li><a class="example" href="assets/catch-up.png" data-title="Inbox Catch up" data-alt="Catch up opens the Wi-Fi question with suggested replies and the option to write a custom answer.">“Open Catch up on Office laptop.” <svg aria-hidden="true"><use href="#expand"/></svg></a></li>
+          <li><a class="example" href="assets/artifact-fullscreen.png" data-title="Full-screen artifact" data-alt="The storage estimate artifact fills the browser, comparing saved routes with and without map tiles.">“Show this artifact full screen.” <svg aria-hidden="true"><use href="#expand"/></svg></a></li>
+        </ul>
+      </div>
+      <div class="copy">
+        <div class="companion">
+          <a class="shot" href="assets/android-companion.png" data-title="Android voice call">
+            <img src="assets/android-companion.png" width="720" height="1600" loading="lazy" alt="Kamacu Companion with the microphone on, a large Tap to mute button and one Inbox message.">
+            <svg aria-hidden="true"><use href="#expand"/></svg>
+          </a>
+          <a class="shot" href="assets/android-companion-catch-up.png" data-title="Catch up on Android">
+            <img src="assets/android-companion-catch-up.png" width="720" height="1600" loading="lazy" alt="Catch up on Android with a 5 km search radius selected for Atlas Maps, ready to confirm.">
+            <svg aria-hidden="true"><use href="#expand"/></svg>
+          </a>
+        </div>
+        <h3>Android companion app</h3>
+        <p>Tap <strong>Connect</strong> to use your phone’s mic and speakers. The call continues with the screen locked. Press an earphone button to mute or unmute. You can also answer Inbox questions in <strong>Catch up</strong>, even without a call.</p>
+        <a class="guide" href="https://github.com/jordeu/kamacu/blob/master/docs/android-companion.md#install-a-release">Set up Kamacu Companion <svg aria-hidden="true"><use href="#out"/></svg></a>
+      </div>
     </section>
 
     <section id="install" aria-labelledby="install-title">

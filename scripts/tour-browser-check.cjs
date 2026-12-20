@@ -3,6 +3,7 @@
 // Set KAMACU_WEBSITE_DIR=website/assets instead for the high-resolution product tour.
 const { chromium } = require(process.env.KAMACU_PLAYWRIGHT_PACKAGE || "playwright");
 const assert = require("node:assert/strict");
+const { copyFile } = require("node:fs/promises");
 const path = require("node:path");
 const websiteDir = process.env.KAMACU_WEBSITE_DIR;
 const base = process.argv[2] || "http://localhost:4173";
@@ -548,7 +549,7 @@ async function run() {
       };
       await route.fulfill({ json: data[key] ?? (key.endsWith("pr-statuses") ? { statuses: [] } : []) });
     });
-    async function shot(name, locator = page) {
+    async function shot(name, locator = page, clip) {
       await page.waitForTimeout(300);
       assert.deepEqual(errors, []);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -566,6 +567,7 @@ async function run() {
       if (dir)
         await locator.screenshot({
           path: path.join(dir, name + ".png"),
+          clip,
           animations: "disabled",
           caret: "hide",
         });
@@ -577,6 +579,10 @@ async function run() {
       monitor.default_profile_id = 1;
       await require("./website-tour.cjs")({ page, base, shot, projects, tasks, question, ago });
       assert.deepEqual(errors, []);
+      // The static site ships on its own, so include the Android guide's captures.
+      for (const image of ["android-companion.png", "android-companion-catch-up.png"]) {
+        await copyFile(path.join(__dirname, "../docs/images", image), path.join(websiteDir, image));
+      }
       console.log("Website tour checks passed");
       return;
     }

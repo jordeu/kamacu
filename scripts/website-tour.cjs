@@ -97,6 +97,10 @@ module.exports = async function websiteTour({ page, base, shot, projects, tasks,
   };
   const messages = [{ ...question, summary: "Map tiles add 40 MB per trip." }, feedback];
   const responses = {
+    assistant: { agent: { id: 2, name: "Codex", engine: "codex" }, prompts: { 2: "/voice" } },
+    "tasks/104/isolation": { enabled: false },
+    "inbox/catch-up": messages,
+    "inbox/offline/history": { items: [], has_more: false },
     "projects/1/pull-requests": { state: "ok", stale: false, fetchedAt: ago(1), prs, reviewed: [] },
     "projects/1/pull-requests/89/review": { task: reviewTask, pr: review },
     "projects/1/pull-requests/89": review,
@@ -202,7 +206,7 @@ module.exports = async function websiteTour({ page, base, shot, projects, tasks,
   await shot("sessions", sessions);
   await page.setViewportSize({ width: 390, height: 844 });
   await shot("sessions-phone", sessions);
-  await button("Collapse active sessions").click();
+  await sessions.getByRole("button", { name: /^Active agent sessions:/, expanded: true }).click();
   await page.setViewportSize({ width: 390, height: 525 });
   await page
     .getByText(tasks[3].title, { exact: true })
@@ -215,10 +219,22 @@ module.exports = async function websiteTour({ page, base, shot, projects, tasks,
   await page.getByText("Review checklist").waitFor();
   await shot("review", content);
 
+  await page.evaluate(() => {
+    localStorage.setItem("kamacu.frontend", JSON.stringify({ name: "Office laptop", mode: "navigate" }));
+  });
+  await page.routeWebSocket("**/api/frontends/ws", (socket) => {
+    socket.send(JSON.stringify({ type: "ready" }));
+  });
   await open("/projects/1/tasks/104", 1264, 774);
   await page.locator(".xterm-screen").first().waitFor();
   await button("New bash session").waitFor();
   await shot("agent", content);
+  await button("Kamacu assistant").click();
+  await page.getByRole("dialog", { name: "Assistant controls" }).getByText("Connected").waitFor();
+  await page.mouse.move(0, 0);
+  // Keep the floating menu and its robot button legible on a phone.
+  await shot("assistant", page, { x: 0, y: page.viewportSize().height - 246, width: 336, height: 246 });
+  await page.keyboard.press("Escape");
   await tab("Bash 1");
   await page.mouse.move(0, 0);
   await shot("bash", content);
@@ -237,8 +253,17 @@ module.exports = async function websiteTour({ page, base, shot, projects, tasks,
   await tab("Storage estimate");
   await page.frameLocator('iframe[title="Storage estimate"]').getByText("204 MB").waitFor();
   await shot("artifact", content);
+  await button("Full screen artifact").click();
+  await page.mouse.move(0, 0);
+  await shot("artifact-fullscreen");
+  await button("Exit full screen").click();
 
   await tab("Agent");
+  await button("Catch up").click();
+  await button("Use Wi-Fi only").waitFor();
+  await page.mouse.move(0, 0);
+  await shot("catch-up");
+  await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1480, height: 944 });
   await button("Expand inbox sidebar").click();
   await page.getByText(feedback.question, { exact: true }).waitFor();
