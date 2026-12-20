@@ -2,7 +2,7 @@
     <string name="catch_up">Catch up</string>
     <string name="catch_up_count">Catch up (%1$d)</string>
     <string name="inbox_alerts">Inbox notifications</string>
-    <string name="inbox_help">Get alerts while the app is open or a call is active. Alerts are silent during a call.</string>
+    <string name="inbox_help">Get alerts while the app is open or a call is active. During a call, the phone vibrates and you hear a short chime, even when locked.</string>
     <string name="checking_inbox">Checking for messages…</string>
     <string name="inbox_access">Access denied. Check your server settings.</string>
     <string name="enable_inbox">Allow notifications for Inbox alerts</string>

@@ -84,7 +84,7 @@ class AudioService : Service() {
             }
         renewed = SystemClock.elapsedRealtime()
         link.start()
-        InboxAlerts.call(this, true)
+        InboxAlerts.call(this, link.frames)
         main.postDelayed(heartbeat, AudioConnection.HEARTBEAT_MS)
     }
 
@@ -131,7 +131,7 @@ class AudioService : Service() {
         phone = null
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
-        InboxAlerts.call(this, false)
+        InboxAlerts.call(this, null)
         state.value = CallState(failure = failure)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

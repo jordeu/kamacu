@@ -21,6 +21,8 @@ class AudioFrames(private val send: (ByteArray) -> Unit) {
         private set
     private var playing = false
     private val speakers = ArrayBlockingQueue<ByteString>(5)
+    private var nextAlertAt = 0L
+    @Volatile private var chime: InboxChime? = null
 
     inner class Capture {
         fun submit(frame: ByteArray) = lock.withLock {
@@ -50,6 +52,7 @@ class AudioFrames(private val send: (ByteArray) -> Unit) {
         closed = true
         capture = null
         playing = false
+        chime = null
         speakers.clear()
         recording.signalAll()
     }
@@ -62,5 +65,23 @@ class AudioFrames(private val send: (ByteArray) -> Unit) {
         }
     }
 
-    fun nextPlayback(): ByteArray? = speakers.poll()?.toByteArray()
+    // Signal the first arrival immediately. Both the chime and vibration
+    // share this per-call limit. Nothing queues up to play later.
+    fun startInboxChime(now: Long): Boolean = lock.withLock {
+        if (closed || chime != null || now < nextAlertAt) return false
+        chime = InboxChime()
+        nextAlertAt = now + 3_000
+        true
+    }
+
+    // Only the speaker thread advances the chime. Mix after dequeue so it
+    // starts on the next 20 ms frame, including between replies and on mute.
+    fun nextPlayback(): ByteArray? {
+        val reply = speakers.poll()?.toByteArray()
+        val current = chime ?: return reply
+        val frame = reply ?: ByteArray(FRAME_BYTES)
+        current.mixInto(frame)
+        if (current.finished) chime = null
+        return frame
+    }
 }
