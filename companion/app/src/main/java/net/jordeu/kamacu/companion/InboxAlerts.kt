@@ -5,6 +5,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.CombinedVibration
+import android.os.SystemClock
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.VibratorManager
 import androidx.activity.ComponentActivity
 import androidx.core.app.NotificationCompat
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -28,7 +33,7 @@ object InboxAlerts {
     private val scope = CoroutineScope(Dispatchers.Main.immediate)
     private var watch: Job? = null
     private var screens = 0
-    private var inCall = false
+    private var callAudio: AudioFrames? = null
     private val count = MutableLiveData<Int?>()
     val pending: LiveData<Int?> = count
 
@@ -46,8 +51,8 @@ object InboxAlerts {
         })
     }
 
-    fun call(context: Context, active: Boolean) {
-        inCall = active
+    fun call(context: Context, frames: AudioFrames?) {
+        callAudio = frames
         sync(context)
     }
 
@@ -62,7 +67,7 @@ object InboxAlerts {
         val settings = Settings(app)
         val enabled = settings.inboxAlerts && settings.address.isNotEmpty() && canNotify(app)
         val manager = app.getSystemService(NotificationManager::class.java)
-        val needed = enabled && (screens > 0 || inCall)
+        val needed = enabled && (screens > 0 || callAudio != null)
         if (!needed || restart) {
             watch?.cancel()
             watch = null
@@ -83,6 +88,7 @@ object InboxAlerts {
         var retry = 2_000L
         val alerted = mutableSetOf<String>()
         while (currentCoroutineContext().isActive && canNotify(app)) {
+            val started = SystemClock.elapsedRealtime()
             val page = try {
                 api.pending(cursor)
             } catch (e: CancellationException) {
@@ -109,6 +115,7 @@ object InboxAlerts {
             // One notification can cover several arrivals. Keep it until the
             // last is handled, even if another device answers the newest first.
             if (arrivals.isNotEmpty()) {
+                if (callAudio?.startInboxChime(SystemClock.elapsedRealtime()) == true) vibrate(app)
                 if (alerted.isNotEmpty() && manager.activeNotifications.none { it.id == ALERT }) {
                     alerted.clear() // The previous alert was opened or swiped away.
                 }
@@ -116,10 +123,24 @@ object InboxAlerts {
                 notify(app, manager)
             }
             if (alerted.retainAll(pending) && alerted.isEmpty()) manager.cancel(ALERT)
-            // Avoid a tight loop if a proxy answers a long poll immediately.
-            if (cursor == page.cursor) delay(1_000)
+            // Throttle a proxy that answers immediately, but renew a normal
+            // long poll without leaving a gap after it times out.
+            if (cursor == page.cursor) delay(1_000 - (SystemClock.elapsedRealtime() - started))
             cursor = page.cursor
             retry = 2_000L
+        }
+    }
+
+    private fun vibrate(app: Context) {
+        // Notification usage allows background delivery with the screen off
+        // and leaves vibration intensity and interruption policy to Android.
+        val attributes = VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_NOTIFICATION).build()
+        val pulse = VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE)
+        try {
+            app.getSystemService(VibratorManager::class.java)
+                .vibrate(CombinedVibration.createParallel(pulse), attributes)
+        } catch (_: RuntimeException) {
+            // Unavailable haptics must not interrupt the call or Inbox watch.
         }
     }
 
@@ -135,7 +156,7 @@ object InboxAlerts {
             .setContentTitle(app.getString(R.string.new_message))
             .setContentText(app.getString(R.string.open_inbox))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setSilent(inCall)
+            .setSilent(callAudio != null) // The call already supplies both cues.
             .setContentIntent(open)
             .addAction(R.drawable.ic_inbox, app.getString(R.string.catch_up), open)
             .setAutoCancel(true)

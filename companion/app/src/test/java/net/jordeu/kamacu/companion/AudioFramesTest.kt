@@ -3,8 +3,11 @@ package net.jordeu.kamacu.companion
 import okio.ByteString.Companion.toByteString
 import org.junit.Assert.*
 import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 class AudioFramesTest {
     private val sent = mutableListOf<ByteArray>()
@@ -55,6 +58,57 @@ class AudioFramesTest {
         frames.receive(ByteArray(12).toByteString())
         for (n in 4..8) assertArrayEquals(samples(n), frames.nextPlayback())
         assertNull(frames.nextPlayback())
+    }
+
+    @Test fun inboxChimePlaysImmediatelyBetweenRepliesAndOnlyOncePerBurst() {
+        frames.route(Routes(), muted = true)
+        assertTrue(frames.startInboxChime(0))
+        val notes = mutableListOf<Int>()
+        repeat(12) {
+            val frame = frames.nextPlayback()!!
+            assertEquals(FRAME_BYTES, frame.size)
+            val pcm = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            while (pcm.hasRemaining()) notes.add(pcm.get().toInt())
+            assertFalse(frames.startInboxChime(it * 20L))
+        }
+        assertEquals(0, notes.first())
+        assertEquals(0, notes.last())
+        for (note in notes.chunked(notes.size / 2)) {
+            assertTrue(note.min() < -4_000 && note.max() > 4_000)
+            assertTrue(note.maxOf { abs(it) } < 6_000)
+        }
+        assertFalse(frames.startInboxChime(2_999))
+        assertNull(frames.nextPlayback())
+        assertTrue(frames.startInboxChime(3_000))
+        assertNotNull(frames.nextPlayback())
+        frames.close()
+        assertNull(frames.nextPlayback())
+        assertFalse(frames.startInboxChime(10_000))
+        assertNull(frames.capture)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun inboxChimeMixesOverQueuedSpeechWithoutOverflowOrDelayingReplies() {
+        frames.route(both, muted = false)
+        val reply = ByteBuffer.allocate(FRAME_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(FRAME_BYTES / 4) { reply.putShort(Short.MAX_VALUE).putShort(Short.MIN_VALUE) }
+        val fullScale = reply.array().toByteString()
+        frames.receive(fullScale)
+        assertTrue(frames.startInboxChime(500))
+        frames.capture!!.submit(samples(7))
+        repeat(12) {
+            frames.receive(if (it == 11) samples(42).toByteString() else fullScale)
+            val frame = frames.nextPlayback()!!
+            assertFalse(frame.contentEquals(reply.array()))
+            val pcm = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+            while (pcm.hasRemaining()) {
+                assertTrue(pcm.get() > 20_000)
+                assertTrue(pcm.get() < -20_000)
+            }
+        }
+        assertArrayEquals(samples(42), frames.nextPlayback())
+        assertNull(frames.nextPlayback())
+        assertArrayEquals(samples(7), sent.single())
     }
 
     @Test fun waitingRecorderResumesForLiveMicAndExitsOnDisconnect() {

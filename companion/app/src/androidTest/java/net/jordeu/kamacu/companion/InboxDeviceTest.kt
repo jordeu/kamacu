@@ -171,6 +171,34 @@ class InboxDeviceTest {
         }
     }
 
+    @Test fun backgroundCallChimesOnlyForNewIdsAndCoalescesRapidArrivals() {
+        val frames = AudioFrames { fail("Inbox audio must stay on the phone") }
+        settings.inboxAlerts = true
+        instrumentation.runOnMainSync { InboxAlerts.call(context, frames) }
+        try {
+            await("quiet baseline") { InboxAlerts.pending.value == 2 }
+            updates.offer(snapshot(2, listOf("b", "a")))
+            updates.offer(snapshot(3, listOf("a")))
+            await("reordered and reduced queue") { InboxAlerts.pending.value == 1 }
+            assertNull(frames.nextPlayback())
+
+            updates.offer(snapshot(4, listOf("a", "c", "d")))
+            await("one alert for two messages") { notification(InboxAlerts.ALERT) != null }
+            assertTrue(frames.nextPlayback()!!.any { it != 0.toByte() })
+            repeat(11) { assertNotNull(frames.nextPlayback()) }
+            assertNull(frames.nextPlayback())
+            updates.offer(snapshot(5, listOf("a", "c", "d", "e")))
+            await("another arrival in the same burst") { InboxAlerts.pending.value == 4 }
+            instrumentation.waitForIdleSync()
+            assertNull(frames.nextPlayback())
+            assertNotNull(notification(InboxAlerts.ALERT))
+        } finally {
+            instrumentation.runOnMainSync { InboxAlerts.call(context, null) }
+            frames.close()
+        }
+        assertNull(InboxAlerts.pending.value)
+    }
+
     @Test fun skipAndRotationKeepDraftAndPassStableUntilExplicitConfirmation() {
         ActivityScenario.launch(CatchUpActivity::class.java).use { screen ->
             screen.at("a")
