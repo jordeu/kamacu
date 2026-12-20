@@ -22,7 +22,9 @@ async function check(page, width) {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   await checkAccessibility(page);
 
-  for (const link of await page.locator("nav a").all()) {
+  const nav = page.getByRole("navigation", { name: "Main" });
+  assert.equal(await nav.getByRole("link", { name: "Assistant" }).getAttribute("href"), "#assistant");
+  for (const link of await nav.getByRole("link").all()) {
     await link.click();
     const anchor = await link.getAttribute("href");
     await page.locator(anchor).waitFor();
@@ -57,8 +59,8 @@ async function check(page, width) {
     assert.ok(await preview.getAttribute("alt"));
     assert.ok((await dialog.locator("span").textContent()).endsWith(await link.getAttribute("data-title")));
   };
-  // Text links have no inline image. Check their alt text and keyboard focus.
-  for (const link of await page.locator("a.example").all()) {
+  // Check alt text and keyboard focus for text links and both Android screenshots.
+  for (const link of await page.locator("a.example, #assistant .shot").all()) {
     await link.press("Enter");
     await matches(link);
     await page.keyboard.press("Escape");
@@ -94,7 +96,7 @@ async function run() {
     page.on("response", (response) => {
       if (response.status() >= 400) errors.push(response.url());
     });
-    for (const width of [1440, 390, 320]) await check(page, width);
+    for (const width of [1440, 900, 390, 320]) await check(page, width);
     assert.deepEqual(errors, []);
     console.log("Website interaction checks passed");
   } finally {

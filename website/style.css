@@ -155,7 +155,7 @@ summary[aria-disabled=true] { cursor: default }
 }
 /* Show just the two messages here. The viewer opens the full terminal alongside them. */
 .inbox-shot img { width: calc(100% * 1480 / 384); margin-left: calc(100% * -1096 / 384) }
-.example {
+.example, .guide {
   display: inline-flex;
   align-items: center;
   gap: 9px;
@@ -168,8 +168,8 @@ summary[aria-disabled=true] { cursor: default }
   font-weight: 550;
   margin-top: 12px;
 }
-.example svg { width: 16px; height: 16px }
-.example:hover { color: #ffd2ad; text-decoration: underline; text-underline-offset: 4px }
+.example svg, .guide svg { width: 16px; height: 16px; flex: none }
+.example:hover, .guide:hover { color: #ffd2ad; text-decoration: underline; text-underline-offset: 4px }
 #reviews { grid-template-columns: 56% 39%; gap: 5% }
 #reviews .copy { grid-column: 2; grid-row: 1 }
 .split h3 span { color: var(--muted); font-size: 16px; font-weight: 450; margin-left: 6px; letter-spacing: -.01em }
@@ -218,6 +218,14 @@ summary[aria-disabled=true] { cursor: default }
 .states { grid-template-columns: repeat(3, 1fr) }
 .activity { text-align: center; margin-top: 42px }
 .activity .example { vertical-align: baseline; margin: 0; font-size: inherit }
+#assistant code { color: #fff; font-size: .9em; white-space: nowrap }
+#assistant p a { text-decoration: underline; text-underline-offset: 3px }
+.commands { list-style: none; padding: 0; margin: 12px 0 0 }
+.commands .example { margin: 0; min-height: 40px }
+.companion { display: grid; grid-template-columns: repeat(2, 1fr); align-items: start; gap: 6%; max-width: 420px; margin-inline: auto }
+.companion .shot { border-radius: 20px; box-shadow: 0 0 0 1px #ffffff25, 0 0 90px #ff915014 }
+.companion .shot + .shot { margin-top: 30% }
+.companion .shot svg { bottom: -10px; right: -6px }
 #install {
   border-top: 1px solid var(--line);
   padding: 90px 0 140px;
@@ -250,8 +258,13 @@ dialog:has([aria-pressed=true]) img { width: max(1440px, 150vw); max-width: none
 .viewport:focus-visible { outline-offset: -3px }
 html:has(dialog[open]) { overflow: hidden }
 
-@media (max-width: 1000px) {
+@media (max-width: 1100px) {
   header, nav { gap: 19px }
+}
+@media (max-width: 1000px) {
+  header, nav { font-size: 14px; gap: 14px }
+  .brand { font-size: 22px }
+  .github { min-height: 36px; padding: 0 11px; font-size: 14px }
   .hero { padding: 55px 16px 84px }
   .hero::before { height: 590px }
   .hero p { max-width: 570px; font-size: 17px }
@@ -266,15 +279,12 @@ html:has(dialog[open]) { overflow: hidden }
   .demo-content { min-height: 190px }
 }
 @media (max-width: 880px) {
-  header, nav { font-size: 14px; gap: 14px }
-  .brand { font-size: 22px }
-  .github { min-height: 36px; padding: 0 11px; font-size: 14px }
+  header { height: auto; grid-template-columns: 1fr auto auto; padding-top: 16px; row-gap: 8px }
+  nav { grid-row: 2; grid-column: 1 / -1; justify-content: space-between; gap: 0; font-size: 15px }
+  nav a { min-height: 40px }
   .chapter { padding-block: 68px }
 }
 @media (max-width: 760px) {
-  header { height: auto; grid-template-columns: 1fr auto auto; padding-top: 16px; row-gap: 8px }
-  nav { grid-row: 2; grid-column: 1 / -1; justify-content: space-between; gap: 0; font-size: clamp(12px, 3.5vw, 15px) }
-  nav a { min-height: 40px }
   .hero { padding: 30px 12px 95px }
   h1 { font-size: clamp(30px, 8.5vw, 58px); line-height: 1.1 }
   .hero p, .intro p, #install p, .lead { font-size: 16px; margin-top: 18px; max-width: 480px }
@@ -314,6 +324,11 @@ html:has(dialog[open]) { overflow: hidden }
   dialog span { order: -1; width: 100%; padding-left: 0; text-align: center }
   .shot svg { opacity: 1; width: 32px; height: 32px; padding: 6px; bottom: 8px; right: 8px }
   footer .brand { font-size: 18px; gap: 0 }
+}
+@media (max-width: 510px) {
+  nav { display: grid; grid-template-columns: repeat(3, 1fr); font-size: 14px }
+  nav a { justify-content: center }
+  .hero::before { height: 575px }
 }
 @media (max-width: 370px) {
   .button:not(.github) { padding: 0 10px; font-size: 14px }
