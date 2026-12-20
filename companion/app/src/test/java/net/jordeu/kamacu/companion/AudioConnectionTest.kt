@@ -13,6 +13,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
+import java.net.InetAddress
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -115,6 +116,9 @@ class AudioConnectionTest {
 
     @Test fun untrustedCertificatesStopBeforeSendingRequests() {
         useHttps(trusted = false)
+        // MockWebServer binds the first localhost address. On dual-stack hosts,
+        // a refused connection to the other address can mask the TLS failure.
+        client = client.newBuilder().dns { listOf(InetAddress.getByName(it)) }.build()
         link.start()
         assertEquals(Failure.CERTIFICATE, errors.next())
         assertEquals(0, backend.requestCount)
