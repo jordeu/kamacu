@@ -825,6 +825,24 @@ func (h *projectHandlers) delete(w http.ResponseWriter, r *http.Request) {
 		defer release()
 	}
 
+	// Managed deletion can remove linked worktrees before the database
+	// transaction sees the disk foreign key. Block before any mutation,
+	// including forced removal, and serialize against new VM reservations.
+	if h.mgr != nil {
+		project := h.mgr.VMProjectLock(id)
+		project.Lock()
+		defer project.Unlock()
+	}
+	var disk bool
+	if err := h.db.QueryRowContext(r.Context(), "SELECT EXISTS(SELECT 1 FROM task_machines m JOIN tasks t ON t.id=m.task_id WHERE m.project_id=? OR t.project_id=?)", id, id).Scan(&disk); err != nil {
+		writeError(w, 500, "could not check project VM storage")
+		return
+	}
+	if disk {
+		writeError(w, 409, "review and discard this project’s task VM disks before deleting the project")
+		return
+	}
+
 	// Load the marker + repo root. The marker is the SINGLE source of truth for
 	// "Kamacu owns this dir" — never derive it from the path (data-loss hazard).
 	var managed int

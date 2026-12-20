@@ -6,12 +6,16 @@ Open **Settings** in the project sidebar. Type a keyword into **Find a setting**
 
 ![Workspace settings with task defaults and Inbox delivery side by side](images/settings.png)
 
+## Task isolation
+
+Open **Settings → Isolation** to try [one SmolVM per Git task](isolation.md) on Linux x86-64. Isolation is off by default. Choose a global default, then override it by workspace or project. Set file rules, available tools and connections per project. Bash can run offline. Isolated agents use a separate model API connection and skip automatic terminal monitoring.
+
 ## Which model do I need?
 
 | Job | Where to choose it | When you need it |
 | --- | --- | --- |
 | Write code in a worktree | **Agents → Coding agents** and the **New task** dialog | Choose an installed CLI. An explicit task model is optional. |
-| Recognize questions and completions | **Agents → Terminal monitoring** | Required to start a task or Scratchpad agent. The model receives terminal text. |
+| Recognize questions and completions | **Agents → Terminal monitoring** | Required for host task and Scratchpad agents. The model receives terminal text. |
 | Triage GitHub events | **Agents → Notifications** | Optional. Choose a processing model before processing collected events. |
 | Respond to eligible messages | **Agents → Inbox automation** | Optional. Automatic replies also need enabled rules. |
 

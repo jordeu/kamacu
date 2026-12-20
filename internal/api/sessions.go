@@ -16,10 +16,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"kamacu/internal/isolation"
 	"kamacu/internal/pi"
 	"kamacu/internal/recent"
 	"kamacu/internal/session"
@@ -49,9 +51,15 @@ func RecoverSessions(db *sql.DB, mgr *session.Manager) error {
 		default:
 			ok = meta.Info.Kind == session.KindBash
 		}
+		if ok && err == nil && meta.Info.IsolationID != "" {
+			err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM task_machines WHERE task_id=? AND machine_id=? AND initialized=1)", meta.Info.TaskID, meta.Info.IsolationID).Scan(&ok)
+		}
 		return ok, err
 	}
 	return mgr.RecoverWorkers(valid, func(meta session.WorkerMeta, s *session.Session) {
+		if meta.Info.IsolationID != "" {
+			return
+		}
 		// serve could have died after exec and before saving the launch ID.
 		// Restore that ID without rerunning the launch or its first prompt.
 		if !meta.Info.Assistant && meta.Info.Status == session.StatusRunning {
@@ -129,6 +137,7 @@ func SessionRoutes(mux *http.ServeMux, mgr *session.Manager, db *sql.DB, tmuxCli
 	if len(contexts) > 0 {
 		queueContext = contexts[0]
 	}
+	s.isolationRoutes(mux, queueContext)
 	registerPendingRoutes(mux, s, queueContext)
 	mux.HandleFunc("GET /api/assistant", s.getAssistant)
 	mux.HandleFunc("PUT /api/assistant", s.saveAssistant)
@@ -153,10 +162,12 @@ func SessionRoutes(mux *http.ServeMux, mgr *session.Manager, db *sql.DB, tmuxCli
 }
 
 type sessionHandlers struct {
-	mgr        *session.Manager
-	db         *sql.DB
-	globRoot   string      // ~/.claude/projects; tests inject a temp dir for resume validation
-	tmuxClient tmux.Client // socket/config for the TMUX-05 has-session reconcile probe
+	vm            *isolation.Manager
+	settingsGuard sync.RWMutex
+	mgr           *session.Manager
+	db            *sql.DB
+	globRoot      string      // ~/.claude/projects; tests inject a temp dir for resume validation
+	tmuxClient    tmux.Client // socket/config for the TMUX-05 has-session reconcile probe
 }
 
 // list handles GET /api/sessions — newest first, JSON [] when empty.
@@ -556,7 +567,23 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 	if kind == session.KindAgent && req.TaskID <= 0 && req.Scope == "" {
 		return nil, &sessionCreateError{http.StatusConflict, "task has no worktree"}
 	}
-	if kind == session.KindAgent {
+	if req.ctx == nil {
+		req.ctx = context.Background()
+	}
+	// Host agents share conversation discovery. Preparing a private VM
+	// must not stall agent launches for unrelated tasks.
+	isolated := false
+	if req.TaskID > 0 && h.vm != nil {
+		plan, err := isolation.Resolve(req.ctx, h.db, req.TaskID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, &sessionCreateError{http.StatusNotFound, "task not found"}
+			}
+			return nil, &sessionCreateError{http.StatusConflict, "could not resolve isolation settings. Check the project and any shared reference"}
+		}
+		isolated = plan.Enabled
+	}
+	if kind == session.KindAgent && !isolated {
 		unlockLaunch := h.mgr.LockAgentLaunch()
 		defer unlockLaunch()
 	}
@@ -608,6 +635,17 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 			return nil, &sessionCreateError{http.StatusConflict, "task has no worktree"} // D-30 server side
 		}
 		opts.Cwd, opts.TaskID = path.String, req.TaskID
+		if h.vm != nil {
+			// Always take the task lock first. A writer must never wait
+			// on a reader that is itself waiting for this task lock.
+			if !isolated {
+				h.settingsGuard.RLock()
+				defer h.settingsGuard.RUnlock()
+			}
+			if problem := h.checkIsolation(req, opts, isolated, agentEngine, adoptedRoot.Valid); problem != nil {
+				return nil, problem
+			}
+		}
 		if opts.ProjectFolder {
 			if fi, err := os.Stat(opts.Cwd); err != nil || !fi.IsDir() {
 				return nil, &sessionCreateError{http.StatusConflict, "project folder is missing: " + opts.Cwd}
@@ -732,6 +770,9 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 		if strings.TrimSpace(*req.firstPrompt) == "" || strings.ContainsRune(*req.firstPrompt, '\x1b') {
 			return nil, &sessionCreateError{http.StatusBadRequest, "task description must be nonblank and contain no terminal escapes"}
 		}
+	}
+	if isolated {
+		return h.spawnIsolated(req, opts, agentEngine)
 	}
 	if req.Resume {
 		conversation := csid.String
@@ -1066,18 +1107,7 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 			return nil, &sessionCreateError{http.StatusInternalServerError, "could not save Pi session identity"}
 		}
 	}
-	// Starting or resuming a board task begins work. The conditional UPDATE
-	// preserves concurrent manual moves and leaves PR/global sessions alone.
-	if kind == session.KindAgent && req.TaskID != 0 {
-		if _, err := h.db.Exec(`UPDATE tasks SET status = 'in_progress', snoozed_until = NULL, snoozed_from = NULL,
-			position = (SELECT COALESCE(MIN(position), 2.0) - 1.0 FROM tasks AS target
-				WHERE target.project_id = tasks.project_id AND target.status = 'in_progress' AND target.source = 'manual'),
-			in_progress_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-			WHERE id = ? AND status = 'todo' AND source = 'manual'`, req.TaskID); err != nil {
-			slog.Error("moving started task to in progress", "task", req.TaskID, "error", err)
-		}
-	}
+	h.markStarted(kind, req.TaskID)
 	if opts.CaptureID {
 		captureConversation(h.db, h.mgr, sess, opts.Cwd)
 	}
@@ -2023,6 +2053,21 @@ func (h *sessionHandlers) subscribeSessionOutput(w http.ResponseWriter, r *http.
 			// Client/bridge closed the request — the cancellation path that
 			// makes SC3 testable (defer Detach runs on this return).
 			return
+		}
+	}
+}
+
+func (h *sessionHandlers) markStarted(kind session.Kind, taskID int64) {
+	// Starting or resuming a board task begins work. The conditional UPDATE
+	// preserves concurrent manual moves and leaves PR/global sessions alone.
+	if kind == session.KindAgent && taskID != 0 {
+		if _, err := h.db.Exec(`UPDATE tasks SET status = 'in_progress', snoozed_until = NULL, snoozed_from = NULL,
+			position = (SELECT COALESCE(MIN(position), 2.0) - 1.0 FROM tasks AS target
+				WHERE target.project_id = tasks.project_id AND target.status = 'in_progress' AND target.source = 'manual'),
+			in_progress_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			WHERE id = ? AND status = 'todo' AND source = 'manual'`, taskID); err != nil {
+			slog.Error("moving started task to in progress", "task", taskID, "error", err)
 		}
 	}
 }

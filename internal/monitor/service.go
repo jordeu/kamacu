@@ -149,7 +149,7 @@ func (s *Service) tick(ctx context.Context) {
 	}
 	s.mu.Unlock()
 	for _, info := range infos {
-		if info.Kind != session.KindAgent || info.Assistant || info.Status != session.StatusRunning {
+		if info.Kind != session.KindAgent || info.Assistant || info.IsolationID != "" || info.Status != session.StatusRunning {
 			continue
 		}
 		sess, ok := s.Sessions.Get(info.ID)

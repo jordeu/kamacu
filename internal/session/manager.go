@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"kamacu/internal/isolation"
 	"kamacu/internal/pi"
 	"kamacu/internal/tmux"
 )
@@ -61,6 +62,7 @@ func stripKamacuEnv(env []string) []string {
 type Manager struct {
 	workers       *workerPool // enabled once by kamacu serve, before accepting requests
 	agentLaunch   sync.Mutex
+	vmProjects    sync.Map // project id → *sync.RWMutex
 	taskLifecycle sync.Map // task id → *sync.Mutex, shared by spawn and Inbox completion
 
 	agentReady    func(int64) error
@@ -86,6 +88,9 @@ func NewManager() *Manager {
 
 // SpawnOpts configures a new session.
 type SpawnOpts struct {
+	// VM is prepared by the host isolation manager, never decoded from a
+	// client request. Its command already includes the guest user and argv.
+	VM *isolation.Launch
 	// Recovery ties a worker to the original task generation and records
 	// which engine-specific conversation discovery must resume at startup.
 	TaskCreatedAt   string
@@ -185,7 +190,7 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 	}
 	// The assistant is an interactive client of Kamacu. It doesn't publish
 	// task observations or send the conversation to the monitoring model.
-	if opts.Kind == KindAgent && opts.AssistantID == "" && ready != nil {
+	if opts.Kind == KindAgent && opts.AssistantID == "" && opts.VM == nil && ready != nil {
 		if err := ready(opts.TaskID); err != nil {
 			return nil, err
 		}
@@ -227,7 +232,13 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 	var cmd *exec.Cmd
 	var claudeSessionID, contextDir string
 	var tc *tmux.Client // non-nil only on the tmux spawn branch
-	if kind == KindAgent {
+	if opts.VM != nil {
+		if opts.TaskID <= 0 || opts.Global || opts.ProjectFolder || opts.AssistantID != "" || opts.TmuxName != "" ||
+			opts.VM.Cmd == nil || uuid.Validate(opts.VM.Machine) != nil || len(opts.ExtraArgs) != 0 {
+			return nil, errors.New("invalid isolated task launch")
+		}
+		cmd = opts.VM.Cmd
+	} else if kind == KindAgent {
 		m.mu.Lock()
 		cfg := m.agentCfg
 		m.mu.Unlock()
@@ -460,7 +471,7 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 	}
 
 	// Task identity is supplied for all agent engines, including custom ones.
-	if kind == KindAgent {
+	if kind == KindAgent && opts.VM == nil {
 		cmd.Env = append(cmd.Env, "KAMACU_TASK_ID="+strconv.FormatInt(opts.TaskID, 10), "KAMACU_SESSION_ID="+id)
 	}
 
@@ -503,9 +514,12 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 		ContextDir: contextDir, Cwd: dir, Seq: seq, Ordinal: ordinal,
 		ClaudeSessionID: claudeSessionID, PiSessionID: opts.PiSessionID, CaptureID: opts.CaptureID,
 	}
+	if opts.VM != nil {
+		meta.Info.IsolationID = opts.VM.Machine
+	}
 	if m.workers != nil && opts.TmuxName == "" {
 		return m.spawnWorker(workerLaunch{
-			Version: workerService, Meta: meta, Path: cmd.Path,
+			Version: workerService, Meta: meta, Path: cmd.Path, Dir: cmd.Dir,
 			Args: cmd.Args, Env: cmd.Env, ExtraArgs: opts.ExtraArgs,
 		})
 	}
@@ -706,6 +720,14 @@ func (m *Manager) SetAgentReady(ready func(int64) error) {
 	m.mu.Lock()
 	m.agentReady = ready
 	m.mu.Unlock()
+}
+
+// VMProjectLock coordinates a project's deletion with its first machine
+// reservations. Different tasks may prepare concurrently, and no global
+// agent-launch lock is taken while booting a VM.
+func (m *Manager) VMProjectLock(id int64) *sync.RWMutex {
+	value, _ := m.vmProjects.LoadOrStore(id, &sync.RWMutex{})
+	return value.(*sync.RWMutex)
 }
 
 // LockTaskLifecycle serializes task agent creation with guarded task completion.

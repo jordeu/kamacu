@@ -190,6 +190,14 @@ func cleanupSessionCount(ctx context.Context, db *sql.DB, mgr *session.Manager, 
 	return count, nil
 }
 
+const savedVMReason = "review the task’s VM changes and discard its disk before removing the worktree"
+
+func hasTaskVM(ctx context.Context, db *sql.DB, task int64) (bool, error) {
+	var saved bool
+	err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM task_machines WHERE task_id=?)", task).Scan(&saved)
+	return saved, err
+}
+
 // CleanupWorktreeGated applies the final ownership, session and dirty checks
 // for both user-requested and background removal. A blocked gate returns a
 // reason without removing the worktree or clearing its task's pointer.
@@ -218,12 +226,15 @@ func CleanupWorktreeGated(
 		return false, "worktree belongs to another task", nil
 	}
 	if taskID > 0 {
-		var adopted, current bool
-		if err := db.QueryRowContext(ctx, "SELECT adopted_root IS NOT NULL, worktree_path IS ? FROM tasks WHERE id=?", path, taskID).Scan(&adopted, &current); err != nil {
+		var adopted, current, savedVM bool
+		if err := db.QueryRowContext(ctx, "SELECT adopted_root IS NOT NULL, worktree_path IS ?, EXISTS(SELECT 1 FROM task_machines WHERE task_id=tasks.id) FROM tasks WHERE id=?", path, taskID).Scan(&adopted, &current, &savedVM); err != nil {
 			return false, "", err
 		}
 		if adopted {
 			return false, adoptedReason, nil
+		}
+		if savedVM {
+			return false, savedVMReason, nil
 		}
 		if !current {
 			return false, "task worktree changed", nil

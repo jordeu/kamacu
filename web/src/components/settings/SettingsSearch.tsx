@@ -5,6 +5,12 @@ import { Input } from "@/components/ui/input";
 // Index destinations and synonyms only. Never search stored tokens or drafts.
 const destinations = [
   {
+    title: "Task isolation",
+    section: "isolation",
+    target: "isolation-heading",
+    keywords: "smolvm virtual machine linux kvm files folders read write credentials secrets security bash sandbox",
+  },
+  {
     title: "Worktree base directory",
     section: "workspace",
     target: "setting-worktree_base",

@@ -136,6 +136,17 @@ func (m *Manager) spawnWorker(launch workerLaunch) (*Session, error) {
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Env = stripKamacuEnv(os.Environ())
+	if launch.Meta.Info.IsolationID != "" {
+		cmd.Dir = launch.Dir
+		cmd.Env = append([]string(nil), launch.Env...)
+		if p.systemd {
+			for _, name := range []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
+				if value := os.Getenv(name); value != "" {
+					cmd.Env = append(cmd.Env, name+"="+value)
+				}
+			}
+		}
+	}
 	cmd.Stdin = file
 	if err := cmd.Start(); err != nil {
 		conn.Close()
