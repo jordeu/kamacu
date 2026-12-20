@@ -329,6 +329,9 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 			if err != nil || !enabled {
 				return "", err
 			}
+			if id == 0 {
+				return folders.PrepareAssistant(ctx, db)
+			}
 			return folders.PrepareTask(ctx, db, id)
 		},
 		// Optional MCP tools run on the server host. hookBaseURL
@@ -400,6 +403,7 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 			slog.Warn("hide viewed inbox messages", "error", err)
 		}
 	})
+	api.FrontendRoutes(mux, db, mgr, hookToken, originPatterns)
 	monitorMetrics := &monitor.Metrics{}
 	classifier := monitor.Backend{Metrics: monitorMetrics, Transcripts: transcripts}
 	api.MonitorRoutes(mux, db, classifier, monitorMetrics)
@@ -618,7 +622,7 @@ func inboxSessionLookup(mgr *session.Manager) inbox.Lookup {
 		}
 		info := sess.Info()
 		obs := sess.Observation()
-		return inbox.Session{Revision: obs.Revision, Input: obs.Input, TaskID: info.TaskID, Global: info.Global, Live: info.Kind == session.KindAgent && info.Status == session.StatusRunning && !info.StopRequested, Done: sess.Done()}
+		return inbox.Session{Revision: obs.Revision, Input: obs.Input, TaskID: info.TaskID, Global: info.Global, Assistant: info.Assistant, Live: info.Kind == session.KindAgent && info.Status == session.StatusRunning && !info.StopRequested, Done: sess.Done()}
 	}
 }
 

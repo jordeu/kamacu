@@ -23,9 +23,22 @@ func outputSchema(name string) fields {
 	}
 	task := shape(fields{"id": number, "project_id": number, "title": text, "status": text, "agent_id": nullableID, "model": text, "project_folder": nullableText, "worktree_path": nullableText, "worktree_error": nullableText, "context_summary": record, "context_error": text})
 	project := shape(fields{"id": number, "name": text, "workspace_id": number, "agent_id": nullableID, "repo_path": text, "from_scratch": flag, "managed": flag, "pinned": flag})
-	session := shape(fields{"id": text, "status": text, "kind": text, "label": text, "orphaned": flag, "prompt_delivery": text})
+	session := shape(fields{
+		"id": text, "status": text, "kind": text, "label": text, "engine": text, "taskId": number,
+		"global": flag, "assistant": flag, "assistantId": text, "orphaned": flag, "prompt_delivery": text,
+	})
 	artifact := shape(fields{"id": text, "task_id": number, "title": text, "revision": text})
 	message := shape(fields{"id": text, "task_id": number, "revision": number, "status": text, "summary": text, "options": records, "answer": text, "answer_source": text, "answer_session_id": text})
+	control := shape(fields{
+		"ref": text, "role": text, "label": text, "disabled": flag, "state": text, "options": array(text, 0),
+	}, "ref", "role", "label")
+	frontend := shape(fields{
+		"client_id": text, "name": text, "mode": text, "view": text, "route": text,
+		"workspace_id": number, "project_id": number, "task_id": number, "session_id": text,
+		"message_id": text, "artifact_id": text, "revision": text, "tab": text, "section": text,
+		"visible": flag, "focused": flag, "audio": text, "fullscreen": flag, "catch_up": flag,
+		"assistant_open": flag, "dialog_open": flag, "controls": array(control, 0), "next_offset": number,
+	}, "client_id", "name", "route")
 	ruleSet := shape(fields{"id": text, "revision": number, "rules": records})
 	switch name {
 	case "get_health":
@@ -93,6 +106,10 @@ func outputSchema(name string) fields {
 		return shape(fields{"bytes_written": number}, "bytes_written")
 	case "get_user_activity":
 		return shape(fields{"active": flag, "away_for_seconds": number, "clients": records})
+	case "list_frontends":
+		return list(frontend)
+	case "get_frontend", "control_frontend":
+		return frontend
 	case "get_setup_status":
 		return shape(fields{"needed": flag})
 	case "list_recent_sessions":
@@ -174,6 +191,13 @@ func outputSchema(name string) fields {
 		return fields{"type": "object", "additionalProperties": shape(fields{"value": text, "default": text})}
 	case "set_setting":
 		return shape(fields{"value": text, "default": text})
+	case "get_assistant", "update_assistant":
+		return shape(fields{"agent": record, "prompts": record, "command_available": flag}, "agent", "prompts")
+	case "get_assistant_context", "update_assistant_context":
+		return shape(fields{
+			"items": records, "revision": text, "use_defaults": flag, "instructions": text,
+			"selected": array(text, 0), "unavailable": array(text, 0),
+		}, "items", "revision", "use_defaults", "selected", "instructions")
 	case "get_global", "update_global":
 		return shape(fields{"root_path": text, "agent_id": number, "live": record, "agent": record})
 	case "manage_integration":

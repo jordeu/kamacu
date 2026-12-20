@@ -59,6 +59,8 @@ func RoutesWithProjectContext(mux *http.ServeMux, db *sql.DB, wt *worktree.Servi
 	mux.HandleFunc("GET /api/projects/{id}/issues/{number}", t.getIssue)
 	mux.HandleFunc("POST /api/projects/{id}/issues/{number}/import", t.importIssue)
 	mux.HandleFunc("GET /api/projects/{id}/context", t.listContext)
+	mux.HandleFunc("GET /api/assistant/context", t.assistantContext)
+	mux.HandleFunc("PUT /api/assistant/context", t.assistantContext)
 	mux.HandleFunc("GET /api/context/sources", t.contextLibrary)
 	mux.HandleFunc("GET /api/context/skill", t.contextLibrary)
 	mux.HandleFunc("GET /api/context/policy", t.contextLibrary)

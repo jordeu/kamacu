@@ -183,6 +183,7 @@ export function WorktreeRow({ row }: WorktreeRowProps) {
                   <Button
                     variant="ghost"
                     size="icon-sm"
+                    data-local-only=""
                     aria-label={copyState === "copied" ? "Command copied" : "Copy command"}
                     onClick={() => void copyHint()}
                   >

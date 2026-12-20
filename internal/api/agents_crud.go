@@ -369,6 +369,14 @@ func (h *agentCRUDHandlers) delete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "reassign the Scratchpad agent first")
 		return
 	}
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM assistant_settings WHERE selected = 1 AND agent_id = ?`, id).Scan(&n); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if n > 0 {
+		writeError(w, http.StatusConflict, "choose another Kamacu assistant agent first")
+		return
+	}
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM task_agents WHERE agent_id = ?`, id).Scan(&n); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

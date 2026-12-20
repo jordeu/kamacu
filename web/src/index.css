@@ -158,6 +158,12 @@
     min-height: 2.75rem;
   }
 
+  /* Seven actions share the bar with the expandable count while audio
+     is live. Keep the 44px height and reserve room for the count at 320px. */
+  [data-slot="sessions-bar"]:has([data-slot="audio-controls"] [aria-pressed="true"]) :is(button[data-size], a[data-size]) {
+    min-width: clamp(2.25rem, (100vw - 3.75rem) / 7, 2.75rem);
+  }
+
   /* 16px prevents iOS from zooming the viewport when a field receives focus. */
   input, textarea, select {
     font-size: 1rem;

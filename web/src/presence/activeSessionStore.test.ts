@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getActiveSession, setActiveSession, setTerminalViewObscured } from "./activeSessionStore";
+import { getActiveSession, setActiveSession, setAssistantSession, setTerminalViewObscured } from "./activeSessionStore";
 
 describe("activeSessionStore", () => {
   it("stops reporting a covered terminal and restores the current selection on close", () => {
@@ -18,4 +18,21 @@ describe("activeSessionStore", () => {
     setActiveSession(null);
     expect(getActiveSession()).toBeNull();
   });
+});
+
+
+it("restores the underlying selection after minimizing the assistant", () => {
+  setActiveSession("shell");
+  setAssistantSession(null);
+  expect(getActiveSession()).toBeNull();
+  setAssistantSession("assistant");
+  expect(getActiveSession()).toBe("assistant");
+  setTerminalViewObscured(true);
+  setActiveSession("agent");
+  expect(getActiveSession()).toBeNull();
+  setTerminalViewObscured(false);
+  expect(getActiveSession()).toBe("assistant");
+  setAssistantSession(undefined);
+  expect(getActiveSession()).toBe("agent");
+  setActiveSession(null);
 });

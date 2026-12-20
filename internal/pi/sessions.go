@@ -57,6 +57,33 @@ func CreateSessionDir(root string, taskID int64, id string) (string, error) {
 	return dir, nil
 }
 
+// AssistantArgs reuses one private Pi directory and UUID across launches.
+// Pi only writes its transcript after a turn, so an empty directory can be
+// reopened with the reserved ID. Never replace an unreadable transcript.
+func AssistantArgs(root, id, cwd string) ([]string, error) {
+	if root == "" || uuid.Validate(id) != nil {
+		return nil, errors.New("invalid Pi assistant identity")
+	}
+	dir := filepath.Join(root, "assistant", id)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	if real, err := filepath.EvalSymlinks(dir); err != nil || real != dir {
+		return nil, errors.New("Pi assistant directory is unavailable")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return []string{"--session-dir", dir, "--session-id", id}, nil
+	}
+	if _, err := resumeInDir(dir, id, cwd, ""); err != nil {
+		return nil, err
+	}
+	return []string{"--session-dir", dir, "--session", id}, nil
+}
+
 // ResumeFile returns the exact transcript Pi wrote for this launch. For
 // imported conversations the server recorded the original native file. Never
 // fall back to another profile or the most recent session in a directory.
@@ -68,6 +95,10 @@ func ResumeFile(root string, taskID int64, id, cwd, imported string) (string, er
 	if imported != "" {
 		dir = filepath.Dir(imported)
 	}
+	return resumeInDir(dir, id, cwd, imported)
+}
+
+func resumeInDir(dir, id, cwd, imported string) (string, error) {
 	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil || realDir != dir {
 		return "", errors.New("Pi session directory is unavailable")

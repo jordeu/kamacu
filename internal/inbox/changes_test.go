@@ -241,3 +241,23 @@ func TestInboxMonitorSkipsCreatorAndCurrentOwnerAfterReopen(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistantCanRelayAnswersButCannotOwnScratchpadQuestions(t *testing.T) {
+	s, who := fixture(t)
+	lookup := s.lookup
+	s.lookup = func(id string) Session {
+		if id == "assistant" {
+			return Session{Assistant: true, Live: true}
+		}
+		return lookup(id)
+	}
+	q := create(t, s, who, "assistant")
+	caller := Identity{0, "assistant"}
+	if !errors.Is(s.valid(caller), ErrIdentity) {
+		t.Fatal("assistant treated as Scratchpad owner")
+	}
+	res, err := s.AnswerUser(t.Context(), Response{ID: q.ID, Revision: q.Revision, Answer: "Yes", MCP: &caller})
+	if err != nil || res.Question.AnswerSource != "mcp" || res.Question.AnswerSessionID != caller.SessionID {
+		t.Fatal(res, err)
+	}
+}

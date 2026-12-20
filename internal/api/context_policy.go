@@ -118,6 +118,19 @@ func contextBody(w http.ResponseWriter, r *http.Request, value any) bool {
 	return true
 }
 
+func (h *taskHandlers) assistantContext(w http.ResponseWriter, r *http.Request) {
+	var edit *projectcontext.AssistantEdit
+	if r.Method == http.MethodPut {
+		edit = &projectcontext.AssistantEdit{}
+		if !contextBody(w, r, edit) {
+			return
+		}
+	}
+	h.withContext(w, r, func(tx *sql.Tx) (any, error) {
+		return h.folders.ConfigureAssistant(r.Context(), tx, edit)
+	})
+}
+
 func (h *taskHandlers) editContextPolicy(w http.ResponseWriter, r *http.Request) {
 	var edit projectcontext.PolicyEdit
 	if !contextBody(w, r, &edit) {

@@ -31,9 +31,9 @@ interface Callbacks {
   failed: (message: string) => void;
 }
 
-// Return a stop function immediately, including while permission is pending.
+// Return controls immediately, including while permission is pending.
 // A late permission grant must never resurrect a stopped connection.
-export function startAudio(includeExisting: boolean, callbacks: Callbacks): () => void {
+export function startAudio(includeExisting: boolean, callbacks: Callbacks) {
   let stopped = false;
   let ctx: AudioContext | undefined;
   let stream: MediaStream | undefined;
@@ -42,6 +42,15 @@ export function startAudio(includeExisting: boolean, callbacks: Callbacks): () =
   let timer: number | undefined;
   let capture = false;
   let playback = false;
+  let muted = false;
+
+  function setMuted(value: boolean) {
+    if (stopped) return;
+    muted = value;
+    stream?.getAudioTracks().forEach((track) => { track.enabled = !muted; });
+    // Drop partial capture frames as well. Playback and heartbeats continue.
+    node?.port.postMessage({ capture: capture && !muted, playback });
+  }
 
   function stop() {
     if (stopped) return;
@@ -74,6 +83,7 @@ export function startAudio(includeExisting: boolean, callbacks: Callbacks): () =
       return;
     }
     const mic = stream.getAudioTracks()[0];
+    mic.enabled = !muted;
     mic.onended = () => fail("Microphone access ended. Audio sharing stopped.");
     await audio.audioWorklet.addModule(processorURL);
     if (stopped) return;
@@ -114,7 +124,7 @@ export function startAudio(includeExisting: boolean, callbacks: Callbacks): () =
           const { listening = [], playing = [], warning } = message;
           capture = listening.length > 0;
           playback = playing.length > 0;
-          processor.port.postMessage({ capture, playback });
+          processor.port.postMessage({ capture: capture && !muted, playback });
           callbacks.routes({ listening, playing, warning });
         }
       } catch {
@@ -122,12 +132,12 @@ export function startAudio(includeExisting: boolean, callbacks: Callbacks): () =
       }
     };
     processor.port.onmessage = ({ data }) => {
-      if (!stopped && capture && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 3 * frameBytes) {
+      if (!stopped && !muted && capture && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 3 * frameBytes) {
         ws.send(data);
       }
     };
   }
 
   void connect().catch((error) => fail(failure(error)));
-  return stop;
+  return { stop, setMuted };
 }

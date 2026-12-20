@@ -1,3 +1,4 @@
+import { useFrontendInbox } from "@/frontends/targets";
 import { replyExample } from "@/api/automations";
 import { RuleShortcut } from "@/components/automations/RuleEditor";
 import { SnoozeMessage } from "./SnoozeMessage";
@@ -34,6 +35,7 @@ function CatchUpPass({ items, onClose }: { items: FeedbackQuestion[]; onClose: (
   const [index, setIndex] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const q = pass[index];
+  useFrontendInbox("catch_up", q?.id);
   function advance() { setIndex(current => current === index ? current + 1 : current); }
   return <>
     <CatchUpHeader onClose={onClose} progress={q ? `${index + 1} / ${pass.length}` : "Pass complete"} />
@@ -98,7 +100,7 @@ function CatchUpMessage({ initial, draft, onDraft, onClose, onPrevious, onAdvanc
             {!!q.explanation?.trim() && <details className="mt-5 border-t border-border pt-3"><summary className="cursor-pointer text-xs text-muted-foreground">Read full context</summary><div className={`mt-4 ${contextProse}`}><InboxText text={catchUpSourceText(q)} paragraphs /></div></details>}
             <Button variant="outline" size="sm" className="mt-5" onClick={() => history.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>How we got here ↓</Button>
           </section>
-          <section className={`${contextCard} space-y-4`} aria-label="Your response">
+          <section className={`${contextCard} space-y-4`} aria-label="Your response" data-local-only="">
             <RuleShortcut kind="reply" example={replyExample(q, answer, custom ? undefined : choices.find(o=>o.id===optionID)?.label)} />
             <AutomaticReply
               question={q}
@@ -148,7 +150,7 @@ function CatchUpMessage({ initial, draft, onDraft, onClose, onPrevious, onAdvanc
     <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-card/60 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-7">
       <Button variant="ghost" size="sm" disabled={!onPrevious || action.isPending} onClick={onPrevious}><ChevronLeft className="size-4" />Previous</Button>
       {pending && <span className="hidden text-xs text-muted-foreground lg:inline">Skip leaves this message pending.</span>}
-      <div className="flex gap-2"><Button variant="outline" size="sm" disabled={action.isPending} onClick={onAdvance}>Skip for now →</Button><Button size="sm" disabled={uncertainAutomatic || blocked || answerTooLong || (!answer.trim() && !optionID)} onClick={() => void submit("answer")}>{action.isPending ? "Sending…" : custom ? "Send reply & next" : optionID ? "Confirm & next" : "Choose a response"}</Button></div>
+      <div className="flex gap-2"><Button variant="outline" size="sm" disabled={action.isPending} onClick={onAdvance}>Skip for now →</Button><Button data-local-only="" size="sm" disabled={uncertainAutomatic || blocked || answerTooLong || (!answer.trim() && !optionID)} onClick={() => void submit("answer")}>{action.isPending ? "Sending…" : custom ? "Send reply & next" : optionID ? "Confirm & next" : "Choose a response"}</Button></div>
     </footer>
   </>;
 }

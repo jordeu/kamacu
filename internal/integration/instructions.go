@@ -15,7 +15,8 @@ const blockEnd = "<!-- /kamacu:project-context -->"
 const instructionBlock = "\n" + blockStart + `
 When starting or resuming a task, check the environment variable KAMACU_PROJECT_CONTEXT.
 If it names an existing directory, read the selected files in memory/ in order: global.md, workspace.md,
-then project.md. More specific guidance takes precedence. For legacy project folders
+then project.md. Read memory/assistant.md last if present. More specific guidance takes precedence.
+For legacy project folders
 read instructions.md when present. Inspect the
 names and descriptions in skills/*/SKILL.md. Whenever a skill matches the task, read
 its current SKILL.md. Follow directory symlinks to find supporting files alongside

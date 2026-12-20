@@ -35,6 +35,13 @@ func RecoverSessions(db *sql.DB, mgr *session.Manager) error {
 		var ok bool
 		var err error
 		switch {
+		case meta.Info.Assistant:
+			if meta.Info.Kind != session.KindAgent || meta.Info.TaskID != 0 || meta.Info.Global ||
+				uuid.Validate(meta.Info.AssistantID) != nil || filepath.Base(meta.Cwd) != meta.Info.AssistantID {
+				return false, nil
+			}
+			err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM assistant_conversations WHERE id=? AND engine=?)",
+				meta.Info.AssistantID, meta.Info.Engine).Scan(&ok)
 		case meta.Info.Global:
 			err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM global_task WHERE id=1 AND root_path=?)", meta.Cwd).Scan(&ok)
 		case meta.Info.TaskID > 0:
@@ -47,7 +54,7 @@ func RecoverSessions(db *sql.DB, mgr *session.Manager) error {
 	return mgr.RecoverWorkers(valid, func(meta session.WorkerMeta, s *session.Session) {
 		// serve could have died after exec and before saving the launch ID.
 		// Restore that ID without rerunning the launch or its first prompt.
-		if meta.Info.Status == session.StatusRunning {
+		if !meta.Info.Assistant && meta.Info.Status == session.StatusRunning {
 			if err := persistLaunchID(db, s, meta.PiSessionID); err != nil {
 				slog.Warn("recovering conversation ID", "session", meta.Info.ID, "error", err)
 			}
@@ -86,13 +93,17 @@ func captureConversation(db *sql.DB, mgr *session.Manager, sess *session.Session
 	switch info.Engine {
 	case "opencode":
 		target := taskPersistTarget(info.TaskID)
-		if info.Global {
+		if info.Assistant {
+			target = opencodePersistTarget{owner: "assistant", persist: assistantCapture(info.AssistantID, info.Engine)}
+		} else if info.Global {
 			target = globalPersistTarget()
 		}
 		go captureOpencodeSessionAsync(db, mgr, sess, target, cwd)
 	case "codex":
 		target := codexTaskPersistTarget(info.TaskID)
-		if info.Global {
+		if info.Assistant {
+			target = codexPersistTarget{owner: "assistant", persist: assistantCapture(info.AssistantID, info.Engine)}
+		} else if info.Global {
 			target = codexGlobalPersistTarget()
 		}
 		if id := sess.CodexSessionID(); id != "" {
@@ -119,6 +130,8 @@ func SessionRoutes(mux *http.ServeMux, mgr *session.Manager, db *sql.DB, tmuxCli
 		queueContext = contexts[0]
 	}
 	registerPendingRoutes(mux, s, queueContext)
+	mux.HandleFunc("GET /api/assistant", s.getAssistant)
+	mux.HandleFunc("PUT /api/assistant", s.saveAssistant)
 	mux.HandleFunc("GET /api/sessions", s.list)
 	mux.HandleFunc("GET /api/sessions/events", s.events)
 	mux.HandleFunc("POST /api/sessions", s.create)
@@ -158,7 +171,9 @@ type sessionHandlers struct {
 // synthesized Scratchpad/Global labels instead (GINT-02).
 func (h *sessionHandlers) list(w http.ResponseWriter, r *http.Request) {
 	var infos []session.Info
-	if r.URL.Query().Get("scope") == "global" {
+	if r.URL.Query().Get("scope") == "assistant" {
+		infos = h.mgr.ListAssistant()
+	} else if r.URL.Query().Get("scope") == "global" {
 		// GLOBAL branch (Phase 15): exactly the engine's global sessions,
 		// then the scoped reconcile — the reconcileTmux survivor/lazy-GC
 		// logic with the WHERE clause on the 00018 scope discriminator
@@ -429,13 +444,15 @@ func (h *sessionHandlers) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	var description string
+	var prompt string
 	if req.SendDescription {
 		if req.Kind != "agent" || req.TaskID <= 0 || req.Resume {
 			writeError(w, http.StatusBadRequest, "send_description requires a fresh task agent")
 			return
 		}
-		req.firstPrompt = &description
+		req.firstPrompt = &prompt
+	} else if req.Scope == "assistant" && !req.TerminalOnly {
+		req.firstPrompt = &prompt
 	}
 	req.ctx = r.Context()
 	sess, err := h.createSession(req)
@@ -443,9 +460,18 @@ func (h *sessionHandlers) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err.status, err.message)
 		return
 	}
-	if req.SendDescription {
-		body, submit := wrapInputForWrite(description)
-		delivery := sess.SendFirstPrompt(r.Context(), []byte(body), []byte(submit))
+	if prompt != "" {
+		body, submit := wrapInputForWrite(prompt)
+		var delivery string
+		if req.Scope == "assistant" {
+			// A CLI can interpret pasted slash commands as ordinary text.
+			if strings.HasPrefix(prompt, "/") && !strings.Contains(prompt, "\n") {
+				body = prompt
+			}
+			delivery = sess.SendAssistantPrompt(r.Context(), []byte(body), []byte(submit))
+		} else {
+			delivery = sess.SendFirstPrompt(r.Context(), []byte(body), []byte(submit))
+		}
 		writeJSON(w, http.StatusCreated, struct {
 			session.Info
 			PromptDelivery string `json:"prompt_delivery"`
@@ -459,14 +485,13 @@ type sessionCreateRequest struct {
 	ctx                context.Context
 	firstPrompt        *string        // Filled under the launch lock after the existing-session check.
 	SendDescription    bool           `json:"send_description"`
+	TerminalOnly       bool           `json:"terminal_only"` // skip the assistant startup prompt
 	Pending            *pendingFilter `json:"-"`
 	PendingBeforeSpawn func() bool    `json:"-"`
 	TaskID             int64          `json:"task_id"`
 	Kind               string         `json:"kind"`
 	Resume             bool           `json:"resume"` // RCVR-02: resume the task's stored claude session (agent-only)
-	// Scope is the Phase 15 global discriminator: "" (default — task/dev
-	// behavior unchanged) or "global" — the session spawns in the global
-	// root behind the D-28/D-29 gates. Mutually exclusive with task_id.
+	// Scope is empty for task/dev, "global" for Scratchpad or "assistant".
 	Scope string `json:"scope"`
 	// ReattachTmuxName, when set, reattaches to an EXISTING persisted tmux
 	// session by name instead of minting a new one (TMUX-05, D-88). The
@@ -492,14 +517,16 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 	default:
 		return nil, &sessionCreateError{http.StatusBadRequest, "invalid kind"}
 	}
-	// Scope is a closed set (T-15-05): "" or "global", anything else is the
-	// invalid-kind family of 400.
-	if req.Scope != "" && req.Scope != "global" {
+	if req.Scope != "" && req.Scope != "global" && req.Scope != "assistant" {
 		return nil, &sessionCreateError{http.StatusBadRequest, "invalid scope"}
 	}
-	// Mutual exclusion (the global.go repo/root_path family): the global
-	// scope is task-less by construction — a body carrying both is ambiguous.
-	if req.Scope == "global" && req.TaskID != 0 {
+	if req.Scope == "assistant" && (kind != session.KindAgent || req.Resume) {
+		return nil, &sessionCreateError{http.StatusBadRequest, "the assistant requires an agent and resumes automatically"}
+	}
+	if req.TerminalOnly && req.Scope != "assistant" {
+		return nil, &sessionCreateError{http.StatusBadRequest, "terminal_only requires the assistant scope"}
+	}
+	if req.Scope != "" && req.TaskID != 0 {
 		return nil, &sessionCreateError{http.StatusBadRequest, "supply either scope or task_id, not both"}
 	}
 	// Resume is a variant of the agent spawn only — never a bash session.
@@ -521,12 +548,8 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 			return nil, &sessionCreateError{http.StatusConflict, "tmux shells need a task — open a task's terminal"}
 		}
 	}
-	// Agents always run in a task worktree: no task means no worktree — the
-	// same gate (and copy) as a worktree-less task. The global scope is the
-	// one task-less exception (Phase 15): its worktree-equivalent is the
-	// global root, resolved + gated inside the scope branch below (D-28/D-29
-	// fire there, before this function ever reaches Spawn).
-	if kind == session.KindAgent && req.TaskID <= 0 && req.Scope != "global" {
+	// Task-less agents must resolve a separate, explicit scope below.
+	if kind == session.KindAgent && req.TaskID <= 0 && req.Scope == "" {
 		return nil, &sessionCreateError{http.StatusConflict, "task has no worktree"}
 	}
 	if kind == session.KindAgent {
@@ -612,6 +635,42 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 				}
 			}
 		}
+	} else if req.Scope == "assistant" {
+		for _, info := range h.mgr.ListAssistant() {
+			if info.Status == session.StatusRunning {
+				return nil, &sessionCreateError{http.StatusConflict, "the assistant is already running"}
+			}
+		}
+		cfg, err := h.loadAssistant(req.ctx)
+		if err != nil {
+			return nil, &sessionCreateError{http.StatusInternalServerError, err.Error()}
+		}
+		if cfg.CommandAvailable != nil && !*cfg.CommandAvailable {
+			return nil, &sessionCreateError{http.StatusConflict, "the assistant agent isn't installed on this host. Choose another in Settings → Agents → Assistant"}
+		}
+		conversation, err := h.assistantConversation(req.ctx, cfg.Agent)
+		if err != nil {
+			return nil, &sessionCreateError{http.StatusConflict, "couldn't recover the assistant conversation: " + err.Error()}
+		}
+		opts.AssistantID, opts.Cwd, opts.ProjectFolder = conversation.id, conversation.cwd, true
+		agentEngine, agentCommand, agentExtraParams = cfg.Agent.Engine, cfg.command, cfg.extraParams
+		native := sql.NullString{String: conversation.nativeID, Valid: conversation.nativeID != ""}
+		switch agentEngine {
+		case "claude":
+			csid, req.Resume = native, transcriptExists(h.globRoot, native.String)
+		case "codex":
+			cxid, req.Resume = native, native.Valid
+		case "opencode":
+			ocsid, req.Resume = native, native.Valid
+		case "pi":
+			piID, req.Resume = native, true
+		}
+		if req.firstPrompt != nil {
+			*req.firstPrompt = cfg.Prompts[cfg.Agent.ID]
+			if !validAssistantPrompt(*req.firstPrompt) {
+				return nil, &sessionCreateError{http.StatusBadRequest, "invalid assistant startup prompt"}
+			}
+		}
 	} else if req.Scope == "global" {
 		// GLOBAL branch (Phase 15, D-24/D-28..D-33): the singleton read-at-use —
 		// root + agent + resume ids resolved fresh per request, exactly where
@@ -647,7 +706,7 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 	// Resume rides this gate unchanged — it IS D-67's never-two-PTYs guarantee.
 	// Phase 15: the global scope has its own gate (D-34) over ListGlobal(),
 	// same RUNNING-only semantics, in the task-gate copy voice.
-	if kind == session.KindAgent {
+	if kind == session.KindAgent && opts.AssistantID == "" {
 		if req.Scope == "global" {
 			for _, info := range h.mgr.ListGlobal() {
 				if info.Kind == session.KindAgent && info.Status == session.StatusRunning {
@@ -662,7 +721,7 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 			}
 		}
 	}
-	if req.firstPrompt != nil {
+	if req.firstPrompt != nil && opts.AssistantID == "" {
 		if err := h.db.QueryRowContext(req.ctx, "SELECT description FROM tasks WHERE id = ?", req.TaskID).Scan(req.firstPrompt); err != nil {
 			return nil, &sessionCreateError{http.StatusInternalServerError, "could not read task description"}
 		}
@@ -688,8 +747,11 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 				}
 				var runningID sql.NullString
 				query := `SELECT ` + column + ` FROM tasks WHERE id = ?`
-				ownerID := info.TaskID
-				if info.Global {
+				var ownerID any = info.TaskID
+				if info.Assistant {
+					query = "SELECT conversation_id FROM assistant_conversations WHERE id = ?"
+					ownerID = info.AssistantID
+				} else if info.Global {
 					query = `SELECT ` + column + ` FROM global_task WHERE id = ?`
 					ownerID = 1
 				}
@@ -772,11 +834,12 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 		// its own argv; the custom path runs AgentArgs as a plain command.
 		opts.AgentEngine = agentEngine
 		if agentEngine != "" && agentEngine != "claude" {
-			// Custom agents don't resume, but {{session_id}} is offered as an
-			// informational stable uuid for users who wire it into their
-			// template. Minted here (Manager.Spawn's internal id isn't visible
-			// to the handler); cheap, no persistence.
-			opts.AgentArgs = renderAgentCommand(agentCommand, opts.Cwd, uuid.NewString())
+			// A custom assistant can wire its stable ID into a resume template.
+			templateID := opts.AssistantID
+			if templateID == "" {
+				templateID = uuid.NewString()
+			}
+			opts.AgentArgs = renderAgentCommand(agentCommand, opts.Cwd, templateID)
 			// M002/S03: an opencode task with a persisted opencode_session_id
 			// resumes by appending `opencode -s <id>` (opencode's own resume
 			// flag), NOT claude's --resume and NOT a fresh `opencode`. The
@@ -930,7 +993,12 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 			return nil, &sessionCreateError{http.StatusInternalServerError, "could not locate Pi session storage"}
 		}
 		var managedArgs []string
-		if req.Resume {
+		if opts.AssistantID != "" {
+			managedArgs, err = pi.AssistantArgs(root, opts.AssistantID, opts.Cwd)
+			if err != nil {
+				return nil, &sessionCreateError{http.StatusConflict, "couldn't open the Pi assistant conversation: " + err.Error()}
+			}
+		} else if req.Resume {
 			file, err := pi.ResumeFile(root, req.TaskID, piID.String, opts.Cwd, piFile)
 			if err != nil {
 				return nil, &sessionCreateError{http.StatusConflict, "the previous Pi conversation is unavailable in this working directory"}
@@ -980,7 +1048,14 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 		slog.Warn("starting terminal", "task", opts.TaskID, "error", err)
 		return nil, &sessionCreateError{http.StatusInternalServerError, "couldn't start a session"}
 	}
-	if err := persistLaunchID(h.db, sess, piFreshID); err != nil {
+	if opts.AssistantID != "" {
+		// The panel replays the last terminal until its replacement starts.
+		for _, previous := range h.mgr.ListAssistant() {
+			if previous.ID != sess.Info().ID && previous.Status == session.StatusExited {
+				_ = h.mgr.Remove(previous.ID)
+			}
+		}
+	} else if err := persistLaunchID(h.db, sess, piFreshID); err != nil {
 		slog.Warn("persisting conversation ID", "session", sess.Info().ID, "error", err)
 		if piFreshID != "" {
 			sess.Stop()
@@ -1436,7 +1511,9 @@ func globalPersistTarget() opencodePersistTarget {
 func captureOpencodeSessionAsync(db *sql.DB, mgr *session.Manager, sess *session.Session, target opencodePersistTarget, worktreeDir string) {
 	info := sess.Info()
 	var since int64
-	if !info.Global {
+	if info.Assistant {
+		since = info.CreatedAt.UnixMilli()
+	} else if !info.Global {
 		var shared bool
 		if err := db.QueryRow(`SELECT project_folder IS NOT NULL FROM tasks WHERE id=?`, info.TaskID).Scan(&shared); err != nil {
 			slog.Warn("checking OpenCode session directory", "owner", target.owner, "error", err)

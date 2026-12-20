@@ -74,6 +74,7 @@ const destinations = [
   },
   { title: "Model profiles", section: "agents", agent: "profiles", keywords: "provider api key llm" },
   { title: "Scratchpad", section: "agents", agent: "scratchpad", keywords: "global root directory" },
+  { title: "Assistant", section: "agents", agent: "assistant", keywords: "voice call microphone audio prompt browser name frontend remote control mcp codex claude skills context memory instructions resume" },
   { title: "Task context", section: "context", keywords: "skills memories memory always included mandatory dynamic project global workspace" },
   { title: "Custom prompts", section: "prompts", keywords: "templates shortcuts" },
   { title: "GitHub integration and PR review prompt", section: "github", keywords: "gh pull requests" },

@@ -123,7 +123,8 @@ type SpawnOpts struct {
 	// StopAllForScope(). Zero value false = current task/dev behavior —
 	// the flag rides the Kind/Shell/TmuxName back-compat precedent and is
 	// opaque to the PTY/argv machinery.
-	Global bool
+	Global      bool
+	AssistantID string // stable per agent, independent of each terminal launch
 }
 
 // SetAgentConfig installs the agent spawn configuration (hook receiver
@@ -179,7 +180,12 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 	m.mu.Lock()
 	ready := m.agentReady
 	m.mu.Unlock()
-	if opts.Kind == KindAgent && ready != nil {
+	if opts.AssistantID != "" && (opts.Kind != KindAgent || opts.Global || opts.TaskID != 0 || uuid.Validate(opts.AssistantID) != nil) {
+		return nil, errors.New("assistant requires a standalone agent and valid conversation ID")
+	}
+	// The assistant is an interactive client of Kamacu. It doesn't publish
+	// task observations or send the conversation to the monitoring model.
+	if opts.Kind == KindAgent && opts.AssistantID == "" && ready != nil {
 		if err := ready(opts.TaskID); err != nil {
 			return nil, err
 		}
@@ -317,6 +323,10 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 			// --session-id.
 			claudeSessionID = opts.ResumeSessionID
 			if claudeSessionID == "" {
+				// A sign-in-only run may not have written a transcript yet.
+				claudeSessionID = opts.AssistantID
+			}
+			if claudeSessionID == "" {
 				claudeSessionID = uuid.NewString() // deterministic Phase 5 --resume key
 			}
 			idFlag := "--session-id"
@@ -349,7 +359,7 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 		if cfg.ALSAConfig != "" && os.Getenv("ALSA_CONFIG_PATH") == "" {
 			cmd.Env = append(cmd.Env, "ALSA_CONFIG_PATH="+cfg.ALSAConfig)
 		}
-		if opts.ProjectID > 0 && opts.TaskID > 0 && cfg.ProjectContext != nil {
+		if cfg.ProjectContext != nil && (opts.AssistantID != "" || opts.ProjectID > 0 && opts.TaskID > 0) {
 			path, err := cfg.ProjectContext(opts.TaskID, opts.AgentEngine)
 			if err != nil {
 				return nil, fmt.Errorf("resolve project context: %w", err)
@@ -460,6 +470,8 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 	var label string
 	var ordinal int
 	switch {
+	case opts.AssistantID != "":
+		label = "Kamacu assistant"
 	case kind == KindAgent:
 		label = "Agent" // one agent per task — no counter (API enforces)
 	case opts.Global:
@@ -484,6 +496,7 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 	meta := WorkerMeta{
 		Info: Info{
 			ID: id, TaskID: opts.TaskID, Global: opts.Global, Kind: kind, Engine: opts.AgentEngine,
+			Assistant: opts.AssistantID != "", AssistantID: opts.AssistantID,
 			Label: label, CreatedAt: time.Now(), Status: StatusRunning,
 		},
 		ProjectID: opts.ProjectID, TaskCreatedAt: opts.TaskCreatedAt,
@@ -586,7 +599,11 @@ func (m *Manager) List() []Info {
 // newest first (same ordering contract as List). taskID 0 selects unscoped
 // dev sessions.
 func (m *Manager) ListByTask(taskID int64) []Info {
-	return m.listWhere(func(s *Session) bool { return s.taskID == taskID })
+	return m.listWhere(func(s *Session) bool { return s.taskID == taskID && s.assistantID == "" })
+}
+
+func (m *Manager) ListAssistant() []Info {
+	return m.listWhere(func(s *Session) bool { return s.assistantID != "" })
 }
 
 // ListGlobal returns Info snapshots for global-scope sessions only, newest
@@ -628,7 +645,7 @@ func (m *Manager) listWhere(keep func(*Session) bool) []Info {
 // in the request (D-32 cleanup gate).
 func (m *Manager) StopAllForTask(taskID int64) {
 	slog.Debug("stopping task sessions", "task", taskID)
-	m.stopMatching(func(s *Session) bool { return s.taskID == taskID })
+	m.stopMatching(func(s *Session) bool { return s.taskID == taskID && s.assistantID == "" })
 }
 
 // StopForProject retires live terminals before their project ID can be reused.

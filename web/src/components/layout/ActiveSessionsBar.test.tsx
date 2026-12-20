@@ -4,6 +4,8 @@ import { MemoryRouter } from "react-router";
 import { expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AudioSharingProvider } from "@/audio/AudioSharing";
+import { CatchUpProvider } from "@/components/inbox/CatchUpProvider";
+import { FrontendProvider } from "@/frontends/FrontendProvider";
 import { ActiveSessionsBar } from "./ActiveSessionsBar";
 
 vi.mock("@/lib/useActiveWorkspace", () => ({ useActiveWorkspace: () => ({ activeWorkspaceId: 1 }) }));
@@ -18,7 +20,11 @@ it("keeps the idle shortcuts accessible and audio sharing off", () => {
         <MemoryRouter>
           <TooltipProvider>
             <AudioSharingProvider>
-              <ActiveSessionsBar />
+              <CatchUpProvider>
+                <FrontendProvider>
+                  <ActiveSessionsBar />
+                </FrontendProvider>
+              </CatchUpProvider>
             </AudioSharingProvider>
           </TooltipProvider>
         </MemoryRouter>
@@ -26,6 +32,8 @@ it("keeps the idle shortcuts accessible and audio sharing off", () => {
     );
     expect(html).toContain('aria-label="Open the Scratchpad');
     expect(html).toContain('aria-label="Activity"');
+    expect(html).toContain('aria-label="Kamacu assistant"');
+    expect(html).not.toContain('aria-label="Assistant terminal"');
     expect(html).toContain('aria-label="Share microphone and audio"');
     expect(html).not.toContain('Stop sharing');
     expect(html).toContain('aria-label="What&#x27;s pending?"');

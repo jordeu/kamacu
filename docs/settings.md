@@ -11,11 +11,15 @@ Open **Settings** in the project sidebar. Type a keyword into **Find a setting**
 | Job | Where to choose it | When you need it |
 | --- | --- | --- |
 | Write code in a worktree | **Agents → Coding agents** and the **New task** dialog | Choose an installed CLI. An explicit task model is optional. |
-| Recognize questions and completions | **Agents → Terminal monitoring** | Required to start an agent. The model receives terminal text. |
+| Recognize questions and completions | **Agents → Terminal monitoring** | Required to start a task or Scratchpad agent. The model receives terminal text. |
 | Triage GitHub events | **Agents → Notifications** | Optional. Choose a processing model before processing collected events. |
 | Respond to eligible messages | **Agents → Inbox automation** | Optional. Automatic replies also need enabled rules. |
 
 **Agents → Model profiles** stores reusable connections for the last three jobs. Each job has its own selection. [Create your first profile](getting-started.md#choose-a-monitoring-model) using a CLI login, local endpoint or supported API. After saving, follow **Choose a terminal monitoring model** to use it for monitoring.
+
+## Voice assistant
+
+Open **Agents → Assistant** to choose a CLI and save its startup prompt. Expand **Skills and context** to give the assistant instructions and select skills and memories from the task library. Each built-in agent resumes its own conversation. The bottom-left robot opens the [assistant controls](assistant.md). Set the browser name and MCP permission separately on each device. The assistant can run without a terminal monitoring model.
 
 ## Coding agents
 

@@ -31,8 +31,8 @@ func registerSessionTools(s *mcp.Server, b *bridge) {
 	scope := enum("global")
 	resume := boolean("Resume a saved conversation instead of starting fresh.")
 	encoding := enum("base64", "utf-8")
-	b.tool(s, "list_sessions", readOnly, "List agent and shell sessions. Choose at most one filter. Use scope=global for Scratchpad. Include orphaned tmux tabs with a task or Scratchpad filter to reattach them.",
-		object(fields{"project_id": integer(1, "Project ID."), "task_id": taskID, "scope": scope, "include_orphaned": boolean("Include surviving tmux tabs with a tmuxName and no live ID.")}), b.listSessions)
+	b.tool(s, "list_sessions", readOnly, "List agent and shell sessions. Choose at most one filter. Use scope=global for Scratchpad or scope=assistant for the Kamacu assistant. Include orphaned tmux tabs with a task or Scratchpad filter to reattach them.",
+		object(fields{"project_id": integer(1, "Project ID."), "task_id": taskID, "scope": enum("global", "assistant"), "include_orphaned": boolean("Include surviving tmux tabs with a tmuxName and no live ID.")}), b.listSessions)
 	b.tool(s, "wait_for_session_change", readOnly, "Wait for the next Kamacu session change, then refresh list_sessions and agent statuses. Returns changed=false on timeout. Use subscribe_session_output for terminal text.",
 		object(fields{"duration_seconds": bounded(1, 300, "Defaults to 30 seconds.")}), b.waitForSessionChange)
 	b.tool(s, "get_session", readOnly, "Inspect session status, agent, task, exit information and observed work.", session, b.getSession)
@@ -203,8 +203,8 @@ func (b *bridge) listSessions(ctx context.Context, req *mcp.CallToolRequest) (*m
 		return nil, errors.New("use only one of project_id, task_id or scope")
 	}
 	query := ""
-	if args.Scope == "global" {
-		query = "?scope=global"
+	if args.Scope == "global" || args.Scope == "assistant" {
+		query = "?scope=" + args.Scope
 	} else if args.ProjectID != nil {
 		query = fmt.Sprintf("?project_id=%d", *args.ProjectID)
 	} else if args.TaskID != nil {

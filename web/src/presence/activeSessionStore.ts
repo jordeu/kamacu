@@ -2,10 +2,19 @@
 // focused. The beacon (mounted once in AppLayout, outside the routed pages)
 // reads it on every beat; TaskPage / GlobalTaskPage write it when their tab
 // selection changes. Module-level on purpose: a store smaller than a
-// context — one string, no subscribers, read at beat time only.
+// context. The beacon reads the frontmost session at beat time.
 
 let activeSessionId: string | null = null;
 let terminalObscured = false;
+let assistantSession: string | null | undefined;
+
+/** Undefined means minimized, null means open without a live terminal. */
+export function setAssistantSession(id: string | null | undefined): void {
+  if (assistantSession === id) return;
+  assistantSession = id;
+  if (typeof window !== "undefined")
+    window.dispatchEvent(new Event("kamacu-terminal-view"));
+}
 
 /** Report the focused terminal session (null on non-terminal tabs / unmount). */
 export function setActiveSession(id: string | null): void {
@@ -16,7 +25,7 @@ export function setActiveSession(id: string | null): void {
 
 /** The focused terminal session, if any. Read at beat time by the beacon. */
 export function getActiveSession(): string | null {
-  return terminalObscured ? null : activeSessionId;
+  return terminalObscured ? null : assistantSession === undefined ? activeSessionId : assistantSession;
 }
 
 /** Full-page overlays cover the terminal without changing its selected tab. */

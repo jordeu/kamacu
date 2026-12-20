@@ -49,7 +49,7 @@ func (meta WorkerMeta) session() *Session {
 	ring, _ := circbuf.NewBuffer(1 << 20)
 	s := &Session{
 		id: info.ID, taskID: info.TaskID, projectID: meta.ProjectID, contextDir: meta.ContextDir,
-		label: info.Label, global: info.Global, kind: info.Kind, engine: info.Engine,
+		label: info.Label, global: info.Global, assistantID: info.AssistantID, kind: info.Kind, engine: info.Engine,
 		claudeSessionID: meta.ClaudeSessionID, codexSessionID: meta.CodexSessionID,
 		seq: meta.Seq, createdAt: info.CreatedAt, status: StatusRunning,
 		ring: ring, conns: make(map[string]chan []byte), done: make(chan struct{}),

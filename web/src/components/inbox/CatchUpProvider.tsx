@@ -1,7 +1,7 @@
 import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import { setTerminalViewObscured } from "@/presence/activeSessionStore";
-import { CatchUpContext, CatchUpOpenContext } from "@/lib/useCatchUp";
+import { CatchUpContext, CatchUpOpenContext, CloseCatchUpContext } from "@/lib/useCatchUp";
 import { Dialog, DialogPortal, DialogTitle } from "@/components/ui/dialog";
 import { ContentBoundary } from "@/components/ContentBoundary";
 
@@ -22,11 +22,14 @@ export function CatchUpProvider({ children }: { children: ReactNode }) {
     <CatchUpContext.Provider value={launch}>
       <CatchUpOpenContext.Provider value={open}>
         <Dialog open={open} onOpenChange={setOpen}>
-          {children}
+          <CloseCatchUpContext.Provider value={() => setOpen(false)}>
+            {children}
+          </CloseCatchUpContext.Provider>
           {open && (
             <DialogPortal>
               <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-background" />
               <DialogPrimitive.Content
+                data-kamacu-catch-up=""
                 aria-describedby={undefined}
                 className="fixed inset-0 z-50 flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-background text-foreground outline-none"
                 onCloseAutoFocus={(event) => {

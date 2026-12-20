@@ -36,7 +36,7 @@ export function BrowserNotifications() {
   }, [client]);
 
   if (!enabled || permission !== "default" || dismissed) return null;
-  return <div role="status" className="fixed right-4 bottom-20 z-50 max-w-sm space-y-2 rounded-lg border border-border bg-background p-4 shadow-lg">
+  return <div role="status" data-local-only="" className="fixed right-4 bottom-20 z-50 max-w-sm space-y-2 rounded-lg border border-border bg-background p-4 shadow-lg">
     <p className="text-sm">Get browser notifications for new inbox messages.</p>
     <div className="flex gap-2">
       <Button size="sm" onClick={() => void requestBrowserNotifications()}>Allow notifications</Button>

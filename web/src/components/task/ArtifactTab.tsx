@@ -23,6 +23,8 @@ export function ArtifactTab({ artifact, active }: { artifact: Artifact; active: 
   return (
     <div
       ref={paneRef}
+      data-artifact-id={artifact.id}
+      data-artifact-revision={revision ?? undefined}
       role={fullscreen ? "dialog" : undefined}
       aria-modal={fullscreen ? true : undefined}
       aria-label={fullscreen ? artifact.title : undefined}
@@ -44,7 +46,7 @@ export function ArtifactTab({ artifact, active }: { artifact: Artifact; active: 
           {revision !== artifact.revision && (
             <div role="status" className="flex flex-1 items-center justify-between gap-1 text-sm text-muted-foreground sm:gap-3">
               <span>Updated</span>
-              <Button variant="outline" size="sm" onClick={reload}>Reload</Button>
+              <Button data-revision={artifact.revision} variant="outline" size="sm" onClick={reload}>Reload</Button>
             </div>
           )}
           {fullscreen && <AudioButton compact />}
@@ -142,7 +144,7 @@ function ArtifactPreview({ title, url, onRetry }: {
 
   return <>
     {error ? (
-      <div className="flex flex-wrap items-center gap-3">
+      <div data-preview="error" className="flex flex-wrap items-center gap-3">
         <p role="alert" className="text-sm text-destructive">{error}</p>
         <Button variant="outline" size="sm" onClick={onRetry}>Retry</Button>
       </div>
@@ -150,6 +152,7 @@ function ArtifactPreview({ title, url, onRetry }: {
       {status !== "loaded" && <p role="status" className="text-sm text-muted-foreground">Loading preview…</p>}
       {status !== "checking" && <iframe
         ref={iframe}
+        data-preview={status}
         title={title}
         src={`${url}?preview_token=${encodeURIComponent(token)}`}
         sandbox="allow-scripts"
