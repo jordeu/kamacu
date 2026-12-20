@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"kamacu/internal/inbox"
 	"kamacu/internal/session"
 	"kamacu/internal/store"
+	"kamacu/internal/tmux"
 )
 
 func TestMain(m *testing.M) {
@@ -128,5 +130,90 @@ while IFS= read -rt 30 reply; do echo "received $reply"; done
 	}
 	if recovered.Observation().Input != 1 {
 		t.Fatal("reply submitted more than once")
+	}
+}
+
+func TestAssistantRecovery(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(dir, ".claude"))
+	path := filepath.Join(dir, "db")
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	cli := filepath.Join(dir, "claude")
+	if err := os.WriteFile(cli, []byte(`#!/bin/bash
+stty -echo
+printf '❯ '
+IFS= read -r line || exit 1
+mkdir -p "$CLAUDE_CONFIG_DIR/projects/test"
+printf 'turn\n' >> "$CLAUDE_CONFIG_DIR/projects/test/$2.jsonl"
+printf '\n%s %s %s\n' "$1" "$2" "$line"
+exec cat
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	start := func(mgr *session.Manager, flag string) *session.Session {
+		t.Helper()
+		mgr.SetAgentConfig(session.AgentConfig{ClaudeBin: cli})
+		mux := http.NewServeMux()
+		api.SessionRoutes(mux, mgr, db, tmux.Client{}, t.Context())
+		req := httptest.NewRequest("POST", "/api/sessions", strings.NewReader(`{"scope":"assistant","kind":"agent"}`))
+		resp := httptest.NewRecorder()
+		mux.ServeHTTP(resp, req)
+		if resp.Code != 201 || len(mgr.ListAssistant()) != 1 {
+			t.Fatal(resp.Code, resp.Body)
+		}
+		info := mgr.ListAssistant()[0]
+		s, _ := mgr.Get(info.ID)
+		want := flag + " " + info.AssistantID + " /voice call"
+		for deadline := time.Now().Add(2 * time.Second); !strings.Contains(string(s.Snapshot()), want); {
+			if time.Now().After(deadline) {
+				s.Stop()
+				t.Fatalf("got %q, want %q", s.Snapshot(), want)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return s
+	}
+	before := session.NewManager()
+	if err := before.EnablePersistence(path); err != nil {
+		t.Fatal(err)
+	}
+	s := start(before, "--session-id")
+	id := s.Info().ID
+	before.DetachWorkers()
+
+	after := session.NewManager()
+	if err := after.EnablePersistence(path); err != nil {
+		t.Fatal(err)
+	}
+	defer after.DetachWorkers()
+	if err := api.RecoverSessions(db, after); err != nil {
+		t.Fatal(err)
+	}
+	current, ok := after.Get(id)
+	if !ok {
+		t.Fatal("lost assistant worker")
+	}
+	defer current.Stop()
+	after.StopAllForScope()
+	after.StopAllForTask(0)
+	if len(after.ListGlobal()) != 0 || len(after.ListAssistant()) != 1 || !current.Info().Assistant || current.Info().Status != session.StatusRunning {
+		t.Fatalf("unexpected restored sessions: %+v", after.List())
+	}
+	if got := current.SendAssistantPrompt(t.Context(), []byte("/voice"), []byte("\r")); got != "not_ready" || current.Observation().Input != 1 {
+		t.Fatal("replayed the launch prompt", got)
+	}
+	current.Stop()
+	resumed := start(after, "--resume")
+	defer resumed.Stop()
+	if resumed.Info().AssistantID != current.Info().AssistantID || resumed.Info().ID == id || resumed.Observation().Input != 1 {
+		t.Fatal("failed to resume the assistant conversation after restarting the server", resumed.Info())
 	}
 }

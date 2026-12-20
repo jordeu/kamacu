@@ -1,3 +1,4 @@
+import { useFrontendPane } from "@/frontends/targets";
 import { useLayoutEffect, useRef, useState } from "react";
 
 // Task tabs can stay mounted while hidden. Release the rest of the app as
@@ -5,6 +6,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 export function useFullscreenPane(active = true) {
   const paneRef = useRef<HTMLDivElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  useFrontendPane(paneRef, active, fullscreen, setFullscreen);
   if (!active && fullscreen) setFullscreen(false);
 
   useLayoutEffect(() => {

@@ -178,6 +178,8 @@ available, the warning clears. Errors that prevent provisioning the task folder
 still block launch. Scratchpad, shell tabs and custom agents
 receive no context variable.
 
+The [Kamacu assistant](assistant.md#skills-and-context) uses a separate selection from the same library. Integrated agents also read the assistant's own instructions from `memory/assistant.md` when present. Its selection is independent of the currently displayed task.
+
 ### Claude Code skill discovery
 
 On Start and Resume, Kamacu gives Claude Code a private

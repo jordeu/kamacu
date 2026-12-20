@@ -38,6 +38,7 @@ export interface TerminalPaneProps {
   exitedActions?: ReactNode; // replaces the default exited/not-found banner action group (agent resume pair); bash defaults unchanged when undefined
   dimWhenExited?: boolean; // default false (bash unchanged); true dims the terminal area once exited (agent)
   onReady?: (api: PromptInput | null) => void;
+  active?: boolean; // a minimized assistant still handles terminal reports
   autoFocus?: boolean; // inbox deep link: focus once when connected
   onConnect?: () => void; // fires when conn state becomes "connected" (D-45 hook)
 }
@@ -68,9 +69,10 @@ function SessionTerminal({
   dimWhenExited,
   onReady,
   onConnect,
+  active = true,
   autoFocus = false,
 }: TerminalPaneProps) {
-  const { paneRef, fullscreen, setFullscreen } = useFullscreenPane();
+  const { paneRef, fullscreen, setFullscreen } = useFullscreenPane(active);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [showKeyboard, setShowKeyboard] = useState(false);
   const keyboardId = useId();
@@ -80,11 +82,12 @@ function SessionTerminal({
 
   const focusedSession = useRef<string | null>(null);
   useEffect(() => {
-    if (autoFocus && term && conn.kind === "connected" && focusedSession.current !== sessionId) {
+    if (!active) focusedSession.current = null;
+    if (active && autoFocus && term && conn.kind === "connected" && focusedSession.current !== sessionId) {
       const frame = requestAnimationFrame(() => { term.focus(); focusedSession.current = sessionId; });
       return () => cancelAnimationFrame(frame);
     }
-  }, [autoFocus, term, conn.kind, sessionId]);
+  }, [active, autoFocus, term, conn.kind, sessionId]);
 
   const reportReady = useEffectEvent((input: PromptInput | null) => onReady?.(input));
   const promptInputRef = useRef<ReturnType<typeof createPromptInput> | null>(null);
@@ -316,6 +319,7 @@ function SessionTerminal({
   return (
     <div
       ref={paneRef}
+      data-kamacu-session={sessionId}
       className={`flex min-h-0 min-w-0 flex-col overflow-hidden border border-border bg-background has-[.xterm-helper-textarea:focus-visible]:ring-2 has-[.xterm-helper-textarea:focus-visible]:ring-blue-500 ${fullscreen ? "fixed inset-0 z-50 h-dvh pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]" : "h-full rounded-lg"}`}
     >
       {/* Keep status and prompt messages with the title so the controls can wrap below them. */}

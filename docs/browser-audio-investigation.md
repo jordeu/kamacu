@@ -6,6 +6,11 @@ controls start and stop the same connection, even during a call. The
 browser supplies the microphone and plays the agent's audio. You can
 switch tasks, collapse the bar or go full screen while sharing.
 
+For a dedicated voice terminal, use the [Kamacu assistant](assistant.md).
+Its **Start** button connects this same audio service before launching the agent.
+Choose **Mute** in the assistant menu or **Mute microphone** in audio details
+to pause microphone input for every agent while playback continues.
+
 ## One global switch
 
 1. Open Kamacu over [private HTTPS](operations.md#access-through-a-trusted-proxy)
@@ -36,6 +41,7 @@ doesn't store a preference to start the microphone automatically.
 | Ready | Browser microphone permission is active. No agent has opened a stream yet. |
 | 1 listening, 2 listening, … | These sessions have active microphone streams. Open the indicator to see which are also playing audio. |
 | Playing | At least one agent has a playback stream, with no active microphone stream. |
+| Muted | The browser has paused microphone input. Choose **Unmute microphone** to resume. |
 | Paused | Kamacu detected a stream it could not associate with a managed agent. Both directions are muted. Close the other stream or stop sharing. |
 
 ## Keep the screen on
@@ -194,4 +200,5 @@ KAMACU_AUDIO_TEST=1 go test -count=1 ./internal/audio
 (cd web && npm ci && npm run build)
 (cd web && npm test -- src/audio)
 KAMACU_AUDIO_TEST=1 KAMACU_BROWSER_TEST=1 go test -count=1 ./internal/audio -run '^TestBrowserAudio$'
+KAMACU_AUDIO_TEST=1 KAMACU_BROWSER_TEST=1 go test -count=1 ./cmd/kamacu -run '^TestAssistantBrowser$'
 ```

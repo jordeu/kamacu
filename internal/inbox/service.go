@@ -34,12 +34,13 @@ type Identity struct {
 	SessionID string `json:"session_id"`
 }
 type Session struct {
-	Revision uint64
-	Input    uint64
-	TaskID   int64
-	Global   bool
-	Live     bool
-	Done     <-chan struct{}
+	Revision  uint64
+	Input     uint64
+	TaskID    int64
+	Global    bool
+	Assistant bool
+	Live      bool
+	Done      <-chan struct{}
 }
 type Lookup func(string) Session
 type Option struct {
@@ -191,11 +192,17 @@ func (s *Service) Run(ctx context.Context) {
 }
 func (s *Service) signal() { close(s.changed); s.changed = make(chan struct{}) }
 func (s *Service) valid(who Identity) error {
+	return s.validSession(who, false)
+}
+
+// The assistant can relay decisions via MCP with its real session ID. It
+// cannot create or take ownership of Scratchpad questions.
+func (s *Service) validSession(who Identity, answering bool) error {
 	if who.TaskID < 0 || who.SessionID == "" {
 		return ErrIdentity
 	}
 	live := s.lookup(who.SessionID)
-	if !live.Live || live.TaskID != who.TaskID || live.Global != (who.TaskID == 0) {
+	if !live.Live || live.TaskID != who.TaskID || (live.Global || answering && live.Assistant) != (who.TaskID == 0) {
 		return ErrIdentity
 	}
 	return nil
@@ -593,7 +600,7 @@ func (s *Service) answer(ctx context.Context, who *Identity, req Response, sourc
 		}
 		if caller := req.MCP; caller != nil {
 			if caller.TaskID >= 0 {
-				if err := s.valid(*caller); err != nil {
+				if err := s.validSession(*caller, true); err != nil {
 					return Result{}, err
 				}
 			} else if key, ok := strings.CutPrefix(caller.SessionID, "mcp:"); caller.TaskID != -1 || !ok || uuid.Validate(key) != nil {

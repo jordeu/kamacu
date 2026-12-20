@@ -12,8 +12,17 @@ import { startPresenceBeacon, type Beacon, type HeartbeatBody } from "./beacon";
 // A duplicated tab inherits sessionStorage; using it for identity would let
 // that tab overwrite the original tab's presence. Each document owns an ID.
 let documentClientId: string | undefined;
-function ensureClientId(): string {
-  return (documentClientId ??= crypto.randomUUID());
+export function ensureClientId(): string {
+  if (documentClientId) return documentClientId;
+  // HTTP over a private network can support navigation without supporting
+  // microphone access or crypto.randomUUID (secure contexts only).
+  if (crypto.randomUUID) return (documentClientId = crypto.randomUUID());
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  documentClientId = Array.from(bytes, (b, i) =>
+    ([4, 6, 8, 10].includes(i) ? "-" : "") + b.toString(16).padStart(2, "0")).join("");
+  return documentClientId;
 }
 
 /** Fire-and-forget transport; keepalive so the final hide beat survives unload. */

@@ -35,6 +35,7 @@ export function CopyPath({
       variant="ghost"
       size="xs"
       className="text-muted-foreground"
+      data-local-only=""
       aria-label={state === "copied" ? "Copied" : `Copy path to ${target}`}
       title={`Copy ${target} path`}
       onClick={async () => {

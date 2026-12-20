@@ -60,6 +60,9 @@ send_session_message POST /api/sessions/s/input {"session_id":"s","message":"hel
 send_session_keys POST /api/sessions/s/keys {"session_id":"s","keys":"a\r"} {"keys":"a\r"}
 resize_session POST /api/sessions/s/resize {"session_id":"s","rows":36,"cols":110,"force_redraw":true} {"rows":36,"cols":110,"force_redraw":true}
 get_user_activity GET /api/presence
+list_frontends GET /api/frontends
+get_frontend GET /api/frontends/tab?offset=20 {"client_id":"tab","offset":20}
+control_frontend POST /api/frontends/tab/control {"client_id":"tab","action":"open","view":"catch_up"} {"action":"open","view":"catch_up"}
 get_setup_status GET /api/setup
 list_recent_sessions GET /api/session-import?days=5&limit=50&offset=2 {"days":5,"offset":2}
 import_session POST /api/session-import {"engine":"codex","session_id":"abc","task_id":3,"expected_cwd":"/repo","expected_branch":""} {"task_id":3,"sessions":[{"engine":"codex","session_id":"abc","expected_cwd":"/repo","expected_branch":""}]}
@@ -150,6 +153,11 @@ get_health GET /api/healthz
 get_settings GET /api/settings
 set_setting PUT /api/settings/shell {"key":"shell","value":"/bin/bash"} {"value":"/bin/bash"}
 get_global GET /api/global
+get_assistant GET /api/assistant
+update_assistant PUT /api/assistant {"agent_id":2,"prompt":"/voice"} =
+get_assistant_context GET /api/assistant/context
+update_assistant_context PUT /api/assistant/context {"expected_revision":"r","use_defaults":false,"selected":["global/skill/new-task"],"instructions":"Brief."} =
+list_sessions GET /api/sessions?scope=assistant {"scope":"assistant"}
 update_global PUT /api/global {"root_path":"/tmp/local","agent_id":4} =
 list_integrations GET /api/integrations
 manage_integration POST /api/integrations/codex/repair {"engine":"codex","action":"repair"}

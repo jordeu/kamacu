@@ -16,7 +16,7 @@ export function BrowserNotificationsSection({ settings }: { settings: Settings }
     </label>
     <p className="text-xs text-muted-foreground">Enabled by default. Notifications appear while Kamacu is open, including in a background tab. Click a notification to open its message.</p>
     {permission === "unsupported" && <p className="text-xs text-muted-foreground">Browser notifications are unavailable here. Use a supported browser over HTTPS or localhost.</p>}
-    {enabled && permission === "default" && <Button className="self-start" size="sm" variant="outline" onClick={() => void requestBrowserNotifications()}>Allow notifications in this browser</Button>}
+    {enabled && permission === "default" && <Button data-local-only="" className="self-start" size="sm" variant="outline" onClick={() => void requestBrowserNotifications()}>Allow notifications in this browser</Button>}
     {enabled && permission === "denied" && <p className="text-xs text-muted-foreground">Notifications are blocked in this browser. Allow notifications for this site in your browser settings.</p>}
     {save.isError && <p role="alert" className="text-xs text-destructive">Couldn’t save. Try again.</p>}
   </section>;

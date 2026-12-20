@@ -4,6 +4,8 @@ import type { ApiError } from "./client";
 
 export interface TermSession {
   prompt_delivery?: "delivered" | "not_ready" | "uncertain";
+  assistant?: boolean;
+  assistantId?: string;
   id: string; // opaque uuid — NEVER parse ("" on a restored orphaned ghost)
   label: string; // "bash #3" (dev), "Bash 3" (task-scoped), "Agent" — server-assigned
   status: "running" | "exited";

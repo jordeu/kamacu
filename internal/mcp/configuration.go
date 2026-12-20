@@ -14,6 +14,9 @@ func registerConfigurationTools(s *mcp.Server, b *bridge) {
 		object(fields{"key": nonempty("Setting key returned by get_settings."), "value": str("Setting as a string, including serialized JSON for custom prompts.")}, "key", "value"),
 		b.endpoint("PUT /api/settings/{key}"))
 	b.tool(s, "get_global", readOnly, "Read the Scratchpad root, selected agent and live session counts.", object(nil), b.endpoint("GET /api/global"))
+	b.tool(s, "get_assistant", readOnly, "Read the Kamacu assistant's selected agent and startup prompts keyed by agent ID.", object(nil), b.endpoint("GET /api/assistant"))
+	b.tool(s, "update_assistant", destructive|idempotent|openWorld, "Select an agent and save its startup prompt for the next assistant launch. Obtain approval before changing the command sent to a terminal. An empty prompt means manual input.",
+		object(fields{"agent_id": integer(1, "Agent from list_agents."), "prompt": str("Startup text or slash command, up to 4096 characters.")}, "agent_id", "prompt"), b.endpoint("PUT /api/assistant"))
 	b.tool(s, "update_global", destructive|openWorld, "Change Scratchpad settings. Use either root_path or repo. Check get_global for live sessions before changing roots.",
 		object(fields{"root_path": str("Absolute local directory or empty to clear."), "repo": nonempty("GitHub repository for a managed clone."), "agent_id": integer(1, "Scratchpad agent.")}),
 		host.endpoint("PUT /api/global"))

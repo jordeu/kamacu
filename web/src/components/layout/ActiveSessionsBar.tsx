@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { PendingDialog } from "./PendingDialog";
 import { AudioButton } from "@/audio/AudioSharing";
+import { Assistant } from "./Assistant";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /**
@@ -191,8 +192,10 @@ export function ActiveSessionsBar() {
 
       {/* Separate actions so keyboard users can reach the counts, links and menu independently. */}
       <div
+        data-slot="sessions-bar"
         className="flex h-[calc(2.75rem+env(safe-area-inset-bottom))] pb-[env(safe-area-inset-bottom)] md:h-9 md:pb-0 items-center sm:gap-2 border-t border-border bg-sidebar px-1 sm:px-3"
       >
+        <Assistant />
         <Button
           variant="ghost"
           size="icon-sm"

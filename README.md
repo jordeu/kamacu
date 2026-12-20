@@ -45,6 +45,7 @@ The steps and screenshots below show the [current source build](docs/operations.
 
 | When you want to… | Open |
 | --- | --- |
+| Talk to an agent and ask it to show work on a named browser | [Kamacu assistant](docs/assistant.md) |
 | Find a blocked task or switch between running terminals | [Project board and sessions](docs/tour.md#find-the-next-task) |
 | Track work across repositories and review incoming PRs | [Workspace overview](docs/tour.md#review-work-across-projects) |
 | Check a patch file by file, run tests or share an HTML preview | [Task workspace](docs/tour.md#work-in-a-task) |

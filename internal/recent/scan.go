@@ -3,6 +3,7 @@
 package recent
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"errors"
@@ -146,7 +147,7 @@ func Scan(ctx context.Context, since time.Time, selection map[Key]bool) (Result,
 
 // The filename is an index only. The record in the file must agree with
 // it. Ignore Claude subagent directories and unrelated JSONL files.
-func (r *Result) files(ctx context.Context, engine, root string, since time.Time, selection map[Key]bool) error {
+func visitTranscripts(ctx context.Context, engine, root string, selection map[Key]bool, visit func(Key, string, fs.FileInfo) error) error {
 	var readErr error
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
@@ -192,10 +193,22 @@ func (r *Result) files(ctx context.Context, engine, root string, since time.Time
 			return nil
 		}
 		stat, err := d.Info()
+		if err == nil {
+			err = visit(key, path, stat)
+		}
 		if err != nil {
 			readErr = err
-			return nil
 		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return readErr
+}
+
+func (r *Result) files(ctx context.Context, engine, root string, since time.Time, selection map[Key]bool) error {
+	return visitTranscripts(ctx, engine, root, selection, func(key Key, path string, stat fs.FileInfo) error {
 		last := stat.ModTime().UTC()
 		// Avoid parsing months of old transcripts just to display last use.
 		if last.Before(since) {
@@ -203,20 +216,54 @@ func (r *Result) files(ctx context.Context, engine, root string, since time.Time
 			return nil
 		}
 		s, err := readTranscript(key, path, stat.Size())
-		if err != nil {
-			readErr = err
-			return nil
-		}
-		if s == nil {
-			return nil
+		if err != nil || s == nil {
+			return err
 		}
 		s.LastActivity = last
 		r.Usage[engine].observe(last)
 		r.Sessions = append(r.Sessions, *s)
 		return nil
 	})
+}
+
+// CodexInDirectory is a fallback for an interrupted terminal without an
+// exit footer or hook. A voice rollout may not have a typed first prompt.
+// Only inspect the metadata header, and never pick a different directory
+// or choose between ambiguous conversations.
+func CodexInDirectory(ctx context.Context, dir string, since time.Time) (string, error) {
+	home, err := os.UserHomeDir()
 	if err != nil {
-		return err
+		return "", err
 	}
-	return readErr
+	root := filepath.Join(envPath("CODEX_HOME", filepath.Join(home, ".codex")), "sessions")
+	var found string
+	var ambiguous bool
+	err = visitTranscripts(ctx, "codex", root, nil, func(key Key, path string, stat fs.FileInfo) error {
+		if stat.ModTime().Before(since) {
+			return nil
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		scanner := bufio.NewScanner(file)
+		scanner.Buffer(nil, 2<<20)
+		if scanner.Scan() {
+			t := transcript{Session: Session{Key: key}}
+			t.consume(scanner.Bytes())
+			if t.header && t.CWD == dir {
+				ambiguous = ambiguous || found != "" && found != key.ID
+				found = key.ID
+			}
+		}
+		return scanner.Err()
+	})
+	if ambiguous {
+		return "", errors.New("multiple Codex conversations found in the assistant directory")
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	return found, nil
 }

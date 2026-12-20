@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { AgentIntegrations } from "./AgentIntegrations";
+import { AssistantSection } from "./AssistantSection";
 import { AgentsSection } from "./AgentsSection";
 import { InboxAgentSection } from "./InboxAgentSection";
 import { MonitoringSection } from "./MonitoringSection";
@@ -12,6 +13,7 @@ import { NotificationSchedule } from "@/components/inbox/NotificationSchedule";
 const categories = [
   { id: "coding", name: "Coding agents", description: "Install your CLI and sign in on the Kamacu server. Kamacu checks for the executable only. Commands that depend on the worktree are checked at launch." },
   { id: "integrations", name: "Kamacu integrations", description: "Connect installed agents to project context and Kamacu tools." },
+  { id: "assistant", name: "Assistant", description: "Use the assistant icon at the bottom left to talk to a CLI agent and control Kamacu." },
   { id: "monitoring", name: "Terminal monitoring" },
   { id: "notifications", name: "Notifications", description: "Configure how Kamacu processes and sends notifications." },
   { id: "inbox", name: "Inbox automation", description: "Choose how Kamacu handles eligible new Inbox items." },
@@ -59,6 +61,7 @@ export function AgentSettings({ active }: { active: boolean }) {
       </Link>
     </>,
     integrations: <AgentIntegrations />,
+    assistant: <AssistantSection active={active && current === "assistant"} />,
     monitoring: <><MonitoringSection view="selection" />{manageProfiles}</>,
     notifications: <><Link className="text-sm underline" to="/automations?view=triage">Manage triage rules by board</Link><NotificationModel />{manageProfiles}<NotificationRules /><NotificationSchedule /></>,
     inbox: <><Link className="text-sm underline" to="/automations?view=reply">Manage reply rules by board</Link><InboxAgentSection />{manageProfiles}</>,

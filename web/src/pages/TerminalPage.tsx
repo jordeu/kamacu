@@ -1,3 +1,4 @@
+import { useFrontendTabs } from "@/frontends/targets";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,8 @@ export default function TerminalPage() {
     if (a.status !== b.status) return a.status === "running" ? -1 : 1;
     return b.createdAt.localeCompare(a.createdAt);
   });
+
+  useFrontendTabs(selectedId, sorted.map((session) => session.id), setSelectedId);
 
   // The freshly spawned session may not be in the list yet (invalidate is
   // in flight) — fall back to the mutation result so the pane attaches

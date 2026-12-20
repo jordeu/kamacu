@@ -128,6 +128,14 @@ func catalogHandler(t *testing.T, requests chan<- httpCall) http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method + " " + r.URL.Path {
+		case "GET /api/assistant", "PUT /api/assistant":
+			fmt.Fprint(w, `{"agent":{"id":2},"prompts":{"2":"/voice"}}`)
+		case "GET /api/assistant/context", "PUT /api/assistant/context":
+			fmt.Fprint(w, `{"items":[],"selected":[],"revision":"r","use_defaults":false,"instructions":""}`)
+		case "GET /api/frontends":
+			fmt.Fprint(w, "[]")
+		case "GET /api/frontends/tab", "POST /api/frontends/tab/control":
+			fmt.Fprint(w, `{"client_id":"tab","name":"Laptop","route":"/inbox"}`)
 		case "GET /api/context/sources":
 			fmt.Fprint(w, `{"items":[],"revision":"r","total":0}`)
 		case "GET /api/context/skill":
@@ -284,6 +292,7 @@ func TestCatalogCoversAPI(t *testing.T) {
 	}
 	for route, reason := range map[string]string{
 		"POST /api/presence/heartbeat":  "browser activity must never be impersonated",
+		"GET /api/frontends/ws":         "only browser tabs register for commands",
 		"POST /api/hooks/sessions/{id}": "reserved for CLI lifecycle callbacks",
 		"GET /api/sessions/{id}/ws":     "interactive transport covered by output, keys and resize tools",
 	} {

@@ -8,7 +8,7 @@ afterEach(() => {
 
 function devices() {
   vi.useFakeTimers();
-  const track = { stop: vi.fn() };
+  const track = { stop: vi.fn(), enabled: true };
   const ctx = {
     resume: vi.fn(), close: vi.fn(),
     audioWorklet: { addModule: vi.fn() },
@@ -41,7 +41,7 @@ it("requires a secure context before asking for the microphone", () => {
 it("only streams in active directions and drops frames when the network is backed up", async () => {
   const { socket, port, callbacks, track } = devices();
   expect(browserIssue()).toBeUndefined();
-  const stop = startAudio(true, callbacks);
+  const { stop } = startAudio(true, callbacks);
   await vi.advanceTimersByTimeAsync(0);
   expect(WebSocket).toHaveBeenCalledWith(expect.objectContaining({ href: "wss://kamacu.example/api/audio/ws" }));
   socket.onopen();
@@ -72,6 +72,30 @@ it("only streams in active directions and drops frames when the network is backe
   expect(track.stop).toHaveBeenCalledOnce();
   expect(socket.close).toHaveBeenCalledOnce();
   expect(callbacks.failed).not.toHaveBeenCalled();
+});
+
+it("mutes capture through route changes without silencing replies", async () => {
+  const { socket, port, callbacks, track } = devices();
+  const audio = startAudio(false, callbacks);
+  await vi.advanceTimersByTimeAsync(0);
+  socket.onopen();
+  socket.send.mockClear();
+  const state = { data: '{"type":"state","listening":["a"],"playing":["a"]}' };
+  const frame = { data: new ArrayBuffer(1920) };
+  socket.onmessage(state);
+  audio.setMuted(true);
+  expect(track.enabled).toBe(false);
+  socket.onmessage(state);
+  expect(port.postMessage).toHaveBeenLastCalledWith({ capture: false, playback: true });
+  port.onmessage(frame);
+  expect(socket.send).not.toHaveBeenCalled();
+  socket.onmessage(frame);
+  expect(port.postMessage).toHaveBeenLastCalledWith(frame.data, [frame.data]);
+  audio.setMuted(false);
+  expect(track.enabled).toBe(true);
+  port.onmessage(frame);
+  expect(socket.send).toHaveBeenCalledExactlyOnceWith(frame.data);
+  audio.stop();
 });
 
 it("releases the microphone and speaker on missed heartbeats and ignores late replies", async () => {

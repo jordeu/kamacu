@@ -6,6 +6,7 @@ export function useIsCatchUpOpen() {
 }
 
 export const CatchUpContext = createContext<(() => void) | null>(null);
+export const CloseCatchUpContext = createContext<() => void>(() => {});
 export function useOpenCatchUp() {
   const open = useContext(CatchUpContext);
   if (!open) throw new Error("CatchUpProvider is required");

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useFrontendTabs } from "@/frontends/targets";
 import { X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -54,6 +55,7 @@ export function TaskTabs({
   onValueChange: (v: string) => void;
   trailing?: ReactNode;
 }) {
+  useFrontendTabs(value, tabs.filter((tab) => !tab.disabled).map((tab) => tab.id), onValueChange);
   // Inline tab-rename state (TABS-01, D-01) — mirrors TaskPage's title-edit
   // contract: a per-tab `renamingId`, the working `draft`, and a `cancelRef`
   // set on Escape and read-and-cleared in the commit path so the blur that

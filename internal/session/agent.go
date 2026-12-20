@@ -19,8 +19,8 @@ const (
 // Set once at startup via Manager.SetAgentConfig; Spawn reads a copy under
 // the manager mutex.
 type AgentConfig struct {
-	ALSAConfig      string // Optional private ALSA config shared by managed agents, including their call helpers.
-	ProjectContext  func(taskID int64, engine string) (string, error)
+	ALSAConfig      string                                            // Optional private ALSA config shared by managed agents, including their call helpers.
+	ProjectContext  func(taskID int64, engine string) (string, error) // taskID 0 only for the assistant
 	PiMCPEnabled    func() (bool, error)
 	CodexMCPEnvArgs func(bin, dir string) ([]string, error) // per-launch MCP environment allowlist
 	BaseURL         string                                  // hook receiver origin, e.g. "http://127.0.0.1:7333"

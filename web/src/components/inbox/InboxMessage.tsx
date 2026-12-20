@@ -109,6 +109,7 @@ export function InboxMessage({
       : date.toLocaleDateString([], { month: "short", day: "numeric" });
   const content = (
     <article
+      data-local-only=""
       aria-labelledby={`question-${q.id}`}
       className={dialog ? "py-2" : "border-t border-border px-4 py-4 sm:px-12 sm:py-6"}
     >

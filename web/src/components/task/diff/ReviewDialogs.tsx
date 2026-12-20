@@ -420,7 +420,7 @@ export function ReviewPreview({
           {copied && <p>{copied}</p>}
         </div>
         <DialogFooter className="flex-row flex-wrap justify-end">
-          <Button size="sm" variant="outline" onClick={copy}>
+          <Button data-local-only="" size="sm" variant="outline" onClick={copy}>
             <Copy />
             Copy
           </Button>

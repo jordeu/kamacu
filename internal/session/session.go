@@ -74,6 +74,9 @@ type Info struct {
 	// value false omits the key for task/dev sessions — the TaskID/Kind/
 	// Orphaned omitempty precedent.
 	Global bool `json:"global,omitempty"`
+	// The assistant has its own lifecycle, independent of Scratchpad and tasks.
+	Assistant   bool   `json:"assistant,omitempty"`
+	AssistantID string `json:"assistantId,omitempty"`
 }
 
 // Session is a single shell running on its own PTY. The PTY's lifetime is
@@ -91,8 +94,9 @@ type Session struct {
 	contextDir      string // immutable context directory passed to this agent
 	id              string
 	label           string
-	taskID          int64        // 0 = unscoped dev session; immutable after Spawn
-	global          bool         // global scope (Phase 15); immutable after Spawn
+	taskID          int64 // 0 = unscoped dev session; immutable after Spawn
+	global          bool  // global scope (Phase 15); immutable after Spawn
+	assistantID     string
 	kind            Kind         // KindBash or KindAgent; immutable after Spawn
 	claudeSessionID string       // agent only ("" for bash); the --session-id uuid, immutable after Spawn
 	engine          string       // agent only: the resolved agent's engine ("claude" | "custom" | "" ); custom agents skip the working/waiting/idle heuristics (D-M001-2)
@@ -260,13 +264,15 @@ func (s *Session) Info() Info {
 		kind = KindBash // legacy zero value: bash
 	}
 	info := Info{
-		ID:        s.id,
-		Label:     s.label,
-		Status:    s.status,
-		CreatedAt: s.createdAt,
-		TaskID:    s.taskID,
-		Global:    s.global,
-		Kind:      kind,
+		ID:          s.id,
+		Label:       s.label,
+		Status:      s.status,
+		CreatedAt:   s.createdAt,
+		TaskID:      s.taskID,
+		Global:      s.global,
+		Assistant:   s.assistantID != "",
+		AssistantID: s.assistantID,
+		Kind:        kind,
 	}
 	if s.kind == KindAgent {
 		info.AgentStatus = s.agentStatusLocked()

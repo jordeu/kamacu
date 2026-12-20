@@ -52,8 +52,12 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(message, res.status, reasons);
   }
 
-  if (res.status === 204) {
-    return undefined as T;
+  // Stopping a terminal returns an empty 202 while other accepted jobs
+  // (updates and pending checks) include a JSON status.
+  if (res.status === 204) return undefined as T;
+  if (res.status === 202) {
+    const body = await res.text();
+    return body ? JSON.parse(body) as T : undefined as T;
   }
 
   return (await res.json()) as T;

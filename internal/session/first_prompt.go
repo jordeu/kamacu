@@ -81,6 +81,22 @@ func (s *Session) submitFirstPrompt(ctx context.Context, body, submit []byte) (t
 	}
 }
 
+// A slash command can open a call without generating an assistant turn.
+// Report only the guarded write, never infer that voice is connected.
+func (s *Session) SendAssistantPrompt(ctx context.Context, body, submit []byte) string {
+	if s.assistantID == "" {
+		return "not_ready"
+	}
+	_, err := s.submitFirstPrompt(ctx, body, submit)
+	if errors.Is(err, ErrObservedChanged) {
+		return "not_ready"
+	}
+	if err != nil {
+		return "uncertain"
+	}
+	return "submitted"
+}
+
 // SendFirstPrompt is only for a newly spawned agent. The original session
 // pointer and zero input generation pin the write to its untouched terminal.
 func (s *Session) SendFirstPrompt(ctx context.Context, body, submit []byte) string {
