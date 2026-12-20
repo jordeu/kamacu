@@ -7,11 +7,11 @@ export const typeLabels = {
   tests: "Tests",
   markdown: "Markdown",
   config: "Config",
-  other: "All only",
+  other: "Others",
 };
-export type FileKind = Exclude<keyof typeof typeLabels, "all">;
-export type FileGroup = Exclude<keyof typeof typeLabels, "other">;
-export const groups: FileGroup[] = ["all", "code", "tests", "markdown", "config"];
+export type FileGroup = keyof typeof typeLabels;
+export type FileKind = Exclude<FileGroup, "all">;
+export const groups = Object.keys(typeLabels) as FileGroup[];
 export type TypeRules = Record<string, FileKind>;
 
 const code = new Set(
@@ -61,6 +61,8 @@ export function defaultKind(path: string): FileKind {
   return source ? "code" : "other";
 }
 
+// Each file has exactly one type. Binaries and recognized tests take precedence
+// over extension rules, which override the remaining defaults.
 export function fileKind(file: DiffFile, rules: TypeRules): FileKind {
   if (file.binary) return "other";
   const base = defaultKind(file.path);
@@ -118,7 +120,7 @@ export function changesSinceFeedback(diff: DiffResponse) {
 }
 
 export function visibleDiff(files: DiffFile[], filters: FileFilters, updated: Set<string>) {
-  const counts = { all: 0, code: 0, tests: 0, markdown: 0, config: 0 };
+  const counts = { all: 0, code: 0, tests: 0, markdown: 0, config: 0, other: 0 };
   const path = filters.path.toLowerCase().trim();
   let additions = 0,
     deletions = 0,
@@ -139,7 +141,7 @@ export function visibleDiff(files: DiffFile[], filters: FileFilters, updated: Se
     }
     const kind = fileKind(file, filters.rules);
     counts.all++;
-    if (kind !== "other") counts[kind]++;
+    counts[kind]++;
     if (filters.group !== "all" && filters.group !== kind) return false;
     kinds.set(file.path, kind);
     additions += file.additions ?? 0;

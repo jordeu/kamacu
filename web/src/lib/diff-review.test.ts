@@ -9,6 +9,7 @@ import {
   defaultKind,
   extension,
   fileKind,
+  groups,
   nextUnviewed,
   parseExtensions,
   reviewMessage,
@@ -128,16 +129,45 @@ describe("combined filters", () => {
   ];
   const updated = new Set(["src/a.ts", "src/b.go", "src/a.test.ts", "cfg.yml"]);
 
-  it("separates preview counts, visible totals and overall progress and includes unclassified files only in All", () => {
+  it("counts every file in All under exactly one type filter", () => {
+    const others = [
+      file("assets/logo.png"),
+      file("yarn.lock"),
+      file("binary.ts", { binary: true }),
+      file("data.unknown"),
+      file("LICENSE"),
+    ];
+    const patch = [
+      file("app.ts"),
+      file("app.test.ts"),
+      file("README.md"),
+      file("vite.config.ts"),
+      ...others,
+    ];
+    const { counts } = visibleDiff(patch, defaultFilters, updated);
+    const types = groups.filter((group) => group !== "all");
+    expect(counts.all).toBe(patch.length);
+    expect(types.reduce((sum, group) => sum + counts[group], 0)).toBe(counts.all);
+
+    const paths = types.flatMap((group) => {
+      const { visible } = visibleDiff(patch, { ...defaultFilters, group }, updated);
+      expect(visible).toHaveLength(counts[group]);
+      if (group === "other") expect(visible).toEqual(others);
+      return visible.map((file) => file.path);
+    });
+    expect(paths.sort()).toEqual(patch.map((file) => file.path).sort());
+  });
+
+  it("separates preview counts, visible totals and overall progress", () => {
     const all = visibleDiff(files, defaultFilters, updated);
-    expect(all.counts).toEqual({ all: 8, code: 3, tests: 2, markdown: 1, config: 1 });
+    expect(all.counts).toEqual({ all: 8, code: 3, tests: 2, markdown: 1, config: 1, other: 1 });
     expect(all.additions).toBe(14);
     const stats = visibleDiff(
       files,
       { ...defaultFilters, group: "code", mode: "only", suffixes: [".go"] },
       updated,
     );
-    expect(stats.counts).toEqual({ all: 2, code: 1, tests: 1, markdown: 0, config: 0 });
+    expect(stats.counts).toEqual({ all: 2, code: 1, tests: 1, markdown: 0, config: 0, other: 0 });
     expect(stats.visible).toEqual([files[1]]);
     expect(stats).toMatchObject({
       viewed: 1,
