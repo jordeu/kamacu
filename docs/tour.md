@@ -91,7 +91,7 @@ For several keystrokes on one button, select **Custom sequence** and give it a l
 
 ## Review the patch
 
-Open **Diff** to compare the worktree with the task base. Choose **Code** to read the implementation first, then check **Tests**, **Markdown** and **Config**. **All** includes binary files and unrecognized file types. Counts show how many files match each choice.
+Open **Diff** to compare the worktree with the task base. Choose **Code** to read the implementation first, then check **Tests**, **Markdown**, **Config** and **Others**. **Others** includes binaries and unrecognized file types. Each file belongs to exactly one type, so the five counts add up to **All**. For example, `cache.test.ts` counts only under **Tests**.
 
 For more room to read the code, select **Full screen diff** next to **Refresh diff**. Press **Esc** or select **Exit full screen** to return to the task. Your filters and draft notes stay in place.
 
