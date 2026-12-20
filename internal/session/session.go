@@ -116,6 +116,8 @@ type Session struct {
 	ptmx   *os.File
 
 	inputMu      sync.Mutex
+	voiceMu      sync.Mutex // serializes a manual hang-up and the subsequent voice command
+	lastVoice    time.Time  // protected by voiceMu
 	observer     *observation.Terminal
 	monitor      MonitorStatus
 	mu           sync.Mutex

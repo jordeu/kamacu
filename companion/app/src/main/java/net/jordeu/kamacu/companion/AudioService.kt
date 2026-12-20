@@ -39,6 +39,7 @@ class AudioService : Service() {
             intent?.data?.schemeSpecificPart == id -> when (intent.action) {
                 MUTE -> connection?.mute(true)
                 UNMUTE -> connection?.mute(false)
+                RESTART_VOICE -> connection?.restartVoice()
                 DISCONNECT -> disconnect()
             }
         }
@@ -169,6 +170,7 @@ class AudioService : Service() {
         const val DISCONNECT = "disconnect"
         const val MUTE = "mute"
         const val UNMUTE = "unmute"
+        const val RESTART_VOICE = "restart_voice"
         const val CHANNEL = "assistant_audio"
         private const val NOTIFICATION = 1
         private const val WAKE_TIMEOUT = 10 * 60_000L
@@ -190,6 +192,9 @@ val Sharing.micTitle get() = when {
 fun Context.statusText(sharing: Sharing): String = when {
     !sharing.ready -> getString(R.string.connecting)
     sharing.routes.paused -> getString(R.string.paused)
+    sharing.voice == VoiceStatus.RESTARTING -> getString(R.string.restarting_voice)
+    sharing.voice == VoiceStatus.CHECK_TERMINAL -> getString(R.string.voice_check)
+    sharing.voice == VoiceStatus.NOT_CONFIGURED -> getString(R.string.voice_configure)
     sharing.muted -> getString(R.string.muted_detail)
     sharing.routes.listening > 0 || sharing.routes.playing > 0 ->
         getString(R.string.routes, sharing.routes.listening, sharing.routes.playing)

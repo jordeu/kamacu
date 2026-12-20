@@ -59,11 +59,18 @@ The household build is minified and non-debuggable. It uses the build machine's 
 | Action | Result |
 | --- | --- |
 | Tap the large microphone | Mute or unmute all microphone input. You keep hearing replies. |
+| **Restart voice call** | Reopen voice in the current assistant conversation. This also works while muted and keeps the mic muted. |
 | Expand **Kamacu Companion** in notifications | Mute, unmute or disconnect without opening the app. Android's notification and lock screen settings control visibility. |
 | Press the selected headset button once | Toggle mute. **Earphone button** offers **Play/pause**, **Next track**, **Previous track** and **Off**. Play/pause also accepts separate play, pause and headset-hook keys. Volume controls keep their normal function. |
 | **Disconnect** | Release the mic, speaker, media buttons and connection. The assistant stays running. To end the agent, use **Stop** on the computer. |
 
-The headset button defaults to **Play/pause**. Disconnect before changing settings. **Connect** waits for audio, then starts the configured assistant if stopped. A running assistant is reused without resending the startup command. If the assistant ends, the phone disconnects. A network failure, audio interruption or server restart can end sharing. Reconnect explicitly. The app never starts the microphone at boot or retries a lost call on its own.
+The headset button defaults to **Play/pause**. Disconnect before changing settings. **Connect** waits for audio, then starts the configured assistant if stopped. A running assistant is reused without resending the startup command. If the assistant ends, the phone disconnects. A network failure, audio interruption or server restart can end sharing. Reconnect explicitly. The app never starts the microphone at boot.
+
+### Recover a voice call
+
+When a provider ends voice after silence, the assistant can still be running. Once the phone has seen that assistant listening, it watches for both of its audio streams to disappear for ten seconds. It then asks Kamacu to reopen voice, even with the screen locked. Silence on an open stream, other agents and ongoing playback do not trigger recovery. Automatic recovery waits while the mic is muted or sharing is paused. Choose **Disconnect** to stop recovery.
+
+Tap **Restart voice call** if you connected after the voice call ended or it seems stuck. For an active call, Kamacu uses Claude's displayed hang-up shortcut or Codex's `/voice stop`, then waits for the streams to close. Both automatic and manual recovery use the configured `/voice call` or `/voice` command. Other startup prompts, including blank prompts, require manual input on the computer. Kamacu leaves a busy agent, a draft or a permission dialog alone. If the restart is unconfirmed, check the terminal before trying again.
 
 ## Inbox notifications and Catch up
 
@@ -85,7 +92,7 @@ If a message changes, review the new version and select the option again. If del
 
 ## If the call is quiet
 
-- **Waiting for a voice call** means the server is connected. Check the assistant terminal on the computer if no voice stream opens. If an earlier call is still using the host's devices, end that voice call and reopen it after connecting the phone. Restart agents that predate Kamacu audio support. The companion leaves their configuration alone.
+- **Waiting for a voice call** means the server is connected. Tap **Restart voice call** if the assistant is idle. If the button is missing after connection, update the Kamacu host and the app. If an earlier call is still using the host's devices, end that call and reopen it after connecting the phone. Restart agents that predate Kamacu audio support.
 - If the notification is hidden, allow notifications for **Assistant audio** and check Android's lock screen settings. If a button opens a music app, pause the other app and reconnect the companion. Some headsets reserve long presses, call controls or double taps for their own functions.
 - If the proxy denies access, check the exact HTTPS hostname, trusted certificate, proxy credentials and WebSocket upgrade support. Browser-based sign-in redirects are unsupported. To remove a saved credential, select **Remove saved token** and save.
 - For a local test with Kamacu on the USB-connected computer's default port, run `adb -s SERIAL reverse tcp:7333 tcp:7333` and enter `http://127.0.0.1:7333`. Use a trusted test phone because other local apps could reach that port. Remove the tunnel with `adb -s SERIAL reverse --remove tcp:7333` when finished.
@@ -98,10 +105,12 @@ If a message changes, review the new version and select the option again. If del
 
 **Connection.** [AudioConnection](../companion/app/src/main/java/net/jordeu/kamacu/companion/AudioConnection.kt) follows [the web client](../web/src/audio/connection.ts) and [the Go audio service](../internal/audio/service.go).
 
-1. Check availability and exclusive ownership with `GET /api/audio`. Open `wss://HOST/api/audio/ws` and send `{"type":"start","includeExisting":false}`. Wait for `ready`. Send the text `ping` every two seconds and terminate after about nine seconds without incoming messages.
+1. Check availability and exclusive ownership with `GET /api/audio`. Open `wss://HOST/api/audio/ws` and send `{"type":"start","includeExisting":false,"voiceControl":true}`. Wait for `ready`. Its optional `voiceControl` ID enables recovery only for this connection. Send the text `ping` every two seconds and terminate after about nine seconds without incoming messages.
 2. After Android grants audio focus and starts playback, check `GET /api/sessions?scope=assistant`. If stopped, send `POST /api/sessions` with `{"kind":"agent","scope":"assistant","headless":true}`. The [host](../internal/session/first_prompt.go) answers startup terminal queries locally while waiting for an untouched composer. A concurrent start triggers a fresh lookup. No prompt is retried and no terminal stream is sent to the phone. While attached, the client periodically checks that the same assistant is still running.
 3. Each `state` message sets the listening and playing routes. An unidentified stream pauses both directions. [PhoneAudio](../companion/app/src/main/java/net/jordeu/kamacu/companion/PhoneAudio.kt) uses Android communication mode and the [Android 12 communication device API](https://developer.android.com/develop/connectivity/bluetooth/ble-audio/audio-manager) to prefer wired, USB and Bluetooth headsets before the phone speaker. Independent `AudioRecord` and `AudioTrack` threads carry 20 ms frames of signed, mono 48 kHz PCM16 in little-endian order (960 samples, 1,920 bytes). Each active direction uses about 96 kB/s before transport overhead.
 4. The mic opens only while an agent is listening and the phone is unmuted. Mute invalidates the current capture immediately and releases the recorder. An in-progress read cannot be sent after a rapid unmute. Playback, audio focus and heartbeats continue. The client drops late mic frames at three queued frames and keeps at most five pending speaker frames. It writes silence between replies to keep the playback route and media keys active. It never saves or logs audio.
+
+5. [Voice recovery](../companion/app/src/main/java/net/jordeu/kamacu/companion/VoiceRecovery.kt) uses `POST /api/assistant/voice/restart` with `connection`, `session_id` and `force`. The [host](../internal/api/assistant_voice.go) verifies the audio owner, selected conversation and current terminal before writing. A fresh microphone stream confirms recovery. The phone retries a refused automatic request at most twice, ten seconds apart, only when the host confirms it wrote nothing. An uncertain or submitted command is never repeated for the same loss.
 
 **Inbox.** [InboxAlerts](../companion/app/src/main/java/net/jordeu/kamacu/companion/InboxAlerts.kt) shares one cancellable long poll between visible activities and the audio service. It uses a separate Android notification channel and no cloud push provider, scheduled work or additional service. [InboxApi](../companion/app/src/main/java/net/jordeu/kamacu/companion/InboxApi.kt) uses the same server, TLS policy, origin and proxy credentials as audio.
 

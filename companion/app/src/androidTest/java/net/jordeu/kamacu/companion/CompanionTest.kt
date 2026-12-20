@@ -26,6 +26,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -48,6 +49,8 @@ class CompanionTest {
     private val mic = AtomicInteger()
     private val pings = AtomicInteger()
     private val launches = AtomicInteger()
+    private val restarts = AtomicInteger()
+    private val automatic = AtomicInteger()
     private val inboxReady = AtomicInteger()
     private val peer = AtomicReference<WebSocket>()
     private val ticker = Executors.newSingleThreadScheduledExecutor()
@@ -58,8 +61,8 @@ class CompanionTest {
         ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
             .bufferedReader().use { it.readText() }
 
-    private fun await(description: String, condition: () -> Boolean) {
-        val deadline = SystemClock.elapsedRealtime() + 8_000
+    private fun await(description: String, timeout: Long = 8_000, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + timeout
         while (!condition()) {
             if (SystemClock.elapsedRealtime() >= deadline) fail("Timed out waiting for $description. ${AudioService.calls.value}")
             Thread.sleep(50)
@@ -98,7 +101,7 @@ class CompanionTest {
                     return
                 }
                 peer.set(webSocket)
-                webSocket.send("""{"type":"ready"}""")
+                webSocket.send("""{"type":"ready","voiceControl":"current"}""")
                 if (launches.get() > 0) webSocket.send(streams)
             }
 
@@ -127,6 +130,18 @@ class CompanionTest {
                         launches.incrementAndGet()
                         peer.get().send(streams)
                         MockResponse().setResponseCode(201).setBody(running)
+                    }
+                    "POST /api/assistant/voice/restart" -> {
+                        val body = JSONObject(request.body.readUtf8())
+                        if (body.getString("connection") != "current" || body.getString("session_id") != "test") {
+                            return MockResponse().setResponseCode(409)
+                        }
+                        if (!body.getBoolean("force")) automatic.incrementAndGet()
+                        restarts.incrementAndGet()
+                        peer.get().send("""{"type":"state"}""")
+                        Thread.sleep(250)
+                        peer.get().send(streams)
+                        MockResponse().setBody("""{"prompt_delivery":"submitted"}""")
                     }
                     else -> MockResponse().setResponseCode(404)
                 }
@@ -172,6 +187,47 @@ class CompanionTest {
         val down = KeyEvent(KeyEvent.ACTION_DOWN, code)
         audio.dispatchMediaKeyEvent(down)
         audio.dispatchMediaKeyEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP))
+    }
+
+    @Test fun automaticRestartInBackgroundAndManualRestartWhileMuted() {
+        val screen = start(ButtonMapping.OFF)
+        val original = AudioService.calls.value!!.id
+        screen.moveToState(Lifecycle.State.CREATED)
+        val lock = InstrumentationRegistry.getArguments().getString("screenOff") == "true"
+        try {
+            if (lock) {
+                shell("input keyevent SLEEP")
+                await("screen off and keyguard") {
+                    !context.getSystemService(PowerManager::class.java).isInteractive &&
+                        context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+                }
+            }
+            peer.get().send("""{"type":"state"}""")
+            await("call resumed automatically", 18_000) {
+                automatic.get() == 1 && AudioService.calls.value?.sharing?.voice == VoiceStatus.READY
+            }
+            checkLive()
+        } finally {
+            if (lock) {
+                shell("input keyevent WAKEUP")
+                shell("wm dismiss-keyguard")
+            }
+        }
+        screen.moveToState(Lifecycle.State.RESUMED)
+        action(R.string.mute).actionIntent.send()
+        checkMuted()
+        screen.onActivity {
+            val button = it.findViewById<View>(R.id.restartVoice)
+            assertTrue(button.isShown && button.isEnabled)
+            button.performClick()
+        }
+        await("manual restart") { restarts.get() == 2 && AudioService.calls.value?.sharing?.voice == VoiceStatus.READY }
+        checkMuted()
+        assertEquals(1, automatic.get())
+        assertEquals(1, launches.get())
+        assertEquals(original, AudioService.calls.value!!.id)
+        action(R.string.unmute).actionIntent.send()
+        checkLive()
     }
 
     @Test fun callSurvivesRecreationAndBackgroundAndAllMuteControls() {

@@ -35,6 +35,8 @@ Kamacu keeps a private working directory per agent beside the database. Claude C
 
 The assistant does not use the task monitoring model. A server restart can reattach a surviving worker without resending the startup prompt. Reloading the tab sharing audio ends that connection. A phone sharing audio through the companion stays connected when you reload a browser. Restarting Kamacu ends audio sharing for either client. Reconnect audio and restart the CLI call if necessary.
 
+When voice ends after silence but the assistant stays running, the [Android companion can reopen the call](android-companion.md#recover-a-voice-call) automatically. You can also tap **Restart voice call** on the phone without restarting the assistant or losing your mute setting.
+
 If you need to sign in or trust a folder, choose **Open terminal → Start without audio**. Complete setup there, stop the assistant, then choose **Start**. Kamacu waits up to 30 seconds for an untouched, ready prompt and never automatically accepts a dialog. If delivery is uncertain, check the terminal before entering a command again. Audio readiness alone doesn't confirm that the provider accepted the call.
 
 ## Skills and context

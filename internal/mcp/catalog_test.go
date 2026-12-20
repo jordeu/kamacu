@@ -291,10 +291,11 @@ func TestCatalogCoversAPI(t *testing.T) {
 		}
 	}
 	for route, reason := range map[string]string{
-		"POST /api/presence/heartbeat":  "browser activity must never be impersonated",
-		"GET /api/frontends/ws":         "only browser tabs register for commands",
-		"POST /api/hooks/sessions/{id}": "reserved for CLI lifecycle callbacks",
-		"GET /api/sessions/{id}/ws":     "interactive transport covered by output, keys and resize tools",
+		"POST /api/assistant/voice/restart": "reserved for the companion holding the live audio connection",
+		"POST /api/presence/heartbeat":      "browser activity must never be impersonated",
+		"GET /api/frontends/ws":             "only browser tabs register for commands",
+		"POST /api/hooks/sessions/{id}":     "reserved for CLI lifecycle callbacks",
+		"GET /api/sessions/{id}/ws":         "interactive transport covered by output, keys and resize tools",
 	} {
 		if !uncovered[route] {
 			t.Errorf("obsolete route exception %s (%s)", route, reason)

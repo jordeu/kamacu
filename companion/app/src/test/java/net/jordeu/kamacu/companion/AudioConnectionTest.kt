@@ -121,6 +121,90 @@ class AudioConnectionTest {
         assertNull(link.frames.capture)
     }
 
+    private fun voiceReady(ws: WebSocket) {
+        ws.send("""{"type":"ready","voiceControl":"current"}""")
+        assertTrue(changes.next().assistantPending)
+        json("[$running]")
+        link.phoneReady()
+        request("GET", "/api/sessions?scope=assistant")
+        assertEquals(VoiceStatus.READY, changes.next().voice)
+    }
+
+    @Test fun automaticRestartTargetsTheAssistantEvenWhenOtherAgentsKeepListening() {
+        val ws = connect()
+        voiceReady(ws)
+        link.onMessage(ws, """{"type":"state","listening":["voice"],"playing":["voice"]}""")
+        assertEquals(Routes(1, 1), changes.next().routes)
+        link.onMessage(ws, """{"type":"state","listening":["other"],"playing":["other"]}""")
+        now = 6_000
+        json("[$running]")
+        link.tick()
+        request("GET", "/api/sessions?scope=assistant")
+        assertTrue(changes.isEmpty())
+        now = 10_000
+        link.onMessage(ws, """{"type":"heartbeat"}""")
+        json("""{"prompt_delivery":"submitted"}""")
+        link.tick()
+        val body = JSONObject(request("POST", "/api/assistant/voice/restart").body.readUtf8())
+        assertEquals(3, body.length())
+        assertEquals("current", body.getString("connection"))
+        assertEquals("voice", body.getString("session_id"))
+        assertFalse(body.getBoolean("force"))
+        assertEquals(VoiceStatus.RESTARTING, changes.next().voice)
+        link.onMessage(ws, """{"type":"state","listening":["voice"],"playing":["voice"]}""")
+        assertEquals(VoiceStatus.READY, changes.next().voice)
+        assertNotNull(link.frames.capture)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test fun manualRestartPreservesMuteAndPlaybackAndAnErrorDoesNotDisconnectOrReplay() {
+        useHttps(trusted = true)
+        val ws = connect()
+        voiceReady(ws)
+        link.mute(true)
+        changes.next()
+        link.onMessage(ws, """{"type":"state","listening":["voice"],"playing":["voice"]}""")
+        changes.next()
+        backend.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0")
+            .setHeadersDelay(250, TimeUnit.MILLISECONDS))
+        link.restartVoice()
+        link.restartVoice()
+        assertTrue(JSONObject(request("POST", "/api/assistant/voice/restart").body.readUtf8()).getBoolean("force"))
+        assertEquals(VoiceStatus.RESTARTING, changes.next().voice)
+        val result = changes.next()
+        assertTrue(result.muted)
+        assertEquals(VoiceStatus.CHECK_TERMINAL, result.voice)
+        val frame = ByteArray(FRAME_BYTES) { 4 }
+        link.onMessage(ws, frame.toByteString())
+        assertArrayEquals(frame, link.frames.nextPlayback())
+        assertNull(link.frames.capture)
+        assertEquals(4, backend.requestCount)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test fun oldServerRetainsAudioWithoutVoiceControls() {
+        val ws = connect()
+        json("[$running]")
+        ready(ws)
+        assertEquals(VoiceStatus.UNAVAILABLE, changes.next().voice)
+        link.restartVoice()
+        assertEquals(3, backend.requestCount)
+        assertTrue(changes.isEmpty())
+    }
+
+    @Test fun pausedOrDisconnectedCallsCannotRestartVoice() {
+        val ws = connect()
+        link.restartVoice()
+        voiceReady(ws)
+        link.onMessage(ws, """{"type":"state","warning":"unknown"}""")
+        assertTrue(changes.next().routes.paused)
+        link.restartVoice()
+        link.stop()
+        link.restartVoice()
+        assertEquals(3, backend.requestCount)
+        assertTrue(changes.isEmpty())
+    }
+
     @Test fun invalidListenerIdCannotEnableRecording() {
         val ws = connect()
         ws.send("""{"type":"ready"}""")

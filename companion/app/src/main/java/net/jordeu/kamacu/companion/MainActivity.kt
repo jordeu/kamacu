@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
             val current = calls.sharing ?: return@setOnClickListener
             control(if (current.muted) AudioService.UNMUTE else AudioService.MUTE)
         }
+        ui.restartVoice.setOnClickListener { control(AudioService.RESTART_VOICE) }
         ui.connect.setOnClickListener {
             when {
                 calls.sharing != null -> control(AudioService.DISCONNECT)
@@ -191,6 +192,9 @@ class MainActivity : ComponentActivity() {
         }
         detail.isVisible = active
         detail.text = saved.address
+        restartVoice.isVisible = share != null && share.voice != VoiceStatus.UNAVAILABLE
+        restartVoice.isEnabled = share != null && !share.routes.paused && share.voice != VoiceStatus.RESTARTING
+        restartVoice.alpha = if (restartVoice.isEnabled) 1f else 0.5f
         privacy.isVisible = !setup && !active
         connect.setText(when {
             setup -> R.string.add_server

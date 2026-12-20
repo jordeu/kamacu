@@ -147,6 +147,17 @@
                 android:text="@string/privacy" />
 
             <Button
+                android:id="@+id/restartVoice"
+                style="@style/TextAction"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginBottom="8dp"
+                android:drawableStart="@drawable/ic_restart"
+                android:drawablePadding="8dp"
+                android:drawableTint="@color/accent"
+                android:text="@string/restart_voice"
+                android:visibility="gone" />
+
+            <Button
                 android:id="@+id/connect"
                 style="@style/Action"
                 android:text="@string/connect" />

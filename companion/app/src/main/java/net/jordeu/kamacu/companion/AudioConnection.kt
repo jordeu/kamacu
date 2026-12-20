@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 
 data class Sharing(
@@ -21,6 +22,7 @@ data class Sharing(
     val routes: Routes = Routes(),
     val assistantPending: Boolean = false,
     val checkTerminal: Boolean = false,
+    val voice: VoiceStatus = VoiceStatus.UNAVAILABLE,
 )
 
 enum class Failure {
@@ -44,6 +46,11 @@ class AudioConnection(
     private var state = Sharing()
     private var assistantId: String? = null
     private var lastCheck = 0L
+    private var voiceControl: String? = null
+    private var recovery: VoiceRecovery? = null
+    private var voiceCall: Call? = null
+    private var listeners = emptySet<String>()
+    private var players = emptySet<String>()
 
     @Volatile private var socket: WebSocket? = null
     val frames = AudioFrames { frame ->
@@ -74,6 +81,8 @@ class AudioConnection(
         frames.close()
         pending?.cancel()
         pending = null
+        voiceCall?.cancel()
+        voiceCall = null
         socket?.cancel()
         socket = null
     }
@@ -100,12 +109,16 @@ class AudioConnection(
         if (now() - lastReceived > 9_000) return fail(Failure.TIMEOUT)
         if (opened && socket?.send("ping") != true) return fail(Failure.NETWORK)
         if (assistantId != null && pending == null && now() - lastCheck >= 5_000) checkAssistant()
+        recovery?.let {
+            if (it.due(now(), state.muted)) restartVoice(force = false)
+            update(state.copy(voice = it.status))
+        }
     }
 
     @Synchronized
     override fun onOpen(webSocket: WebSocket, response: Response) {
         if (stopped) return
-        opened = webSocket.send("""{"type":"start","includeExisting":false}""")
+        opened = webSocket.send("""{"type":"start","includeExisting":false,"voiceControl":true}""")
         if (!opened) fail(Failure.NETWORK)
     }
 
@@ -125,16 +138,19 @@ class AudioConnection(
             val message = JSONObject(text)
             when (message.getString("type")) {
                 "ready" -> if (!state.ready) {
+                    voiceControl = (message.opt("voiceControl") as? String)?.takeIf { it.length in 1..128 }
                     update(state.copy(ready = true, assistantPending = true))
                 }
                 "state" -> {
                     if (!state.ready) return fail(Failure.INVALID)
+                    listeners = message.streams("listening")
+                    players = message.streams("playing")
                     val routes = Routes(
-                        listening = message.streamCount("listening"),
-                        playing = message.streamCount("playing"),
+                        listening = listeners.size,
+                        playing = players.size,
                         paused = message.optString("warning").isNotEmpty(),
                     )
-                    update(state.copy(routes = routes))
+                    update(state.copy(routes = routes, voice = observeVoice(routes)))
                 }
                 "heartbeat" -> Unit
                 else -> fail(Failure.INVALID)
@@ -146,13 +162,16 @@ class AudioConnection(
 
     // The host omits empty routes. Don't use arbitrary non-empty JSON arrays
     // as permission to open a microphone.
-    private fun JSONObject.streamCount(key: String): Int {
-        if (!has(key)) return 0
+    private fun JSONObject.streams(key: String): Set<String> {
+        if (!has(key)) return emptySet()
         val ids = getJSONArray(key)
-        for (i in 0 until ids.length()) {
-            if ((ids.opt(i) as? String).isNullOrBlank()) throw JSONException("Invalid route")
+        return buildSet {
+            for (i in 0 until ids.length()) {
+                val id = ids.opt(i) as? String
+                if (id.isNullOrBlank()) throw JSONException("Invalid route")
+                add(id)
+            }
         }
-        return ids.length()
     }
 
     @Synchronized
@@ -183,7 +202,7 @@ class AudioConnection(
     }
 
     // Match the web assistant's order. Attach silently if already running.
-    // Once attached, never relaunch on an exit or replay a startup prompt.
+    // Once attached, never relaunch on an exit.
     private fun checkAssistant(canLaunch: Boolean = assistantId == null) {
         lastCheck = now()
         http(server.request("/api/sessions?scope=assistant").build()) { _, body ->
@@ -213,11 +232,56 @@ class AudioConnection(
         ) return fail(Failure.EXITED)
         if (assistantId != null) return
         assistantId = id
+        if (voiceControl != null) recovery = VoiceRecovery()
         lastCheck = now()
         update(state.copy(
             assistantPending = false,
             checkTerminal = session.optString("prompt_delivery") in listOf("not_ready", "uncertain"),
+            voice = observeVoice(state.routes),
         ))
+    }
+
+    private fun observeVoice(routes: Routes): VoiceStatus {
+        val voice = recovery ?: return VoiceStatus.UNAVAILABLE
+        val id = assistantId ?: return VoiceStatus.UNAVAILABLE
+        voice.routes(now(), id in listeners, id in players, routes.paused)
+        return voice.status
+    }
+
+    // This action has its own one-shot request. A refusal or a lost response
+    // must not disrupt playback, assistant health checks or microphone mute.
+    @Synchronized
+    fun restartVoice(force: Boolean = true) {
+        val voice = recovery ?: return
+        if (stopped || voiceCall != null || state.routes.paused || voice.status == VoiceStatus.RESTARTING) return
+        val body = JSONObject().put("session_id", assistantId).put("connection", voiceControl)
+            .put("force", force).toString()
+        val call = client.newCall(server.post("/api/assistant/voice/restart", body).build())
+        call.timeout().timeout(12, TimeUnit.SECONDS)
+        voiceCall = call
+        voice.begin(now(), force)
+        update(state.copy(voice = voice.status, checkTerminal = false))
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = finish("uncertain")
+
+            override fun onResponse(call: Call, response: Response) {
+                val delivery = response.use {
+                    if (!it.isSuccessful) null else runCatching {
+                        JSONObject(it.peekBody(1024).string()).getString("prompt_delivery")
+                    }.getOrNull()
+                }
+                finish(delivery ?: "uncertain")
+            }
+
+            private fun finish(delivery: String) {
+                synchronized(this@AudioConnection) {
+                    if (stopped) return
+                    voiceCall = null
+                    voice.result(now(), force, delivery)
+                    update(state.copy(voice = observeVoice(state.routes)))
+                }
+            }
+        })
     }
 
     private fun http(request: Request, result: (Int, String) -> Unit) {

@@ -9,11 +9,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/google/uuid"
 	"kamacu/internal/session"
 )
 
@@ -84,8 +86,21 @@ type Service struct {
 	unavailable string
 	mu          sync.Mutex
 	owner       context.CancelFunc
+	voiceID     string
+	routes      state
 	closed      bool
 	clients     sync.WaitGroup
+}
+
+// VoiceRoute pins an assistant action to the same live audio connection.
+// The first state, including an empty one, comes from the device graph.
+func (s *Service) VoiceRoute(connection, id string) (listening, playing, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || connection == "" || s.voiceID != connection || s.routes.Type != "state" || s.routes.Warning != "" {
+		return false, false, false
+	}
+	return slices.Contains(s.routes.Listening, id), slices.Contains(s.routes.Playing, id), true
 }
 
 func New(m *session.Manager, origins []string) *Service {
@@ -178,6 +193,7 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		s.mu.Lock()
 		s.owner = nil
+		s.voiceID, s.routes = "", state{}
 		s.mu.Unlock()
 		s.clients.Done()
 	}()
@@ -186,6 +202,7 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	var hello struct {
 		Type            string `json:"type"`
 		IncludeExisting bool   `json:"includeExisting"`
+		VoiceControl    bool   `json:"voiceControl"`
 	}
 	kind, data, err := c.Read(start)
 	if err != nil || kind != websocket.MessageText || len(data) > 256 || json.Unmarshal(data, &hello) != nil || hello.Type != "start" {
@@ -205,7 +222,15 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	stop()
 	defer x.release()
 	go readMic(ctx, c, x, cancel)
-	if !send(ctx, c, websocket.MessageText, []byte(`{"type":"ready"}`)) {
+	ready := map[string]string{"type": "ready"}
+	if hello.VoiceControl {
+		ready["voiceControl"] = uuid.NewString()
+		s.mu.Lock()
+		s.voiceID = ready["voiceControl"]
+		s.mu.Unlock()
+	}
+	msg, _ := json.Marshal(ready)
+	if !send(ctx, c, websocket.MessageText, msg) {
 		return
 	}
 	tick := time.NewTicker(heartbeat)
@@ -223,6 +248,9 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		case status := <-x.states:
 			status.Type = "state"
+			s.mu.Lock()
+			s.routes = status
+			s.mu.Unlock()
 			msg, _ := json.Marshal(status)
 			if !send(ctx, c, websocket.MessageText, msg) {
 				return

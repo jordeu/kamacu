@@ -136,6 +136,58 @@ func TestAudioOrigin(t *testing.T) {
 	}
 }
 
+func TestVoiceControlFollowsAudioOwner(t *testing.T) {
+	s, host, url := socketFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	c := openSocket(t, url)
+	if err := c.Write(ctx, websocket.MessageText, []byte(`{"type":"start","voiceControl":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	_, data, err := c.Read(ctx)
+	var ready map[string]string
+	if err != nil || json.Unmarshal(data, &ready) != nil || ready["voiceControl"] == "" {
+		t.Fatal(string(data), err)
+	}
+	id := ready["voiceControl"]
+	x := <-host.opened
+	if _, _, ok := s.VoiceRoute(id, "assistant"); ok {
+		t.Fatal("voice commands enabled before the first graph state")
+	}
+	sendState := func(status state) {
+		x.states <- status
+		if _, _, err := c.Read(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sendState(state{Listening: []string{"other"}, Playing: []string{"assistant"}})
+	if l, p, ok := s.VoiceRoute(id, "assistant"); !ok || l || !p {
+		t.Fatal("assistant confused with another listener")
+	}
+	if _, _, ok := s.VoiceRoute("old", "assistant"); ok {
+		t.Fatal("accepted stale connection")
+	}
+	sendState(state{Warning: "unknown stream"})
+	if _, _, ok := s.VoiceRoute(id, "assistant"); ok {
+		t.Fatal("accepted a paused connection")
+	}
+	sendState(state{})
+	if l, p, ok := s.VoiceRoute(id, "assistant"); !ok || l || p {
+		t.Fatal("missing empty route")
+	}
+	c.CloseNow()
+	<-host.released
+	for deadline := time.Now().Add(time.Second); ; {
+		if _, _, ok := s.VoiceRoute(id, "assistant"); !ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("disconnected owner retained control")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestAudioExchange(t *testing.T) {
 	s, host, url := socketFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
