@@ -33,7 +33,7 @@ export function Column({ status, tasks, headerAction, topSlot }: ColumnProps) {
   const snoozed = status === "todo" ? tasks.filter((t) => t.snoozed_until) : [];
 
   return (
-    <div className="flex min-h-0 w-[calc(100vw-3rem)] min-w-0 shrink-0 snap-start md:w-auto md:min-w-[220px] md:flex-1 flex-col">
+    <div data-slot="board-column" className="flex min-h-0 w-[calc(100vw-3rem)] min-w-0 shrink-0 snap-start md:w-auto md:min-w-[220px] md:flex-1 flex-col">
       <div className="flex items-center gap-2 px-2 pb-3">
         <Icon aria-hidden="true" className={cn("size-4", color)} />
         <span className="text-sm font-semibold">{STATUS_LABELS[status]}</span>

@@ -4,6 +4,7 @@ import type { Artifact } from "@/api/artifacts";
 import { useFullscreenPane } from "@/components/terminal/fullscreenViewport";
 import { Button } from "@/components/ui/button";
 import { AudioButton } from "@/audio/AudioSharing";
+import { isTV } from "@/tv/platform";
 
 // The displayed revision is intentionally independent of the polled revision.
 // Hidden tabs remain mounted; unopened tabs do not start a document or scripts.
@@ -19,12 +20,15 @@ export function ArtifactTab({ artifact, active }: { artifact: Artifact; active: 
   }
 
   const fullscreenLabel = fullscreen ? "Exit full screen" : "Full screen artifact";
+  const tvPreview = fullscreen && isTV();
 
   return (
     <div
       ref={paneRef}
       data-artifact-id={artifact.id}
       data-artifact-revision={revision ?? undefined}
+      data-tv-artifact={tvPreview ? "" : undefined}
+      tabIndex={tvPreview ? -1 : undefined}
       role={fullscreen ? "dialog" : undefined}
       aria-modal={fullscreen ? true : undefined}
       aria-label={fullscreen ? artifact.title : undefined}
@@ -40,7 +44,7 @@ export function ArtifactTab({ artifact, active }: { artifact: Artifact; active: 
         : "h-full min-h-[320px]"}`}
     >
       {active && revision && (
-        <div className={`flex shrink-0 flex-wrap items-center gap-1 sm:gap-2 ${fullscreen
+        <div data-artifact-controls="" className={`flex shrink-0 flex-wrap items-center gap-1 sm:gap-2 ${fullscreen
           ? "pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
           : ""}`}>
           {revision !== artifact.revision && (

@@ -156,7 +156,7 @@ export function ActiveSessionsBar() {
       {/* Expanded panel — rendered ABOVE the collapsed bar so it floats UP over
           content (overlay; never reflows the xterm terminals, D-03). */}
       {!collapsed && (
-        <div className="max-h-[50dvh] overflow-y-auto overscroll-contain md:max-h-80 border-t border-border bg-sidebar p-3 transition-[max-height,opacity] duration-150 ease-out motion-reduce:transition-none">
+        <div data-sessions-list="" className="max-h-[50dvh] overflow-y-auto overscroll-contain md:max-h-80 border-t border-border bg-sidebar p-3 transition-[max-height,opacity] duration-150 ease-out motion-reduce:transition-none">
           {total === 0 ? (
             <div className="flex flex-col gap-1 py-6 text-center">
               <div className="text-sm text-muted-foreground">

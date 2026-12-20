@@ -13,7 +13,10 @@ interface Pane {
   element: HTMLElement;
   fullscreen: boolean;
   expand: (expanded: boolean) => void;
+  scroll?: (direction: ScrollDirection) => boolean;
 }
+
+export type ScrollDirection = "up" | "down" | "top" | "bottom";
 
 let tabs: Tabs | undefined;
 const panes = new Set<Pane>();
@@ -39,12 +42,12 @@ export function currentTabs() {
 }
 
 export function useFrontendPane(
-  ref: RefObject<HTMLElement | null>, active: boolean, fullscreen: boolean, expand: Pane["expand"],
+  ref: RefObject<HTMLElement | null>, active: boolean, fullscreen: boolean, expand: Pane["expand"], scroll?: Pane["scroll"],
 ) {
   // A loading/error branch can replace the DOM node without changing the tab.
   useLayoutEffect(() => {
     if (!active || !ref.current) return;
-    const pane = { element: ref.current, fullscreen, expand };
+    const pane = { element: ref.current, fullscreen, expand, scroll };
     panes.add(pane);
     changed();
     return () => {

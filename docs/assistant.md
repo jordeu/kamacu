@@ -53,10 +53,12 @@ In **Settings → Agents → Assistant**, expand **Skills and context**. Enter i
 
 Each browser profile saves its name and permission locally for this Kamacu origin. Each open tab has a different ID, including duplicate tabs. The menu shows the browser's name and connection status. The assistant can target a named device even when you are speaking through another one.
 
+For [Kamacu TV](../tv/README.md), open the same server on both devices and start the assistant on your phone. Try “Show the latest report full screen on Kamacu TV.” The TV is a named display. Your microphone and spoken replies stay on the phone.
+
 | MCP control | Access for MCP clients with the instance token |
 | --- | --- |
-| **Navigation only** (default) | Inspect the current Kamacu view, open pages and sessions, switch tabs, change full screen and open or close Catch up. |
-| **Navigation and interaction** | Also inspect control labels, click controls, fill fields, select options, focus, scroll and press supported keys. These actions can change data. Enable this only for trusted clients. |
+| **Navigation only** (default) | Inspect and scroll the current view or artifact, open pages and sessions, switch tabs, expand or collapse the project sidebar, change full screen and open or close Catch up. |
+| **Navigation and interaction** | Also inspect control labels, click controls, fill fields, select options, focus or scroll specific controls and press supported keys. These actions can change data. Enable this only for trusted clients. |
 | **Off** | Disconnect this browser from the control service. Ordinary presence updates and other Kamacu MCP tools continue to work. |
 
 These permissions apply to connected Kamacu pages. They grant no browser-wide access, arbitrary script execution or access to other sites. Microphone and browser control permissions stay local. For terminal input and Inbox replies, clients use the dedicated tools with the user's approval. See [the MCP workflow](mcp.md#show-something-in-a-connected-browser).

@@ -27,6 +27,7 @@ type frontendCommand struct {
 	MessageID   string  `json:"message_id,omitempty"`
 	Section     string  `json:"section,omitempty"`
 	Fullscreen  *bool   `json:"fullscreen,omitempty"`
+	SidebarOpen *bool   `json:"sidebar_open,omitempty"`
 	Ref         string  `json:"ref,omitempty"`
 	Value       *string `json:"value,omitempty"`
 	Offset      int     `json:"offset,omitempty"`
@@ -34,8 +35,11 @@ type frontendCommand struct {
 
 func (c frontendCommand) interactive() bool {
 	switch c.Action {
-	case "inspect", "open", "fullscreen", "close":
+	case "inspect", "open", "fullscreen", "sidebar", "close":
 		return false
+	case "scroll":
+		// Targeting a control by reference still requires interaction.
+		return c.Ref != ""
 	}
 	return true
 }
@@ -43,7 +47,7 @@ func (c frontendCommand) interactive() bool {
 var errFrontendCommand = errors.New("invalid parameters for this frontend action")
 
 func (h *frontendHub) resolve(ctx context.Context, c *frontendCommand) error {
-	if c.Revision != "" || c.Offset != 0 {
+	if c.Revision != "" || c.Offset != 0 || (c.Action == "sidebar") != (c.SidebarOpen != nil) {
 		return errFrontendCommand
 	}
 	if c.Action != "open" {
@@ -52,12 +56,12 @@ func (h *frontendHub) resolve(ctx context.Context, c *frontendCommand) error {
 			return errFrontendCommand
 		}
 		switch c.Action {
-		case "close", "fullscreen":
+		case "close", "fullscreen", "sidebar":
 			if c.Ref == "" && c.Value == nil {
 				return nil
 			}
 		case "click", "focus", "fill", "select", "press", "scroll":
-			if c.Ref == "" || len(c.Ref) > 80 || strings.ContainsFunc(c.Ref, unicode.IsControl) {
+			if (c.Ref == "" && c.Action != "scroll") || len(c.Ref) > 80 || strings.ContainsFunc(c.Ref, unicode.IsControl) {
 				return errFrontendCommand
 			}
 			if c.Action == "click" || c.Action == "focus" {
@@ -73,8 +77,12 @@ func (h *frontendHub) resolve(ctx context.Context, c *frontendCommand) error {
 					}
 				case "scroll":
 					switch *c.Value {
-					case "up", "down", "left", "right", "top", "bottom":
+					case "up", "down", "top", "bottom":
 						return nil
+					case "left", "right":
+						if c.Ref != "" {
+							return nil
+						}
 					}
 				default:
 					return nil

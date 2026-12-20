@@ -77,7 +77,7 @@ export default function TerminalPage() {
       {/* Body — session rail (fixed 220px) + terminal pane filling the rest;
           pane height fills the viewport below the header. */}
       <div className="flex min-h-0 flex-1 flex-col gap-3 px-3 pb-3 md:flex-row md:gap-4 md:px-6 md:pb-6">
-        <div className="flex shrink-0 gap-px overflow-x-auto md:w-[220px] md:flex-col md:overflow-y-auto">
+        <div data-session-rail="" className="flex shrink-0 gap-px overflow-x-auto md:w-[220px] md:flex-col md:overflow-y-auto">
           {isLoading ? (
             <>
               <Skeleton className="h-12 w-full" />

@@ -7,6 +7,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import { Button } from "@/components/ui/button";
 import { AudioButton } from "@/audio/AudioSharing";
+import { isTV } from "@/tv/platform";
 import { Delayed } from "@/components/Delayed";
 import { useStopSession } from "@/api/sessions";
 import {
@@ -72,18 +73,26 @@ function SessionTerminal({
   active = true,
   autoFocus = false,
 }: TerminalPaneProps) {
-  const { paneRef, fullscreen, setFullscreen } = useFullscreenPane(active);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [showKeyboard, setShowKeyboard] = useState(false);
   const keyboardId = useId();
   const [term, setTerm] = useState<Terminal | null>(null);
+  const { paneRef, fullscreen, setFullscreen } = useFullscreenPane(active, (direction) => {
+    // Remote navigation only moves local scrollback. Wheel and keyboard
+    // events can write to the PTY, especially in alternate-screen programs.
+    if (!term || term.buffer.active.type !== "normal" || !term.buffer.active.baseY) return false;
+    if (direction === "top") term.scrollToTop();
+    else if (direction === "bottom") term.scrollToBottom();
+    else term.scrollPages(direction === "up" ? -1 : 1);
+    return true;
+  });
   const [conn, setConn] = useState<ConnState>({ kind: "connecting" });
   const [stopping, setStopping] = useState(false);
 
   const focusedSession = useRef<string | null>(null);
   useEffect(() => {
     if (!active) focusedSession.current = null;
-    if (active && autoFocus && term && conn.kind === "connected" && focusedSession.current !== sessionId) {
+    if (active && autoFocus && !isTV() && term && conn.kind === "connected" && focusedSession.current !== sessionId) {
       const frame = requestAnimationFrame(() => { term.focus(); focusedSession.current = sessionId; });
       return () => cancelAnimationFrame(frame);
     }
@@ -394,6 +403,9 @@ function SessionTerminal({
         className={`relative min-h-0 flex-1 bg-[#09090b] p-2${
           dimTerminal ? " opacity-50 brightness-75" : ""
         }`}
+        tabIndex={isTV() ? 0 : undefined}
+        data-tv-terminal={isTV() ? "" : undefined}
+        aria-label={isTV() ? "Terminal. Press OK to send keys, Back to return to navigation." : undefined}
         onClick={() => term?.focus()}
       >
         {/* Reserve touch panning here from the first contact, before a second

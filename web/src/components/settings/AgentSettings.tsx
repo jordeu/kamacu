@@ -9,11 +9,14 @@ import { NotificationModel } from "./NotificationModel";
 import { NotificationRules } from "./NotificationRules";
 import { ScratchpadSection } from "./ScratchpadSection";
 import { NotificationSchedule } from "@/components/inbox/NotificationSchedule";
+import { isTV } from "@/tv/platform";
 
 const categories = [
   { id: "coding", name: "Coding agents", description: "Install your CLI and sign in on the Kamacu server. Kamacu checks for the executable only. Commands that depend on the worktree are checked at launch." },
   { id: "integrations", name: "Kamacu integrations", description: "Connect installed agents to project context and Kamacu tools." },
-  { id: "assistant", name: "Assistant", description: "Use the assistant icon at the bottom left to talk to a CLI agent and control Kamacu." },
+  { id: "assistant", name: "Assistant", description: isTV()
+    ? "Choose a name for this TV. Ask the assistant on your phone to show a view here by name."
+    : "Use the assistant icon at the bottom left to talk to a CLI agent and control Kamacu." },
   { id: "monitoring", name: "Terminal monitoring" },
   { id: "notifications", name: "Notifications", description: "Configure how Kamacu processes and sends notifications." },
   { id: "inbox", name: "Inbox automation", description: "Choose how Kamacu handles eligible new Inbox items." },

@@ -20,6 +20,7 @@ function fixture() {
   const app: BrowserView = {
     name: "Desktop", mode: "navigate", clientId: crypto.randomUUID(), route: "/inbox", search: "",
     workspaceId: 1, audio: "off", assistantOpen: false, catchUp: false,
+    sidebarOpen: false, setSidebarOpen: vi.fn((open) => { app.sidebarOpen = open; }),
     setAssistantOpen: vi.fn(), openCatchUp: vi.fn(), closeCatchUp: vi.fn(),
     navigate: vi.fn((url) => { app.route = url; }), client: new QueryClient(),
   };
@@ -91,6 +92,44 @@ it("checks local permission and rejects late commands from suspended tabs or pre
   socket.onclose();
   await socket.request({action:"open", view:"inbox"});
   expect(app.navigate).toHaveBeenCalledTimes(1);
+  link.dispose();
+});
+
+it("allows only vertical content scrolling without a ref in navigate mode", async () => {
+  const { app, socket, link } = fixture();
+  const main = {
+    clientHeight: 100, scrollHeight: 600, scrollTop: 200, scrollTo: vi.fn(), closest: () => null,
+  };
+  Object.assign(document, { querySelector: (selector: string) => selector === "main" ? main : null });
+  vi.stubGlobal("getComputedStyle", () => ({ overflowY: "auto" }));
+  for (const [value, top] of Object.entries({ up: 120, down: 280, top: 0, bottom: 600 })) {
+    await socket.request({ action: "scroll", value });
+    expect(socket.last().error).toBeUndefined();
+    expect(main.scrollTo).toHaveBeenLastCalledWith({ top, behavior: "instant" });
+  }
+  await socket.request({ action: "scroll", value: "down", ref: "button" });
+  expect(socket.last().error).toMatch(/navigation only/);
+  for (const value of ["left", "right", "", undefined]) {
+    await socket.request({ action: "scroll", value });
+    expect(socket.last().error).toMatch(/Scroll up/);
+  }
+  expect(main.scrollTo).toHaveBeenCalledTimes(4);
+  expect(app.navigate).not.toHaveBeenCalled();
+  link.dispose();
+});
+
+it("sets the sidebar in navigate mode without changing the route or toggling on retries", async () => {
+  const { app, socket, link } = fixture();
+  expect(socket.last().sidebar_open).toBe(false);
+  await socket.request({ action: "sidebar" });
+  expect(socket.last().error).toMatch(/sidebar_open/);
+  for (const open of [true, true, false, false]) {
+    await socket.request({ action: "sidebar", sidebar_open: open });
+    expect(socket.last()).toMatchObject({ type: "result", mode: "navigate", route: "/inbox", sidebar_open: open });
+    expect(socket.last().error).toBeUndefined();
+  }
+  expect(app.setSidebarOpen).toHaveBeenCalledTimes(2);
+  expect(app.navigate).not.toHaveBeenCalled();
   link.dispose();
 });
 

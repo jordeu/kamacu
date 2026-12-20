@@ -1,11 +1,15 @@
 package api
 
 import (
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 )
+
+//go:embed artifact_scroll.js
+var artifactScroll string
 
 // renderArtifactHTML streams uploaded markup as inert base64. When Connection
 // Allowlists are enabled, native WebRTC blocking is verified before parsing it;
@@ -76,6 +80,7 @@ document.addEventListener("DOMContentLoaded", () => setTimeout(() => {
   // remains subject to the CSP sandbox and any enabled connection allowlist.
   document.open();
   window.addEventListener("load", () => report("ready"), {once: true});
+  `+artifactScroll+`
   document.write(content);
   document.close();
 }, 0), {once: true});

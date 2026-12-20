@@ -60,6 +60,7 @@ type serveCmd struct {
 	claudeBin           string
 	devOrigins          []string
 	allowedHosts        []string
+	tvDiscovery         string
 	insecureAllowRemote bool
 	noIntegrationSync   bool
 }
@@ -71,7 +72,7 @@ func (serveCmd) Synopsis() string {
 }
 
 func (serveCmd) Usage() string {
-	return `kamacu serve [--debug] [--addr A] [--db D] [--claude-bin B] [--dev-origin H] [--allowed-host H] [--insecure-allow-remote] [--no-integration-sync]
+	return `kamacu serve [--debug] [--addr A] [--db D] [--claude-bin B] [--dev-origin H] [--allowed-host H] [--tv-discovery[=https://host:port]] [--insecure-allow-remote] [--no-integration-sync]
 `
 }
 
@@ -93,10 +94,22 @@ func (c *serveCmd) SetFlags(f *flag.FlagSet) {
 		c.allowedHosts = append(c.allowedHosts, host)
 		return nil
 	})
+	f.BoolFunc("tv-discovery", "announce the private HTTPS address on the LAN for Kamacu TV (defaults to the single --allowed-host on port 443, or use --tv-discovery=https://host:port)", func(value string) error {
+		if value == "" {
+			return fmt.Errorf("specify --tv-discovery or --tv-discovery=https://host:port")
+		}
+		c.tvDiscovery = value
+		return nil
+	})
 	f.BoolVar(&c.insecureAllowRemote, "insecure-allow-remote", false, "opt-in: allow binding --addr to a non-loopback address (NO AUTH — anyone who can reach the address gets a shell)")
 }
 
 func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subcommands.ExitStatus {
+	discovery, err := c.discoveryTarget()
+	if err != nil {
+		slog.Error("invalid --tv-discovery", "error", err)
+		return subcommands.ExitUsageError
+	}
 	// Validate before the supervisor binds. Invalid addresses go through the
 	// normal startup diagnostics below, without opening a socket.
 	var bindErr error
@@ -598,6 +611,15 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	server := &http.Server{Handler: handler, BaseContext: func(net.Listener) context.Context { return ctx }}
 	stopped := make(chan error, 1)
 	go func() { stopped <- server.Serve(listener) }()
+	if discovery != nil {
+		advertiser, err := discovery.announce()
+		if err != nil {
+			slog.Warn("Kamacu TV discovery unavailable", "error", err)
+		} else {
+			defer advertiser.Shutdown()
+			slog.Info("Kamacu TV discovery enabled", "host", discovery.host, "port", discovery.port)
+		}
+	}
 	select {
 	case err := <-stopped:
 		slog.Error("server stopped", "error", err)

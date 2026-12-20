@@ -1,4 +1,4 @@
-import { lazy, useEffect, useRef, useState } from "react";
+import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Popover } from "radix-ui";
@@ -19,7 +19,9 @@ const settingsPath = "/settings?section=agents&agent=assistant";
 export function Assistant() {
   const audio = useAudioSharing();
   const frontend = useFrontend();
-  if (!audio || !frontend) return null;
+  if (!frontend) return null;
+  // A display can show the running assistant without owning its call.
+  if (!audio) return frontend.assistantOpen ? <AssistantDisplay onClose={() => frontend.setAssistantOpen(false)} /> : null;
   return <AssistantControls audio={audio} frontend={frontend} />;
 }
 
@@ -27,7 +29,6 @@ function AssistantControls({ audio, frontend }: {
   audio: Sharing;
   frontend: NonNullable<ReturnType<typeof useFrontend>>;
 }) {
-  const client = useQueryClient();
   const config = useAssistantConfig();
   const sessions = useAssistantSession();
   const session = sessions.data;
@@ -53,12 +54,6 @@ function AssistantControls({ audio, frontend }: {
       owner.release();
     }
   }, [owner, sessions.isSuccess, running, session?.id]);
-
-  useEffect(() => {
-    if (!assistantOpen) return;
-    setAssistantSession(running ? session?.id : null);
-    return () => setAssistantSession(undefined);
-  }, [assistantOpen, running, session?.id]);
 
   function openTerminal(open: boolean) {
     setMenuOpen(false);
@@ -138,12 +133,6 @@ function AssistantControls({ audio, frontend }: {
       <Play />Start
     </Button>
   );
-  const minimize = (
-    <Button size="icon-sm" variant="ghost" aria-label="Minimize assistant terminal" title="Minimize assistant terminal" onClick={() => openTerminal(false)}>
-      <Minus />
-    </Button>
-  );
-
   return (
     <>
       <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
@@ -210,45 +199,82 @@ function AssistantControls({ audio, frontend }: {
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
-      {attached && createPortal(
-        <section
-          data-kamacu-assistant="" data-local-only="" aria-label="Assistant terminal" hidden={!assistantOpen}
-          className={cn(
-            "fixed bottom-[calc(3rem+env(safe-area-inset-bottom))] left-2 z-40 h-[min(34rem,calc(100dvh-4rem))] w-[min(46rem,calc(100vw-1rem))] flex-col rounded-xl border bg-background shadow-2xl md:bottom-11",
-            assistantOpen ? "flex" : "hidden",
-          )}
-        >
-          {!running && (
-            <div className="flex shrink-0 flex-wrap items-center gap-2 p-2">
-              <span className="mr-auto px-1 text-sm font-medium">Kamacu assistant</span>
-              <div className="flex flex-wrap items-center gap-1">
-                {startButton}
-                <Button variant="outline" disabled={busy || sessions.isPending || sessions.isError} onClick={() => launch(true)}>Start without audio</Button>
-                {minimize}
-              </div>
-            </div>
-          )}
-          {notice && <p className="px-3 py-1 text-xs text-amber-500" role="status">{notice}</p>}
-          {session ? (
-            <ContentBoundary>
-              <Terminal
-                active={assistantOpen} sessionId={session.id} label={session.label} status={session.status} exitCode={session.exitCode} autoFocus
-                onSessionExit={() => void client.invalidateQueries({ queryKey: ["sessions", "assistant"] })}
-                headerMenu={running && <>
-                  <Button size="sm" variant="ghost" className="text-destructive" onClick={stopAssistant} disabled={stopping}>Stop</Button>
-                  {minimize}
-                </>}
-                exitedActions={<span />}
-              />
-            </ContentBoundary>
-          ) : (
-            <div className="grid flex-1 place-content-center justify-items-center gap-3 p-6 text-center text-sm text-muted-foreground">
-              <Bot className="size-8" />
-              <p className="max-w-sm">Start with browser audio to send the configured prompt. Start without audio to type or finish signing in.</p>
-            </div>
-          )}
-        </section>, document.body,
-      )}
+      {attached && <AssistantTerminal
+        session={session} assistantOpen={assistantOpen} onClose={() => openTerminal(false)}
+        notice={notice}
+        start={<>
+          {startButton}
+          <Button variant="outline" disabled={busy || sessions.isPending || sessions.isError} onClick={() => launch(true)}>Start without audio</Button>
+        </>}
+        stop={<Button size="sm" variant="ghost" className="text-destructive" onClick={stopAssistant} disabled={stopping}>Stop</Button>}
+      />}
     </>
+  );
+}
+
+function AssistantDisplay({ onClose }: { onClose: () => void }) {
+  const { data } = useAssistantSession();
+  return <AssistantTerminal session={data} assistantOpen onClose={onClose} />;
+}
+
+function AssistantTerminal({ session, assistantOpen, onClose, start, stop, notice }: {
+  session: ReturnType<typeof useAssistantSession>["data"];
+  assistantOpen: boolean;
+  onClose: () => void;
+  start?: ReactNode;
+  stop?: ReactNode;
+  notice?: string;
+}) {
+  const client = useQueryClient();
+  const running = session?.status === "running";
+  useEffect(() => {
+    if (!assistantOpen) return;
+    setAssistantSession(running ? session?.id : null);
+    return () => setAssistantSession(undefined);
+  }, [assistantOpen, running, session?.id]);
+
+  const minimize = (
+    <Button size="icon-sm" variant="ghost" aria-label="Minimize assistant terminal" title="Minimize assistant terminal" onClick={onClose}>
+      <Minus />
+    </Button>
+  );
+
+  return createPortal(
+    <section
+      data-kamacu-assistant="" data-local-only="" aria-label="Assistant terminal" hidden={!assistantOpen}
+      className={cn(
+        "fixed bottom-[calc(3rem+env(safe-area-inset-bottom))] left-2 z-40 h-[min(34rem,calc(100dvh-4rem))] w-[min(46rem,calc(100vw-1rem))] flex-col rounded-xl border bg-background shadow-2xl md:bottom-11",
+        assistantOpen ? "flex" : "hidden",
+      )}
+    >
+      {!running && (
+        <div className="flex shrink-0 flex-wrap items-center gap-2 p-2">
+          <span className="mr-auto px-1 text-sm font-medium">Kamacu assistant</span>
+          <div className="flex flex-wrap items-center gap-1">
+            {start}
+            {minimize}
+          </div>
+        </div>
+      )}
+      {notice && <p className="px-3 py-1 text-xs text-amber-500" role="status">{notice}</p>}
+      {session ? (
+        <ContentBoundary>
+          <Terminal
+            active={assistantOpen} sessionId={session.id} label={session.label} status={session.status} exitCode={session.exitCode} autoFocus
+            onSessionExit={() => void client.invalidateQueries({ queryKey: ["sessions", "assistant"] })}
+            headerMenu={running && <>
+              {stop}
+              {minimize}
+            </>}
+            exitedActions={<span />}
+          />
+        </ContentBoundary>
+      ) : (
+        <div className="grid flex-1 place-content-center justify-items-center gap-3 p-6 text-center text-sm text-muted-foreground">
+          <Bot className="size-8" />
+          <p className="max-w-sm">{start ? "Start with browser audio to send the configured prompt. Start without audio to type or finish signing in." : "Start the assistant on your phone to see its terminal here."}</p>
+        </div>
+      )}
+    </section>, document.body,
   );
 }

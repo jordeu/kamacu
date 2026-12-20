@@ -142,7 +142,7 @@ func TestFrontendTargetAndAcknowledgement(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
-	connect := func(mode string) (*websocket.Conn, frontendMessage) {
+	connect := func(mode string, sidebarOpen *bool) (*websocket.Conn, frontendMessage) {
 		t.Helper()
 		c, _, err := websocket.Dial(ctx, srv.URL+"/api/frontends/ws", &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {srv.URL}}})
 		if err != nil {
@@ -151,6 +151,7 @@ func TestFrontendTargetAndAcknowledgement(t *testing.T) {
 		t.Cleanup(func() { c.CloseNow() })
 		msg := frontendMessage{Type: "state"}
 		msg.ClientID, msg.Mode, msg.Name, msg.Route, msg.Audio = uuid.NewString(), mode, "Laptop", "/inbox", "off"
+		msg.SidebarOpen = sidebarOpen
 		if err := wsjson.Write(ctx, c, msg); err != nil {
 			t.Fatal(err)
 		}
@@ -160,8 +161,9 @@ func TestFrontendTargetAndAcknowledgement(t *testing.T) {
 		}
 		return c, msg
 	}
-	a, first := connect("navigate")
-	b, second := connect("interact")
+	expanded := true
+	a, first := connect("navigate", &expanded)
+	b, second := connect("interact", nil) // A tab loaded before sidebar control was added.
 	list := waitCount(2)
 	if list[0].Name != list[1].Name || list[0].ClientID == list[1].ClientID {
 		t.Fatal(list)
@@ -179,6 +181,23 @@ func TestFrontendTargetAndAcknowledgement(t *testing.T) {
 		{`{"action":"press","ref":"a","value":"Control+l"}`, 400},
 		{`{"action":"inspect"}`, 400},
 		{`{"action":"fullscreen"}`, 400},
+		{`{"action":"sidebar"}`, 400},
+		{`{"action":"sidebar","sidebar_open":"false"}`, 400},
+		{`{"action":"sidebar","sidebar_open":false,"ref":"a"}`, 400},
+		{`{"action":"sidebar","sidebar_open":true,"value":"click"}`, 400},
+		{`{"action":"sidebar","sidebar_open":true,"fullscreen":false}`, 400},
+		{`{"action":"sidebar","sidebar_open":false,"view":"inbox"}`, 400},
+		{`{"action":"open","view":"inbox","sidebar_open":false}`, 400},
+		{`{"action":"click","ref":"a","sidebar_open":true}`, 400},
+		{`{"action":"scroll"}`, 400},
+		{`{"action":"scroll","value":"left"}`, 400},
+		{`{"action":"scroll","value":"right"}`, 400},
+		{`{"action":"scroll","value":"all"}`, 400},
+		{`{"action":"scroll","value":"down","view":"inbox"}`, 400},
+		{`{"action":"scroll","value":"down","sidebar_open":true}`, 400},
+		{`{"action":"scroll","value":"down","fullscreen":false}`, 400},
+		{`{"action":"scroll","value":"top","ref":"a"}`, 403},
+		{`{"action":"scroll","value":"right","ref":"a"}`, 403},
 	} {
 		if got := <-call("/"+first.ClientID+"/control", tc.body); got.code != tc.code {
 			t.Fatalf("body %s: %+v", tc.body, got)
@@ -188,6 +207,38 @@ func TestFrontendTargetAndAcknowledgement(t *testing.T) {
 		RequestID  string          `json:"request_id"`
 		Command    frontendCommand `json:"command"`
 		DeadlineMS int64           `json:"deadline_ms"`
+	}
+	const collapse = `{"action":"sidebar","sidebar_open":false}`
+	if got := <-call("/"+second.ClientID+"/control", collapse); got.code != 409 || !strings.Contains(got.body, "reload") {
+		t.Fatal(got)
+	}
+	collapsing := call("/"+first.ClientID+"/control", collapse)
+	var sidebar request
+	if err := wsjson.Read(ctx, a, &sidebar); err != nil || sidebar.Command.Action != "sidebar" ||
+		sidebar.Command.SidebarOpen == nil || *sidebar.Command.SidebarOpen {
+		t.Fatal(sidebar, err)
+	}
+	first.Type, first.RequestID, expanded = "result", sidebar.RequestID, false
+	if err := wsjson.Write(ctx, a, first); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-collapsing; got.code != 200 || !strings.Contains(got.body, `"sidebar_open":false`) {
+		t.Fatal(got)
+	}
+	for _, direction := range []string{"up", "down", "top", "bottom"} {
+		scrolling := call("/"+first.ClientID+"/control", `{"action":"scroll","value":"`+direction+`"}`)
+		var scroll request
+		if err := wsjson.Read(ctx, a, &scroll); err != nil || scroll.Command.Action != "scroll" ||
+			scroll.Command.Ref != "" || scroll.Command.Value == nil || *scroll.Command.Value != direction {
+			t.Fatal(scroll, err)
+		}
+		first.RequestID = scroll.RequestID
+		if err := wsjson.Write(ctx, a, first); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-scrolling; got.code != 200 || !strings.Contains(got.body, `"mode":"navigate"`) {
+			t.Fatal(got)
+		}
 	}
 	path := "/" + second.ClientID
 	pending := call(path+"/control", `{"action":"open","view":"catch_up"}`)

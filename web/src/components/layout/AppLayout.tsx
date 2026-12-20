@@ -17,10 +17,13 @@ import { InboxSidebar } from "@/components/layout/InboxSidebar";
 import { BrowserNotifications } from "@/components/layout/BrowserNotifications";
 import { FrontendProvider } from "@/frontends/FrontendProvider";
 import { AudioSharingProvider } from "@/audio/AudioSharing";
+import { isTV } from "@/tv/platform";
+import { TVNavigation } from "@/tv/TVNavigation";
 
 const SIDEBAR_STORAGE_KEY = "kamacu.sidebar";
 
 export function AppLayout() {
+  if (isTV()) return <AppShell />;
   return <AudioSharingProvider><AppShell /></AudioSharingProvider>;
 }
 
@@ -36,7 +39,7 @@ function AppShell() {
   // SidebarProvider only writes a cookie (never reads it back in an SPA),
   // so the open state is controlled here and backed by localStorage.
   const [open, setOpen] = useState(
-    () => localStorage.getItem(SIDEBAR_STORAGE_KEY) !== "false",
+    () => (localStorage.getItem(SIDEBAR_STORAGE_KEY) ?? String(!isTV())) !== "false",
   );
 
   function handleOpenChange(next: boolean) {
@@ -72,7 +75,7 @@ function AppShell() {
                   the floating re-expand trigger is retired — the rail's header
                   SidebarTrigger is the re-expand entry point (D-02). */}
               <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pb-[calc(2.75rem+env(safe-area-inset-bottom))] md:pb-9">
-                <MobileNavigation />
+                {isTV() ? <TVNavigation /> : <MobileNavigation />}
                 <UpdateNotice>
                   <AutomationFailures />
                   <div className="min-h-0 min-w-0 flex-1 overflow-hidden">

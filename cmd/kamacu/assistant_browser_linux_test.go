@@ -147,7 +147,7 @@ wait
 	api.ArtifactRoutes(mux, art, token)
 	mux.HandleFunc("POST /test/publish", func(w http.ResponseWriter, r *http.Request) {
 		id := r.URL.Query().Get("id")
-		content := "<h1>Browser demo " + id + "</h1>"
+		content := "<!doctype html><h1 style='height:400vh'>Browser demo " + id + "</h1>"
 		u, err := art.Begin(r.Context(), 1, id, "Demo", "index.html", int64(len(content)))
 		if err == nil {
 			err = art.Receive(r.Context(), u.ID, u.Token, strings.NewReader(content))

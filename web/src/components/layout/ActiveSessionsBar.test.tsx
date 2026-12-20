@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { expect, it, vi } from "vitest";
+import { SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AudioSharingProvider } from "@/audio/AudioSharing";
 import { CatchUpProvider } from "@/components/inbox/CatchUpProvider";
@@ -21,9 +22,11 @@ it("keeps the idle shortcuts accessible and audio sharing off", () => {
           <TooltipProvider>
             <AudioSharingProvider>
               <CatchUpProvider>
-                <FrontendProvider>
-                  <ActiveSessionsBar />
-                </FrontendProvider>
+                <SidebarProvider>
+                  <FrontendProvider>
+                    <ActiveSessionsBar />
+                  </FrontendProvider>
+                </SidebarProvider>
               </CatchUpProvider>
             </AudioSharingProvider>
           </TooltipProvider>

@@ -36,7 +36,7 @@ func outputSchema(name string) fields {
 		"client_id": text, "name": text, "mode": text, "view": text, "route": text,
 		"workspace_id": number, "project_id": number, "task_id": number, "session_id": text,
 		"message_id": text, "artifact_id": text, "revision": text, "tab": text, "section": text,
-		"visible": flag, "focused": flag, "audio": text, "fullscreen": flag, "catch_up": flag,
+		"visible": flag, "focused": flag, "audio": text, "fullscreen": flag, "sidebar_open": flag, "catch_up": flag,
 		"assistant_open": flag, "dialog_open": flag, "controls": array(control, 0), "next_offset": number,
 	}, "client_id", "name", "route")
 	ruleSet := shape(fields{"id": text, "revision": number, "rules": records})

@@ -1,18 +1,26 @@
-import { useFrontendPane } from "@/frontends/targets";
+import { useFrontendPane, type ScrollDirection } from "@/frontends/targets";
+import { isTV } from "@/tv/platform";
 import { useLayoutEffect, useRef, useState } from "react";
 
 // Task tabs can stay mounted while hidden. Release the rest of the app as
 // soon as the fullscreen tab becomes inactive or unmounts.
-export function useFullscreenPane(active = true) {
+export function useFullscreenPane(active = true, scroll?: (direction: ScrollDirection) => boolean) {
   const paneRef = useRef<HTMLDivElement>(null);
   const [fullscreen, setFullscreen] = useState(false);
-  useFrontendPane(paneRef, active, fullscreen, setFullscreen);
+  useFrontendPane(paneRef, active, fullscreen, setFullscreen, scroll);
   if (!active && fullscreen) setFullscreen(false);
 
   useLayoutEffect(() => {
     if (!fullscreen || !paneRef.current) return;
     const detachViewport = followVisualViewport(paneRef.current);
     const restoreBackground = isolateFullscreenPane(paneRef.current);
+    if (isTV()) {
+      // Start on a safe D-pad target, outside the terminal or preview.
+      const pane = paneRef.current;
+      const target = pane.hasAttribute("data-artifact-id") ? pane :
+        pane.querySelector<HTMLElement>('[aria-label^="Exit full screen"]');
+      target?.focus({ preventScroll: true });
+    }
     return () => {
       detachViewport();
       restoreBackground();

@@ -135,16 +135,24 @@ Use the following arguments with `control_frontend`, replacing the placeholders 
 ```jsonl
 {"client_id":"…","action":"open","view":"session","session_id":"…"}
 {"client_id":"…","action":"open","view":"artifact","artifact_id":"…","fullscreen":true}
+{"client_id":"…","action":"scroll","value":"down"}
+{"client_id":"…","action":"scroll","value":"top"}
 {"client_id":"…","action":"open","view":"catch_up"}
 {"client_id":"…","action":"close"}
 {"client_id":"…","action":"open","view":"inbox","message_id":"…"}
 {"client_id":"…","action":"open","view":"task","task_id":17,"tab":"diff","fullscreen":true}
 {"client_id":"…","action":"fullscreen","fullscreen":false}
+{"client_id":"…","action":"sidebar","sidebar_open":false}
+{"client_id":"…","action":"sidebar","sidebar_open":true}
 ```
+
+In **Navigation only** or **Navigation and interaction**, use `sidebar` to collapse (`false`) or expand (`true`) the left project sidebar. The current view stays in place. Repeating the same request keeps the requested state. Check `sidebar_open` in the result, `list_frontends` or `get_frontend`. If a tab on an updated server omits this field, reload Kamacu on that device and look up its new `client_id`.
+
+To scroll the current view in either mode, **omit `ref`**. Set `value` to `up` or `down` to move roughly one page, or `top` or `bottom` to jump to an end. Use the same `client_id` after opening an artifact. Its preview scrolls inside the sandbox, including in full screen. On a board, focus selects the column. With focus in the toolbar, the first scrollable column moves. The Inbox, expanded sessions list, diff and local terminal history can also scroll. Scrolling never sends terminal input. A view with no scrollable content reports an error.
 
 Choose a running ID from `list_sessions` or an artifact ID from `list_artifacts` for the relevant task (0 for Scratchpad). Kamacu resolves the owner and selects the latest published revision when opening an artifact. `close` exits full screen or closes Catch up or the assistant panel. The result describes the browser's view. Send one command at a time to a tab. On timeout, disconnect or failure, inspect again before retrying.
 
-In **Navigation and interaction** mode, `get_frontend` also returns available controls. Pass a returned `next_offset` as `offset` to see the next page. Use a fresh `ref` with `click`, `focus`, `fill`, `select`, `press` or `scroll`. For example, `{"client_id":"…","action":"fill","ref":"…","value":"assistant"}` fills a text field. Use the exact option label for `select`. References expire after two minutes, another inspection, navigation or reconnection. A changed or disabled control can also require a new inspection.
+In **Navigation and interaction** mode, `get_frontend` also returns available controls. Pass a returned `next_offset` as `offset` to see the next page. Use a fresh `ref` with `click`, `focus`, `fill`, `select` or `press`. Passing a `ref` to `scroll` targets that control’s scroll container and also supports `left` and `right`. For example, `{"client_id":"…","action":"fill","ref":"…","value":"assistant"}` fills a text field. Use the exact option label for `select`. References expire after two minutes, another inspection, navigation or reconnection. A changed or disabled control can also require a new inspection.
 
 Interaction can modify data. Obtain approval before sensitive actions. Use the dedicated session and Inbox tools for sending input and decisions. Browser tools cannot run scripts, inspect iframe contents, read unsent text field contents or grant microphone access. The [assistant guide](assistant.md) explains per-browser permissions and the global audio connection.
 

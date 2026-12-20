@@ -1,0 +1,54 @@
+/* Keep the focus cue visible on dark cards, light controls and clipped rails. */
+html[data-kamacu-tv] :focus:not(#root, .xterm-helper-textarea, [data-radix-focus-guard], [data-tv-artifact]) {
+    outline: 3px solid #ffb85b;
+    outline-offset: 1px;
+    box-shadow: inset 0 0 0 2px #c46417;
+    scroll-margin: 6px;
+    transition: none;
+}
+
+/* A report or picture gets the entire TV viewport. Keep its controls out
+   of the way until the viewer requests them or a new revision arrives. */
+[data-tv-artifact] {
+    outline: none;
+    padding: 0;
+}
+
+[data-tv-artifact] [data-artifact-controls] {
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    z-index: 10;
+    padding: 0.25rem;
+    border-radius: 0.5rem;
+    background: var(--background);
+}
+
+[data-tv-artifact] [data-artifact-controls]:not(:focus-within, :has([role=status])) {
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* The Streamer presents a 960 CSS pixel viewport at 1080p. */
+html[data-kamacu-tv] [data-slot="board-column"] {
+    min-width: 11.75rem;
+}
+
+html[data-kamacu-tv] [data-slot="board-column"] > :first-child {
+    gap: 0.3rem;
+    padding-inline: 0.25rem;
+}
+
+html[data-kamacu-tv] :is(button, a, [role=button]):focus {
+    opacity: 1;
+}
+
+/* A task button already draws its focus ring around the entire card. */
+html[data-kamacu-tv] [role="article"] > button:focus {
+    outline: none;
+    box-shadow: none;
+}
+
+html[data-kamacu-tv] [role="article"] > button:focus::after {
+    box-shadow: 0 0 0 3px #ffb85b;
+}

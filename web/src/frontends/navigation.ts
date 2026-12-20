@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { BrowserPreferences } from "./context";
 import { parseRouteIds } from "@/presence/beacon";
+import { isScrollDirection, scrollContent } from "./scroll";
 import { currentInbox, currentPane, currentTabs } from "./targets";
 
 export interface BrowserView extends BrowserPreferences {
@@ -10,8 +11,10 @@ export interface BrowserView extends BrowserPreferences {
   workspaceId: number | null;
   audio: "off" | "sharing" | "muted";
   assistantOpen: boolean;
+  sidebarOpen: boolean;
   catchUp: boolean;
   setAssistantOpen: (open: boolean) => void;
+  setSidebarOpen: (open: boolean) => void;
   openCatchUp: () => void;
   closeCatchUp: () => void;
   navigate: (url: string) => void;
@@ -33,6 +36,7 @@ export interface Command {
   tab?: string;
   section?: string;
   fullscreen?: boolean;
+  sidebar_open?: boolean;
   ref?: string;
   value?: string;
   offset?: number;
@@ -74,7 +78,7 @@ export function snapshot(app: BrowserView) {
     session_id: data?.kamacuSession,
     artifact_id: data?.artifactId, revision: data?.artifactRevision,
     fullscreen: pane?.fullscreen ?? false, catch_up: app.catchUp, assistant_open: app.assistantOpen,
-    dialog_open: !!blocked(),
+    sidebar_open: app.sidebarOpen, dialog_open: !!blocked(),
   };
 }
 
@@ -130,6 +134,18 @@ export async function navigateFrontend(read: () => BrowserView, command: Command
     await until(() => pane()?.element === target.element && pane()?.fullscreen === fullscreen);
   }
   check();
+  if (command.action === "scroll") {
+    if (!isScrollDirection(command.value)) throw new Error("Scroll up, down, top or bottom.");
+    if (!await scrollContent(command.value)) throw new Error("No scrollable content is available in this view.");
+    return;
+  }
+  if (command.action === "sidebar") {
+    const open = command.sidebar_open;
+    if (typeof open !== "boolean") throw new Error("Specify sidebar_open as true or false.");
+    if (read().sidebarOpen === open) return;
+    read().setSidebarOpen(open);
+    return until(() => read().sidebarOpen === open);
+  }
   if (command.action === "fullscreen") return expand(command.fullscreen === true);
   if (command.action === "close") {
     if (read().catchUp) {

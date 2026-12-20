@@ -23,6 +23,17 @@ can access its terminals. Only allow a hostname whose proxy already restricts
 who can connect, such as tailnet-only Tailscale Serve or Cloudflare Access.
 Never use it for a public URL.
 
+For Android TV, connect [Kamacu TV](../tv/README.md) to the same private
+HTTPS origin. The TV needs a direct connection through the proxy, including
+WebSocket upgrades. External sign-in redirects are blocked.
+
+To let the TV [find the server](../tv/README.md#find-servers) on a trusted
+LAN, add `--tv-discovery` to `kamacu serve` with a single `--allowed-host`.
+This optional flag announces the HTTPS hostname and port (443 by default)
+to nearby devices via multicast DNS. With multiple allowed hosts or a custom
+port, use `--tv-discovery=https://kamacu.example.net:8443` with an allowed
+hostname. Discovery leaves the HTTP listener and proxy requirements unchanged.
+
 On a Linux server with PipeWire, click **Share audio** in the bottom bar
 to use the browser's microphone and speakers with compatible agents.
 See [browser audio](browser-audio-investigation.md) for requirements,

@@ -15,11 +15,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useFrontend, type ControlMode } from "@/frontends/context";
+import { isTV } from "@/tv/platform";
 
 const selectStyle = "min-h-10 w-full rounded-lg border border-input bg-background px-2 text-sm";
 const cardStyle = "grid min-w-0 content-start gap-4 rounded-xl border bg-card/60 p-4";
 
 export function AssistantSection({ active }: { active: boolean }) {
+  if (isTV()) return <div data-local-only=""><BrowserSettings /></div>;
+  return <AssistantSettings active={active} />;
+}
+
+function AssistantSettings({ active }: { active: boolean }) {
   const config = useAssistantConfig();
   const agents = useAgents();
   return (
@@ -206,7 +212,7 @@ function BrowserSettings() {
         <Label htmlFor="frontend-name">Browser name</Label>
         <Input id="frontend-name" value={currentName} maxLength={64} required
           onChange={(event) => { setNotice(""); setName(event.target.value); }} />
-        <p className="text-xs text-muted-foreground">Use a name you can say, like Office laptop. Each tab has its own ID.</p>
+        <p className="text-xs text-muted-foreground">Use a name you can say, like {isTV() ? "Living room TV" : "Office laptop"}. Each tab has its own ID.</p>
       </div>
       <div className="space-y-2">
         <Label htmlFor="frontend-mode">MCP control</Label>
@@ -218,8 +224,8 @@ function BrowserSettings() {
         </select>
         <p className="text-xs text-muted-foreground">
           {currentMode === "off" ? "Disconnect this browser from remote control. Normal presence updates continue."
-            : currentMode === "navigate" ? "MCP clients with the instance token can see your current view, open pages, switch tabs and change full screen."
-            : "Trusted MCP clients can also see control labels, click buttons and fill forms. This can change data. Microphone and browser access settings stay local."}
+            : currentMode === "navigate" ? "MCP clients with the instance token can see and scroll the current view, open pages, switch tabs, expand or collapse the sidebar and change full screen."
+            : "Trusted MCP clients can also see control labels, click buttons and fill forms. This can change data. Browser permissions stay local."}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
