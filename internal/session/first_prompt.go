@@ -1,10 +1,13 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/hinshun/vt10x"
 
 	"kamacu/internal/observation"
 )
@@ -43,11 +46,24 @@ func monitorBlocksPrompt(monitor MonitorStatus, obs observation.Snapshot) bool {
 // A repaint can invalidate readiness before the write lock is acquired.
 // Only ErrObservedChanged guarantees zero bytes written and permits another
 // observation. Keep a single deadline across all such repaints.
-func (s *Session) submitFirstPrompt(ctx context.Context, body, submit []byte) (time.Time, error) {
+func (s *Session) submitFirstPrompt(ctx context.Context, body, submit []byte, headless bool) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
+	// A phone has no xterm to answer the CLI's initial cursor query. Replay
+	// any early output, then handle live queries only until prompt delivery.
+	// The initial PTY and vt10x both start at 80x24.
+	var output <-chan []byte
+	var terminal vt10x.Terminal
+	var tail []byte
+	var reports bytes.Buffer
+	if headless {
+		const id = "assistant-startup"
+		output = s.Attach(id)
+		defer s.Detach(id)
+		terminal = vt10x.New(vt10x.WithWriter(&reports))
+	}
 	for {
 		info, obs := s.Info(), s.Observation()
 		if info.Kind != KindAgent || info.Status != StatusRunning || info.StopRequested || obs.Input != 0 {
@@ -76,6 +92,21 @@ func (s *Session) submitFirstPrompt(ctx context.Context, body, submit []byte) (t
 			return time.Time{}, ErrObservedChanged
 		case <-s.Done():
 			return time.Time{}, ErrObservedChanged
+		case chunk, ok := <-output:
+			if !ok {
+				return time.Time{}, ErrObservedChanged
+			}
+			tail = writeTerminalChunk(terminal, tail, chunk)
+			if reports.Len() != 0 {
+				// Only terminal reports, never keys, pastes or dialog answers.
+				if ctx.Err() != nil || reports.Len() > 1024 || isUserInput(reports.Bytes()) {
+					return time.Time{}, ErrObservedChanged
+				}
+				if err := s.WriteInput(reports.Bytes()); err != nil {
+					return time.Time{}, ErrObservedChanged
+				}
+				reports.Reset()
+			}
 		case <-ticker.C:
 		}
 	}
@@ -83,11 +114,11 @@ func (s *Session) submitFirstPrompt(ctx context.Context, body, submit []byte) (t
 
 // A slash command can open a call without generating an assistant turn.
 // Report only the guarded write, never infer that voice is connected.
-func (s *Session) SendAssistantPrompt(ctx context.Context, body, submit []byte) string {
+func (s *Session) SendAssistantPrompt(ctx context.Context, body, submit []byte, headless bool) string {
 	if s.assistantID == "" {
 		return "not_ready"
 	}
-	_, err := s.submitFirstPrompt(ctx, body, submit)
+	_, err := s.submitFirstPrompt(ctx, body, submit, headless)
 	if errors.Is(err, ErrObservedChanged) {
 		return "not_ready"
 	}
@@ -100,7 +131,7 @@ func (s *Session) SendAssistantPrompt(ctx context.Context, body, submit []byte) 
 // SendFirstPrompt is only for a newly spawned agent. The original session
 // pointer and zero input generation pin the write to its untouched terminal.
 func (s *Session) SendFirstPrompt(ctx context.Context, body, submit []byte) string {
-	at, err := s.submitFirstPrompt(ctx, body, submit)
+	at, err := s.submitFirstPrompt(ctx, body, submit, false)
 	if errors.Is(err, ErrObservedChanged) {
 		return "not_ready"
 	}

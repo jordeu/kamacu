@@ -209,7 +209,7 @@ async function run() {
     assert(await button(screen, second).isDisabled(), "A saved preference cannot enable an unsupported browser");
     assert.match(await button(screen, second).getAttribute("title"), /doesn’t support/);
     await button(share, second).click();
-    await second.getByText(/Another tab is sharing audio/).waitFor();
+    await second.getByText(/Another tab or device is sharing audio/).waitFor();
     assert.equal(await second.evaluate(() => window.tracks.length), 0);
     await second.close();
     await page.getByRole("link", {name:"Activity",exact:true}).last().click();

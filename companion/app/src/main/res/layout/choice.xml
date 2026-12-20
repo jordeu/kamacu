@@ -1,0 +1,13 @@
+<RadioButton xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginBottom="8dp"
+    android:background="@drawable/choice"
+    android:foreground="?android:attr/selectableItemBackground"
+    android:gravity="center_vertical"
+    android:minHeight="54dp"
+    android:paddingStart="8dp"
+    android:paddingVertical="10dp"
+    android:paddingEnd="14dp"
+    android:saveEnabled="false"
+    android:textSize="16sp" />

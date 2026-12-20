@@ -1,0 +1,8 @@
+<resources>
+    <dimen name="halo_size">208dp</dimen>
+    <dimen name="mic_size">176dp</dimen>
+    <dimen name="mic_icon_size">68dp</dimen>
+    <dimen name="privacy_gap">20dp</dimen>
+    <dimen name="call_padding">32dp</dimen>
+    <dimen name="title_gap">28dp</dimen>
+</resources>

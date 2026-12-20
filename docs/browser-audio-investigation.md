@@ -31,8 +31,8 @@ to pause microphone input for every agent while playback continues.
    browser microphone and stop playback. Routed devices stay silent while
    sharing is off. Start sharing again to reconnect.
 
-One tab at a time owns audio. Stop sharing in that tab to hand it to another
-computer. Reloading, leaving the page, withdrawing permission or losing the
+One browser tab or Android companion at a time owns audio. Stop sharing there to hand it to another
+device. Reloading, leaving the page, withdrawing permission or losing the
 connection stops sharing. A fresh click is required to reconnect. Kamacu
 doesn't store a preference to start the microphone automatically.
 
@@ -59,9 +59,9 @@ sharing to release it.
 The button is disabled if the browser lacks the
 [Screen Wake Lock API](https://developer.mozilla.org/en-US/docs/Web/API/Screen_Wake_Lock_API).
 A warning triangle means the browser declined or released the lock.
-**Pressing the power button to lock your phone can still stop the microphone.**
-Keep Kamacu visible during the call. Recording through a manual screen lock
-on Android would require a native app with a foreground service.
+**Pressing the power button to lock your phone can still stop the browser microphone.**
+Keep Kamacu visible during the call or use the [Android companion](android-companion.md)
+to talk with the screen locked.
 
 ## Requirements and limits
 

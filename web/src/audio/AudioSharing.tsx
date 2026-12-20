@@ -115,7 +115,7 @@ export function AudioSharingProvider({ children }: { children: ReactNode }) {
       const caps = await get<Capabilities>("/api/audio", { signal: check.signal });
       if (check.signal.aborted) return;
       if (!caps.available) return stop(caps.reason || "This Kamacu server cannot share audio.");
-      if (caps.busy) return stop("Another tab is sharing audio. Stop sharing there before connecting here.");
+      if (caps.busy) return stop("Another tab or device is sharing audio. Stop sharing there before connecting here.");
       setPhase("off");
       setAdopt(false);
       setScreenChoice(undefined);

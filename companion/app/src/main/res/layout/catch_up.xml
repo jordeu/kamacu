@@ -1,0 +1,188 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="8dp">
+
+        <ImageButton
+            android:id="@+id/back"
+            style="@style/IconAction"
+            android:contentDescription="@string/back"
+            android:src="@drawable/ic_back" />
+
+        <TextView
+            style="@style/Label"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:accessibilityHeading="true"
+            android:text="@string/catch_up"
+            android:textSize="22sp" />
+
+        <TextView
+            android:id="@+id/progress"
+            style="@style/Detail"
+            android:layout_width="wrap_content"
+            android:layout_marginEnd="8dp" />
+
+        <ImageButton
+            android:id="@+id/mic"
+            style="@style/IconAction"
+            android:contentDescription="@string/mute"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <ScrollView
+        android:id="@+id/scroll"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="24dp"
+            android:paddingVertical="12dp">
+
+            <TextView
+                android:id="@+id/notice"
+                style="@style/Detail"
+                android:accessibilityLiveRegion="polite"
+                android:layout_marginBottom="8dp"
+                android:textColor="@color/alert" />
+
+            <Button
+                android:id="@+id/retry"
+                style="@style/TextAction"
+                android:layout_marginBottom="12dp"
+                android:text="@string/refresh_message" />
+
+            <TextView
+                android:id="@+id/source"
+                style="@style/Detail"
+                android:layout_marginBottom="8dp"
+                android:textColor="@color/accent" />
+
+            <TextView
+                android:id="@+id/title"
+                style="@style/Label"
+                android:layout_width="match_parent"
+                android:accessibilityHeading="true"
+                android:accessibilityLiveRegion="polite"
+                android:textSize="23sp" />
+
+            <TextView
+                android:id="@+id/reading"
+                style="@style/Detail"
+                android:layout_marginTop="14dp"
+                android:textColor="@color/text"
+                android:textSize="16sp"
+                android:textIsSelectable="true" />
+
+            <Button
+                android:id="@+id/expand"
+                style="@style/TextAction"
+                android:layout_marginTop="4dp" />
+
+            <TextView
+                android:id="@+id/fullContext"
+                style="@style/Detail"
+                android:textIsSelectable="true" />
+
+            <TextView
+                android:id="@+id/question"
+                style="@style/Label"
+                android:layout_width="match_parent"
+                android:layout_marginTop="24dp"
+                android:layout_marginBottom="14dp"
+                android:textSize="18sp" />
+
+            <Button
+                android:id="@+id/reviewed"
+                style="@style/TextAction"
+                android:layout_marginBottom="8dp"
+                android:text="@string/reviewed" />
+
+            <RadioGroup
+                android:id="@+id/choices"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <TextView
+                android:id="@+id/hint"
+                style="@style/Detail"
+                android:layout_marginVertical="6dp" />
+
+            <EditText
+                android:id="@+id/answer"
+                style="@style/Input"
+                android:layout_marginTop="4dp"
+                android:gravity="top|start"
+                android:hint="@string/your_reply"
+                android:importantForAutofill="no"
+                android:imeOptions="flagNoPersonalizedLearning|flagNoExtractUi"
+                android:inputType="textCapSentences|textMultiLine"
+                android:maxLines="6"
+                android:minLines="2"
+                android:paddingVertical="12dp"
+                android:saveEnabled="false"
+                android:singleLine="false" />
+
+            <Button
+                android:id="@+id/dismiss"
+                style="@style/TextAction"
+                android:layout_marginTop="8dp"
+                android:text="@string/dismiss_message"
+                android:textColor="@color/subtle" />
+
+            <Button
+                android:id="@+id/again"
+                style="@style/Action"
+                android:layout_marginTop="24dp"
+                android:text="@string/start_new_pass" />
+        </LinearLayout>
+    </ScrollView>
+
+    <LinearLayout
+        android:id="@+id/controls"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="12dp">
+
+        <ImageButton
+            android:id="@+id/previous"
+            style="@style/IconAction"
+            android:contentDescription="@string/previous"
+            android:src="@drawable/ic_back" />
+
+        <Button
+            android:id="@+id/skip"
+            style="@style/TextAction"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/skip"
+            android:textColor="@color/text" />
+
+        <Button
+            android:id="@+id/submit"
+            style="@style/Action"
+            android:layout_width="wrap_content"
+            android:minHeight="50dp"
+            android:paddingHorizontal="18dp"
+            android:text="@string/confirm"
+            android:textSize="16sp" />
+    </LinearLayout>
+</LinearLayout>

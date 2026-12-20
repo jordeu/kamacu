@@ -10,8 +10,8 @@ on:
         required: true
         type: string
 
-# Push the release tag and create the draft release with the built-in token —
-# no secrets to configure.
+# The built-in token pushes the tag and creates the draft. Only the APK
+# signing step receives the Android release credentials.
 permissions:
   contents: write
 
@@ -22,15 +22,15 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0 # full history for the goreleaser changelog
 
-      - name: Validate version, create and push tag
-        env:
-          VERSION: ${{ inputs.version }}
+      - name: Validate version
         run: |
           if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             echo "::error::Version must look like v1.2.3 (optional pre-release suffix, e.g. v1.2.3-rc.1) — got '$VERSION'"
@@ -40,10 +40,42 @@ jobs:
             echo "::error::Tag $VERSION already exists — bump the version or delete the tag"
             exit 1
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$VERSION" -m "Release $VERSION"
-          git push origin "$VERSION"
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build and test Android companion
+        working-directory: companion
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          # The two private builds used codes 1 and 2. A new workflow run
+          # increments the code even for prereleases of the same version.
+          ./gradlew --no-daemon -PkamacuVersion="${VERSION#v}" -PkamacuVersionCode="$((GITHUB_RUN_NUMBER + 2))" \
+            :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
+
+      - name: Sign and verify Android companion before tagging
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KAMACU_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KAMACU_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing KAMACU_ANDROID_KEYSTORE_BASE64}"
+          : "${KEYSTORE_PASSWORD:?Missing KAMACU_ANDROID_KEYSTORE_PASSWORD}"
+          keystore=$(mktemp "$RUNNER_TEMP/companion.XXXXXXXX")
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset KEYSTORE_BASE64
+          mkdir -p bin
+          apk="bin/kamacu_${VERSION#v}_android.apk"
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" sign --ks "$keystore" --ks-key-alias kamacu-companion --v4-signing-enabled false \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD \
+            --out "$apk" companion/app/build/outputs/apk/release/app-release-unsigned.apk
+          unset KEYSTORE_PASSWORD
+          "$signer" verify --verbose --print-certs "$apk"
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -56,6 +88,13 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
+
+      - name: Create and push tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$VERSION" -m "Release $VERSION"
+          git push origin "$VERSION"
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7
