@@ -339,6 +339,11 @@ async function run() {
     await page.waitForFunction(() => window.tracks[0].readyState === "ended");
     await eventually(async () => (await sessions()).every(s => s.status === "exited"), "assistant stop");
     await closeMenu();
+    const mobileSidebar = page.locator('[data-slot="sidebar"][data-mobile="true"]');
+    assert.equal((await control(id, "sidebar", { sidebar_open: true })).sidebar_open, true);
+    await mobileSidebar.waitFor();
+    assert.equal((await control(id, "sidebar", { sidebar_open: false })).sidebar_open, false);
+    await mobileSidebar.waitFor({state:"hidden"});
     await button("Share microphone and audio").click();
     await page.waitForFunction(() => window.tracks.at(-1).readyState === "live");
     await showMenu();
@@ -346,6 +351,36 @@ async function run() {
     const resumed = await eventually(async () => (await sessions()).find(s => s.id !== assistant.id && s.status === "running"), "second start");
     assert.equal(resumed.assistantId, assistant.assistantId);
     await page.waitForFunction(() => window.hearsReply());
+    // Keep the mobile call running while MCP targets another browser.
+    const mobileURL = page.url();
+    const frames = await page.evaluate(() => window.audioFrames);
+    const tv = await browser.newPage({ viewport: { width: 960, height: 540 }, userAgent: "Android KamacuTV/1" });
+    await tv.goto(base + "/global");
+    const screen = await eventually(async () => (await list()).find(tab => tab.name === "Kamacu TV"), "named TV");
+    assert.equal(screen.mode, "navigate");
+    assert.equal(screen.sidebar_open, false);
+    const phoneSidebar = (await inspect(id)).sidebar_open;
+    for (const open of [true, false]) {
+      const state = await control(screen.client_id, "sidebar", { sidebar_open: open });
+      assert.equal(state.sidebar_open, open);
+      assert.equal(state.route, "/global");
+      assert.equal((await inspect(id)).sidebar_open, phoneSidebar);
+      assert.equal((await inspect(screen.client_id)).sidebar_open, open);
+    }
+    await assert.rejects(control(screen.client_id, "click", {ref:"no"}), /navigation only/);
+    const shown = await open(screen.client_id, "session", { session_id: resumed.id, fullscreen: true });
+    assert.equal(shown.session_id, resumed.id);
+    assert(shown.assistant_open && shown.fullscreen);
+    assert.deepEqual(await tv.locator("[data-kamacu-assistant] [data-kamacu-session]").boundingBox(),
+      { x: 0, y: 0, width: 960, height: 540 });
+    assert.equal(await tv.locator("[data-slot=audio-controls]").count(), 0);
+    const report = await open(screen.client_id, "artifact", { artifact_id: artifact.id, fullscreen: true });
+    assert.equal(report.artifact_id, artifact.id);
+    assert.equal(report.audio, "off");
+    await tv.close();
+    assert.equal(page.url(), mobileURL);
+    assert.equal((await inspect(id)).audio, "sharing");
+    await page.waitForFunction(count => window.audioFrames > count && window.hearsReply(), frames);
     await showMenu();
     await button("Stop", menu).click();
     await eventually(async () => (await sessions()).every(s => s.status === "exited"), "second stop");

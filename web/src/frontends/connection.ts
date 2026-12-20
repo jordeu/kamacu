@@ -74,7 +74,7 @@ export function connectFrontend(read: () => BrowserView, connected: (up: boolean
       try {
         if (command.action === "inspect") {
           if (read().mode === "interact") result = controls.inspect(command.offset ?? 0);
-        } else if (["open", "fullscreen", "close"].includes(command.action)) {
+        } else if (["open", "fullscreen", "sidebar", "close"].includes(command.action)) {
           controls.clear();
           await navigateFrontend(read, command, current.signal, deadline);
         } else {

@@ -1,0 +1,157 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/setup"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingVertical="24dp">
+        <LinearLayout
+            android:id="@+id/brand"
+            android:layout_width="484dp"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <ImageView
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:layout_marginStart="-10dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ember" />
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:text="@string/app_name"
+                android:textColor="#FFAB72"
+                android:textSize="20sp" />
+        </LinearLayout>
+        <TextView
+            android:layout_width="484dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="@string/title"
+            android:textColor="#FAFAFA"
+            android:fontFamily="sans-serif-medium"
+            android:textSize="30sp" />
+        <TextView
+            android:id="@+id/subtitle"
+            android:layout_width="484dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="@string/subtitle"
+            android:textColor="#BCC3D0"
+            android:textSize="16sp" />
+        <TextView
+            android:layout_width="484dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:text="@string/server_label"
+            android:textSize="14sp" />
+        <EditText
+            android:id="@+id/server"
+            android:layout_width="484dp"
+            android:layout_height="52dp"
+            android:layout_marginTop="6dp"
+            android:autofillHints="url"
+            android:background="@drawable/control"
+            android:hint="@string/server_hint"
+            android:textColorHint="#B4BCC9"
+            android:imeOptions="actionDone|flagNoExtractUi"
+            android:inputType="textUri|textNoSuggestions"
+            android:nextFocusDown="@+id/connect"
+            android:maxLength="275"
+            android:paddingHorizontal="16dp"
+            android:singleLine="true"
+            android:textSize="18sp" />
+        <TextView
+            android:id="@+id/error"
+            android:layout_width="484dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:accessibilityLiveRegion="polite"
+            android:textColor="#FF9B8C"
+            android:textSize="15sp"
+            android:visibility="gone" />
+        <LinearLayout
+            android:layout_width="484dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:orientation="horizontal">
+            <Button
+                android:id="@+id/find_servers"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:background="@drawable/control"
+                android:text="@string/find_servers"
+                android:textAllCaps="false"
+                android:textSize="17sp" />
+            <Button
+                android:id="@+id/connect"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:background="@drawable/control"
+                android:text="@string/connect"
+                android:textAllCaps="false"
+                android:textColor="#FFAB72"
+                android:textSize="17sp" />
+            <Button
+                android:id="@+id/forget"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:background="@drawable/control"
+                android:text="@string/forget"
+                android:textAllCaps="false"
+                android:textSize="17sp"
+                android:visibility="gone" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/search_panel"
+            android:layout_width="484dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <ProgressBar
+                    android:id="@+id/search_progress"
+                    style="?android:attr/progressBarStyleSmall"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_marginEnd="10dp" />
+                <TextView
+                    android:id="@+id/search_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:accessibilityLiveRegion="polite"
+                    android:textColor="#BCC3D0"
+                    android:textSize="15sp" />
+            </LinearLayout>
+            <LinearLayout
+                android:id="@+id/search_results"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+        <TextView
+            android:id="@+id/setup_tip"
+            android:layout_width="484dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="@string/setup_tip"
+            android:textColor="#A6AFBF"
+            android:textSize="14sp" />
+    </LinearLayout>
+</ScrollView>

@@ -140,7 +140,11 @@ Use the following arguments with `control_frontend`, replacing the placeholders 
 {"client_id":"…","action":"open","view":"inbox","message_id":"…"}
 {"client_id":"…","action":"open","view":"task","task_id":17,"tab":"diff","fullscreen":true}
 {"client_id":"…","action":"fullscreen","fullscreen":false}
+{"client_id":"…","action":"sidebar","sidebar_open":false}
+{"client_id":"…","action":"sidebar","sidebar_open":true}
 ```
+
+In **Navigation only** or **Navigation and interaction**, use `sidebar` to collapse (`false`) or expand (`true`) the left project sidebar. The current view stays in place. Repeating the same request keeps the requested state. Check `sidebar_open` in the result, `list_frontends` or `get_frontend`. If a tab on an updated server omits this field, reload Kamacu on that device and look up its new `client_id`.
 
 Choose a running ID from `list_sessions` or an artifact ID from `list_artifacts` for the relevant task (0 for Scratchpad). Kamacu resolves the owner and selects the latest published revision when opening an artifact. `close` exits full screen or closes Catch up or the assistant panel. The result describes the browser's view. Send one command at a time to a tab. On timeout, disconnect or failure, inspect again before retrying.
 

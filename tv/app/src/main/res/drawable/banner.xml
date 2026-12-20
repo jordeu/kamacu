@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="160dp" android:height="90dp" android:viewportWidth="320" android:viewportHeight="180">
+    <path android:fillColor="#13161C" android:pathData="M0,0h320v180H0Z"/>
+    <group android:scaleX="3" android:scaleY="3" android:translateX="8" android:translateY="46">
+        <path android:fillColor="#FF8439" android:pathData="M16,4.5C18.6,9 22,13 22,18C22,21.3 19.3,24 16,24C12.7,24 10,21.3 10,18C10,14.5 11.8,11.8 13.5,9.6C13.6,12 14.6,13.5 16,14.2C17.3,12.9 17.3,8.5 16,4.5Z"/>
+        <path android:fillColor="#FCD34D" android:pathData="M20.4,8a1.2,1.2 0,1 0,2.4 0a1.2,1.2 0,1 0,-2.4 0"/>
+    </group>
+    <group android:translateX="92" android:translateY="71">
+        <!-- Kamacu wordmark -->
+        <path android:strokeColor="#FAFAFA" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="6.5"
+            android:pathData="M0,0V36M22,0L0,22M10,12L24,36 M54,12V36 M54,24a11,12 0,1 1,-22 0a11,12 0,1 1,22 0 M65,12V36 M65,22C65,8 83,8 83,21V36 M83,22C83,8 101,8 101,21V36 M133,12V36 M133,24a11,12 0,1 1,-22 0a11,12 0,1 1,22 0 M164,15C157,7 143,12 143,24C143,36 157,41 164,33 M174,12V25C174,40 195,40 195,25V12 M195,25V36"/>
+    </group>
+</vector>

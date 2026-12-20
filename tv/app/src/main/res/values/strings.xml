@@ -1,0 +1,32 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name">Kamacu TV</string>
+    <string name="title">Connect to Kamacu</string>
+    <string name="subtitle">Connect to the same server as your phone. Ask your assistant to show things on Kamacu TV. Anyone with this remote can use your terminals.</string>
+    <string name="server_label">Server URL</string>
+    <string name="server_hint">https://kamacu.example.net</string>
+    <string name="connect">Connect</string>
+    <string name="find_servers">Find servers</string>
+    <string name="cancel_search">Cancel search</string>
+    <string name="retry_search">Search again</string>
+    <string name="searching">Looking for Kamacu on your local network…</string>
+    <string name="choose_server">Press Down to choose an address you recognize.</string>
+    <string name="search_empty" tools:ignore="TypographyDashes">No servers found. Start Kamacu with --tv-discovery on this network or enter its URL above.</string>
+    <string name="search_failed">Network discovery is unavailable. Check your connection or enter the server URL.</string>
+    <string name="verify_address">Check this address belongs to your server before connecting.</string>
+    <string name="tailscale_hint">This address uses Tailscale. Connect the TV to the same tailnet and check the address before connecting.</string>
+    <string name="tailscale_error">Address not found. Check the URL and connect Tailscale on the TV to the same tailnet as Kamacu.</string>
+    <string name="forget">Forget server</string>
+    <string name="setup_tip">Hold OK in Kamacu to change servers or use a pointer.</string>
+    <string name="invalid_address">Use a private HTTPS address without a path, password or query. HTTP is allowed only on localhost and 127.0.0.1.</string>
+    <string name="server_error">Couldn’t open Kamacu. Check the URL, certificate and private network connection.</string>
+    <string name="server_update">This page does not support Kamacu TV. Check your address and update the Kamacu server.</string>
+    <string name="connecting">Connecting to %1$s…</string>
+    <string name="external_blocked">This link leaves Kamacu. Open it on another device.</string>
+    <string name="tv_controls">TV controls</string>
+    <string name="to_navigation">Go to navigation</string>
+    <string name="pointer">Use pointer</string>
+    <string name="pointer_help">Arrows move  ·  OK taps  ·  Back leaves pointer</string>
+    <string name="reload">Reload Kamacu</string>
+    <string name="change_server">Change server</string>
+    <string name="exit">Exit Kamacu TV</string>
+</resources>

@@ -46,6 +46,7 @@ type frontendState struct {
 	Revision    string `json:"revision,omitempty"`
 	Section     string `json:"section,omitempty"`
 	Fullscreen  bool   `json:"fullscreen"`
+	SidebarOpen *bool  `json:"sidebar_open,omitempty"` // Absent on tabs loaded before sidebar control was added.
 	CatchUp     bool   `json:"catch_up"`
 	Assistant   bool   `json:"assistant_open"`
 	DialogOpen  bool   `json:"dialog_open"`
@@ -266,6 +267,10 @@ func (h *frontendHub) request(w http.ResponseWriter, r *http.Request) {
 	case p.requestID != "":
 		h.mu.Unlock()
 		writeError(w, http.StatusConflict, "another command is in progress on this frontend")
+		return
+	case command.Action == "sidebar" && p.state.SidebarOpen == nil:
+		h.mu.Unlock()
+		writeError(w, http.StatusConflict, "reload Kamacu on this device to enable sidebar control, then refresh list_frontends")
 		return
 	case command.interactive() && p.state.Mode != "interact":
 		h.mu.Unlock()

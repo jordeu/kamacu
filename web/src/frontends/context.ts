@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import { isTV } from "@/tv/platform";
 
 export type ControlMode = "off" | "navigate" | "interact";
 export interface BrowserPreferences {
@@ -19,7 +20,8 @@ export function readPreferences(): BrowserPreferences {
   } catch {
     // A private browsing context can disable storage.
   }
-  return { name: "Browser " + crypto.getRandomValues(new Uint16Array(1))[0].toString(16).padStart(4, "0").toUpperCase(), mode: "navigate" };
+  const name = isTV() ? "Kamacu TV" : "Browser " + crypto.getRandomValues(new Uint16Array(1))[0].toString(16).padStart(4, "0").toUpperCase();
+  return { name, mode: "navigate" };
 }
 
 interface Frontend extends BrowserPreferences {
