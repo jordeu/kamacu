@@ -28,6 +28,14 @@ to use the browser's microphone and speakers with compatible agents.
 See [browser audio](browser-audio-investigation.md) for requirements,
 privacy and how to include agents already running during an upgrade.
 
+## Create a draft release
+
+After merging to `master`, run **Actions → Release → Run workflow** on `master` with an unused version tag such as `v1.22.0`. The [release workflow](../.github/workflows/release.yml) builds, tests and signs the Android companion before pushing the annotated tag. The APK displays the release version without the leading `v`. Its Android version code is the Release workflow run number plus two. Keep this sequence increasing for in-place upgrades.
+
+The signing step requires two repository Actions secrets. `KAMACU_ANDROID_KEYSTORE_BASE64` is the base64-encoded release keystore with alias `kamacu-companion`. `KAMACU_ANDROID_KEYSTORE_PASSWORD` unlocks both the keystore and key. Keep a secure backup of both outside GitHub. Keep the same signing key across releases so Android accepts updates.
+
+[GoReleaser](../.goreleaser.yaml) creates a **draft**. Check the release notes, the Linux and macOS archives for both architectures, `kamacu_<version>_android.apk` and `checksums.txt`. Verify all five files against the checksums. Publication is a separate step.
+
 ## In-app updates
 
 Stable release builds check the public [Kamacu releases](https://github.com/jordeu/kamacu/releases)

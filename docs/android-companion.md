@@ -7,9 +7,15 @@ Use Kamacu on a laptop or TV and talk to the [assistant](assistant.md) through y
   <img src="images/android-companion-notification.png" width="230" alt="Expanded Android notification showing the muted microphone, Unmute and Disconnect">
 </p>
 
+## Install a release
+
+Use Android 12 or later (API 31+). Download `kamacu_<version>_android.apk` from the [Kamacu release assets](https://github.com/jordeu/kamacu/releases/latest). Open it on the phone and follow the Android installation prompts. The same release's `checksums.txt` lists the APK's SHA-256 digest alongside the server archives. Then [set up the connection](#connect-for-the-first-time).
+
+**Moving from a private test build?** Private and public APKs use different signing keys. Note your server address and have your proxy token available if you use one. Uninstall the private build once before installing the public APK. This clears local settings. Later public releases can update in place.
+
 ## Build and install
 
-Use Android 12 or later (API 31+). On the build machine, install JDK 21, Android SDK Platform 36, Build Tools 36.0.0 and Platform Tools. Set `JAVA_HOME` and `ANDROID_HOME` and add `$ANDROID_HOME/platform-tools` to `PATH`. The [Gradle wrapper](../companion/gradle/wrapper/gradle-wrapper.properties) downloads the build system on first use.
+On the build machine, install JDK 21, Android SDK Platform 36, Build Tools 36.0.0 and Platform Tools. Set `JAVA_HOME` and `ANDROID_HOME` and add `$ANDROID_HOME/platform-tools` to `PATH`. The [Gradle wrapper](../companion/gradle/wrapper/gradle-wrapper.properties) downloads the build system on first use.
 
 From the repository root, build the private sideload APK.
 

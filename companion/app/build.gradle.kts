@@ -10,8 +10,8 @@ android {
         applicationId = "net.jordeu.kamacu.companion"
         minSdk = 31
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = providers.gradleProperty("kamacuVersionCode").orNull?.toInt() ?: 2
+        versionName = providers.gradleProperty("kamacuVersion").getOrElse("1.1")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -24,13 +24,16 @@ android {
         debug {
             applicationIdSuffix = ".debug"
         }
+        // The release workflow signs the APK outside Gradle.
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+        }
         // Private sideload. Keep the same local signing key for upgrades.
         create("household") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
 
