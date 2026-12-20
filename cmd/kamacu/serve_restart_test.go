@@ -207,7 +207,7 @@ exec cat
 	if len(after.ListGlobal()) != 0 || len(after.ListAssistant()) != 1 || !current.Info().Assistant || current.Info().Status != session.StatusRunning {
 		t.Fatalf("unexpected restored sessions: %+v", after.List())
 	}
-	if got := current.SendAssistantPrompt(t.Context(), []byte("/voice"), []byte("\r")); got != "not_ready" || current.Observation().Input != 1 {
+	if got := current.SendAssistantPrompt(t.Context(), []byte("/voice"), []byte("\r"), false); got != "not_ready" || current.Observation().Input != 1 {
 		t.Fatal("replayed the launch prompt", got)
 	}
 	current.Stop()

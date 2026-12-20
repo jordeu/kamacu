@@ -468,7 +468,7 @@ func (h *sessionHandlers) create(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(prompt, "/") && !strings.Contains(prompt, "\n") {
 				body = prompt
 			}
-			delivery = sess.SendAssistantPrompt(r.Context(), []byte(body), []byte(submit))
+			delivery = sess.SendAssistantPrompt(r.Context(), []byte(body), []byte(submit), req.Headless)
 		} else {
 			delivery = sess.SendFirstPrompt(r.Context(), []byte(body), []byte(submit))
 		}
@@ -486,6 +486,7 @@ type sessionCreateRequest struct {
 	firstPrompt        *string        // Filled under the launch lock after the existing-session check.
 	SendDescription    bool           `json:"send_description"`
 	TerminalOnly       bool           `json:"terminal_only"` // skip the assistant startup prompt
+	Headless           bool           `json:"headless"`      // audio client without a browser terminal
 	Pending            *pendingFilter `json:"-"`
 	PendingBeforeSpawn func() bool    `json:"-"`
 	TaskID             int64          `json:"task_id"`
@@ -525,6 +526,9 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 	}
 	if req.TerminalOnly && req.Scope != "assistant" {
 		return nil, &sessionCreateError{http.StatusBadRequest, "terminal_only requires the assistant scope"}
+	}
+	if req.Headless && (req.Scope != "assistant" || req.TerminalOnly) {
+		return nil, &sessionCreateError{http.StatusBadRequest, "headless requires an assistant launch with a startup prompt"}
 	}
 	if req.Scope != "" && req.TaskID != 0 {
 		return nil, &sessionCreateError{http.StatusBadRequest, "supply either scope or task_id, not both"}

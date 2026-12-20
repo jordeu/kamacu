@@ -3,7 +3,23 @@ package session
 import (
 	"regexp"
 	"strconv"
+	"unicode/utf8"
+
+	"github.com/hinshun/vt10x"
 )
+
+// vt10x.Write retains escape state, but not partial UTF-8 runes. Carry
+// unfinished characters across PTY reads so cursor reports stay accurate.
+func writeTerminalChunk(terminal vt10x.Terminal, tail, chunk []byte) []byte {
+	data := append(tail, chunk...)
+	end := 0
+	for end < len(data) && utf8.FullRune(data[end:]) {
+		_, size := utf8.DecodeRune(data[end:])
+		end += size
+	}
+	_, _ = terminal.Write(data[:end])
+	return append([]byte(nil), data[end:]...)
+}
 
 // xterm's onData emits both user input and automatic terminal reports. The
 // socket forwards each emission as one frame, so complete reports can be

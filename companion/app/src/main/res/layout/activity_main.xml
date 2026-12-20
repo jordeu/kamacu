@@ -1,0 +1,160 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/screen"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ScrollView
+        android:id="@+id/home"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="24dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="24dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical">
+
+                <TextView
+                    style="@style/Label"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:drawableStart="@drawable/ember"
+                    android:drawablePadding="6dp"
+                    android:gravity="center_vertical"
+                    android:text="@string/kamacu"
+                    android:textSize="22sp" />
+
+                <Button
+                    android:id="@+id/catchUp"
+                    style="@style/TextAction"
+                    android:drawableStart="@drawable/ic_inbox"
+                    android:drawablePadding="6dp"
+                    android:drawableTint="@color/accent"
+                    android:text="@string/catch_up"
+                    android:visibility="gone" />
+
+                <ImageButton
+                    android:id="@+id/settings"
+                    style="@style/IconAction"
+                    android:contentDescription="@string/settings"
+                    android:src="@drawable/ic_settings" />
+            </LinearLayout>
+
+            <LinearLayout
+                style="@style/CallBody"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:gravity="center">
+
+                <FrameLayout
+                    android:id="@+id/halo"
+                    android:layout_width="@dimen/halo_size"
+                    android:layout_height="@dimen/halo_size"
+                    android:background="@drawable/circle">
+
+                    <LinearLayout
+                        android:id="@+id/mic"
+                        android:layout_width="@dimen/mic_size"
+                        android:layout_height="@dimen/mic_size"
+                        android:layout_gravity="center"
+                        android:background="@drawable/circle"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:foreground="?android:attr/selectableItemBackgroundBorderless"
+                        android:gravity="center"
+                        android:importantForAccessibility="yes"
+                        android:orientation="vertical">
+
+                        <ImageView
+                            android:id="@+id/micIcon"
+                            android:layout_width="@dimen/mic_icon_size"
+                            android:layout_height="@dimen/mic_icon_size"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_mic" />
+
+                        <TextView
+                            android:id="@+id/tap"
+                            style="@style/Label"
+                            android:layout_marginTop="10dp"
+                            android:gravity="center"
+                            android:importantForAccessibility="no"
+                            android:textColor="@color/background"
+                            android:textSize="15sp" />
+                    </LinearLayout>
+                </FrameLayout>
+
+                <LinearLayout
+                    style="@style/CallInfo"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/headline"
+                        style="@style/Label"
+                        android:accessibilityLiveRegion="polite"
+                        android:gravity="center"
+                        android:textSize="28sp" />
+
+                    <TextView
+                        android:id="@+id/description"
+                        style="@style/Detail"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center"
+                        android:textSize="16sp" />
+
+                    <TextView
+                        android:id="@+id/detail"
+                        style="@style/Detail"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/problem"
+                style="@style/Detail"
+                android:layout_marginBottom="16dp"
+                android:accessibilityLiveRegion="assertive"
+                android:gravity="center"
+                android:textColor="@color/alert"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/permission"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textAllCaps="false"
+                android:textColor="@color/accent"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/privacy"
+                style="@style/Detail"
+                android:layout_marginBottom="@dimen/privacy_gap"
+                android:gravity="center"
+                android:text="@string/privacy" />
+
+            <Button
+                android:id="@+id/connect"
+                style="@style/Action"
+                android:text="@string/connect" />
+        </LinearLayout>
+    </ScrollView>
+
+    <include
+        android:id="@+id/preferences"
+        layout="@layout/settings"
+        android:visibility="gone" />
+</FrameLayout>

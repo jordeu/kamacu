@@ -1,0 +1,335 @@
+package net.jordeu.kamacu.companion
+
+import android.Manifest
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.os.PowerManager
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.View
+import android.widget.Spinner
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.net.InetAddress
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+// Run on a dedicated test emulator. Count microphone packets locally and
+// discard them. No provider, external server or real headset is involved.
+@RunWith(AndroidJUnit4::class)
+class CompanionTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
+    private val settings = Settings(context)
+    private val notifications = context.getSystemService(NotificationManager::class.java)
+    private val audio = context.getSystemService(AudioManager::class.java)
+    private val mic = AtomicInteger()
+    private val pings = AtomicInteger()
+    private val launches = AtomicInteger()
+    private val inboxReady = AtomicInteger()
+    private val peer = AtomicReference<WebSocket>()
+    private val ticker = Executors.newSingleThreadScheduledExecutor()
+    private var backend: MockWebServer? = null
+    private var activity: ActivityScenario<MainActivity>? = null
+
+    private fun shell(command: String): String =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+            .bufferedReader().use { it.readText() }
+
+    private fun await(description: String, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + 8_000
+        while (!condition()) {
+            if (SystemClock.elapsedRealtime() >= deadline) fail("Timed out waiting for $description. ${AudioService.calls.value}")
+            Thread.sleep(50)
+        }
+    }
+
+    private fun start(button: ButtonMapping): ActivityScenario<MainActivity> {
+        val automation = instrumentation.uiAutomation
+        automation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33) {
+            automation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val server = MockWebServer()
+        backend = server
+        server.dispatcher = testAssistant()
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
+        val reply = ByteArray(FRAME_BYTES) { if (it % 48 >= 24) 2 else 0 }.toByteString()
+        ticker.scheduleAtFixedRate({ peer.get()?.send(reply) }, 0, 20, TimeUnit.MILLISECONDS)
+        settings.inboxAlerts = false
+        settings.save("http://127.0.0.1:${server.port}", "", true, button)
+        val screen = ActivityScenario.launch(MainActivity::class.java)
+        activity = screen
+        screen.onActivity { it.findViewById<View>(R.id.connect).performClick() }
+        checkLive()
+        assertEquals(1, launches.get())
+        return screen
+    }
+
+    private fun testAssistant(): Dispatcher {
+        val running = """{"assistant":true,"id":"test","status":"running"}"""
+        val streams = """{"type":"state","listening":["test"],"playing":["test"]}"""
+        val socket = object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (text == "ping") {
+                    pings.incrementAndGet()
+                    return
+                }
+                peer.set(webSocket)
+                webSocket.send("""{"type":"ready"}""")
+                if (launches.get() > 0) webSocket.send(streams)
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (bytes.size == FRAME_BYTES) mic.incrementAndGet()
+            }
+        }
+        return object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path?.startsWith("/api/inbox/pending/changes?") == true) {
+                    val cursor = request.requestUrl!!.queryParameter("since")!!.toInt()
+                    if (request.requestUrl!!.queryParameter("duration_seconds") == "30") Thread.sleep(250)
+                    val revision = inboxReady.get()
+                    val changed = cursor != revision
+                    val items = if (changed) """[{"id":"q"}]""" else "[]"
+                    return MockResponse().setBody("""{"changed":$changed,"next_cursor":$revision,"items":$items}""")
+                }
+                return when ("${request.method} ${request.path}") {
+                    "GET /api/inbox/q?pending=1" ->
+                        MockResponse().setBody("""{"id":"q","status":"pending","revision":1,"question":"Ready?"}""")
+                    "GET /api/audio" -> MockResponse().setBody("""{"available":true,"busy":false}""")
+                    "GET /api/audio/ws" -> MockResponse().withWebSocketUpgrade(socket)
+                    "GET /api/sessions?scope=assistant" ->
+                        MockResponse().setBody(if (launches.get() == 0) "[]" else "[$running]")
+                    "POST /api/sessions" -> {
+                        launches.incrementAndGet()
+                        peer.get().send(streams)
+                        MockResponse().setResponseCode(201).setBody(running)
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+    }
+
+    private fun notification() = notifications.activeNotifications
+        .find { it.notification.channelId == AudioService.CHANNEL }?.notification
+
+    private fun action(label: Int): Notification.Action {
+        fun find() = notification()?.actions?.find { it.title == context.getString(label) }
+        await(context.getString(label)) { find() != null }
+        return find()!!
+    }
+
+    private fun checkMuted() {
+        await("muted service") { AudioService.calls.value?.sharing?.muted == true }
+        action(R.string.unmute)
+        await("recorder release") { audio.activeRecordingConfigurations.isEmpty() }
+        Thread.sleep(250) // allow frames already on the wire to arrive
+        val before = mic.get()
+        Thread.sleep(450)
+        assertEquals(before, mic.get())
+        assertTrue(audio.activePlaybackConfigurations.any {
+            it.audioAttributes.usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
+        })
+    }
+
+    private fun checkLive() {
+        val before = mic.get()
+        // AudioManager can publish the new recording configuration after
+        // the first packets have already arrived, especially on reconnect.
+        await("active recorder and fresh microphone frames") {
+            mic.get() >= before + 10 && audio.activeRecordingConfigurations.isNotEmpty()
+        }
+        action(R.string.mute)
+    }
+
+    private fun mediaButton(code: Int) {
+        // Ask Android to select the target session, as with a headset.
+        // The Android 12 shell's media_session dispatch lacks a package name.
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, code)
+        audio.dispatchMediaKeyEvent(down)
+        audio.dispatchMediaKeyEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP))
+    }
+
+    @Test fun callSurvivesRecreationAndBackgroundAndAllMuteControls() {
+        val screen = start(ButtonMapping.PLAY_PAUSE)
+        screen.onActivity { it.findViewById<View>(R.id.mic).performClick() }
+        checkMuted()
+        screen.recreate()
+        checkMuted()
+        screen.onActivity { it.findViewById<View>(R.id.mic).performClick() }
+        checkLive()
+        screen.moveToState(Lifecycle.State.CREATED)
+        val lock = InstrumentationRegistry.getArguments().getString("screenOff") == "true"
+        try {
+            if (lock) {
+                shell("input keyevent SLEEP")
+                await("screen off and keyguard") {
+                    !context.getSystemService(PowerManager::class.java).isInteractive &&
+                        context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+                }
+            }
+            action(R.string.mute).actionIntent.send()
+            checkMuted()
+            val before = pings.get()
+            await("heartbeats while muted") { pings.get() >= before + 2 }
+            action(R.string.unmute).actionIntent.send()
+            checkLive()
+            mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            checkMuted()
+            mediaButton(KeyEvent.KEYCODE_HEADSETHOOK)
+            checkLive()
+            action(R.string.disconnect).actionIntent.send()
+            await("notification and service removal") {
+                notification() == null && AudioService.calls.value?.sharing == null
+            }
+            assertEquals(1, launches.get())
+            assertFalse(shell("cmd media_session list-sessions").contains(context.packageName))
+        } finally {
+            if (lock) {
+                shell("input keyevent WAKEUP")
+                shell("wm dismiss-keyguard")
+            }
+        }
+    }
+
+    @Test fun inboxArrivalAndCatchUpKeepTheSameCallAndMuteControls() {
+        val main = start(ButtonMapping.PLAY_PAUSE)
+        val session = AudioService.calls.value!!.id
+        main.onActivity {
+            settings.inboxAlerts = true
+            InboxAlerts.sync(it)
+        }
+        await("Inbox watch ready") { InboxAlerts.pending.value == 0 }
+        main.moveToState(Lifecycle.State.CREATED)
+        val lock = InstrumentationRegistry.getArguments().getString("screenOff") == "true"
+        try {
+            if (lock) {
+                shell("input keyevent SLEEP")
+                await("screen locked") { context.getSystemService(KeyguardManager::class.java).isKeyguardLocked }
+            }
+            inboxReady.set(1)
+            await("alert during the background call") {
+                notifications.activeNotifications.any { it.id == InboxAlerts.ALERT }
+            }
+            checkLive()
+        } finally {
+            if (lock) {
+                shell("input keyevent WAKEUP")
+                shell("wm dismiss-keyguard")
+            }
+        }
+        main.moveToState(Lifecycle.State.RESUMED)
+        ActivityScenario.launch(CatchUpActivity::class.java).use { screen ->
+            screen.onActivity { it.findViewById<View>(R.id.mic).performClick() }
+            checkMuted()
+            mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            checkLive()
+        }
+        assertEquals(session, AudioService.calls.value!!.id)
+        assertEquals(1, launches.get())
+        main.close()
+        action(R.string.disconnect).actionIntent.send()
+        await("call stopped") { AudioService.calls.value?.sharing == null }
+        await("no watch after the background call ends") { InboxAlerts.pending.value == null }
+    }
+
+    @Test fun disabledMappingDoesNotRegisterAMediaSession() {
+        val screen = start(ButtonMapping.OFF)
+        assertFalse(shell("cmd media_session list-sessions").contains(context.packageName))
+        screen.onActivity { it.findViewById<View>(R.id.connect).performClick() }
+        await("disconnect") { AudioService.calls.value?.sharing == null }
+        screen.onActivity {
+            it.findViewById<View>(R.id.settings).performClick()
+            val mapping = it.findViewById<Spinner>(R.id.earphone)
+            assertEquals(ButtonMapping.OFF.ordinal, mapping.selectedItemPosition)
+            mapping.setSelection(ButtonMapping.PREVIOUS.ordinal)
+            it.findViewById<View>(R.id.save).performClick()
+            assertEquals(ButtonMapping.PREVIOUS, settings.button)
+        }
+    }
+
+    @Test fun onlyTheSelectedHeadsetButtonTogglesTheMic() {
+        start(ButtonMapping.NEXT)
+        mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+        checkLive()
+        mediaButton(KeyEvent.KEYCODE_MEDIA_NEXT)
+        checkMuted()
+        mediaButton(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+        checkMuted()
+        mediaButton(KeyEvent.KEYCODE_MEDIA_NEXT)
+        checkLive()
+    }
+
+    @Test fun notificationFromAnEarlierCallCannotUnmuteOrDisconnectANewCall() {
+        val screen = start(ButtonMapping.OFF)
+        val first = AudioService.calls.value!!.id
+        action(R.string.mute).actionIntent.send()
+        checkMuted()
+        val oldUnmute = action(R.string.unmute).actionIntent
+        val oldDisconnect = action(R.string.disconnect).actionIntent
+        oldDisconnect.send()
+        await("first disconnect") { notification() == null && AudioService.calls.value?.sharing == null }
+
+        screen.onActivity { it.findViewById<View>(R.id.connect).performClick() }
+        checkLive()
+        assertEquals(1, launches.get())
+        val second = AudioService.calls.value!!.id
+        assertNotEquals(first, second)
+        action(R.string.mute).actionIntent.send()
+        checkMuted()
+        oldUnmute.send()
+        oldDisconnect.send()
+        checkMuted()
+        assertEquals(second, AudioService.calls.value!!.id)
+        action(R.string.unmute).actionIntent.send()
+        checkLive()
+    }
+
+    @Test fun savedTokenIsEncryptedAndNeverFollowsAnAddressChange() {
+        val secret = "sample-token"
+        val first = "https://first.example"
+        settings.save(first, secret, false, ButtonMapping.OFF)
+        val prefs = context.getSharedPreferences("companion", Context.MODE_PRIVATE)
+        assertFalse(prefs.all.values.any { it.toString().contains(secret) })
+        settings.save(first, "", false, ButtonMapping.NEXT)
+        assertEquals("Bearer $secret", settings.server()!!.request("/api/audio").build().header("Authorization"))
+        settings.save("https://second.example", "", false, ButtonMapping.NEXT)
+        assertFalse(settings.hasToken)
+        assertNull(settings.server()!!.request("/api/audio").build().header("Authorization"))
+        settings.save(first, secret, false, ButtonMapping.OFF)
+        settings.save(first, "", true, ButtonMapping.OFF)
+        assertFalse(settings.hasToken)
+    }
+
+    @After fun close() {
+        settings.inboxAlerts = false
+        context.stopService(android.content.Intent(context, AudioService::class.java))
+        activity?.close()
+        ticker.shutdownNow()
+        backend?.shutdown()
+    }
+}

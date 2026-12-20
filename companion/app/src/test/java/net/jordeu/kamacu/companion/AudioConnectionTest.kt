@@ -1,0 +1,281 @@
+package net.jordeu.kamacu.companion
+
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+class AudioConnectionTest {
+    private val backend = MockWebServer()
+    private val origin get() = backend.url("/").toString().removeSuffix("/")
+    private val changes = LinkedBlockingQueue<Sharing>()
+    private val errors = LinkedBlockingQueue<Failure>()
+    private val messages = LinkedBlockingQueue<Any>()
+    @Volatile private var now = 0L
+    private var client = Server.client
+    private var token = ""
+    private val link by lazy {
+        AudioConnection(Server.parse(origin, token)!!, { now }, changes::add, errors::add, client)
+    }
+    private val running = """{"assistant":true,"id":"voice","status":"running"}"""
+
+    @After fun close() {
+        link.stop()
+        backend.shutdown()
+    }
+
+    private fun <T> LinkedBlockingQueue<T>.next(): T =
+        poll(3, TimeUnit.SECONDS) ?: error("No event. Failures: $errors, snapshots: $changes")
+
+    private fun request(method: String, path: String) = backend.takeRequest(3, TimeUnit.SECONDS)!!.also {
+        assertEquals(method, it.method)
+        assertEquals(path, it.path)
+        assertEquals(origin, it.getHeader("Origin"))
+        assertEquals(if (token.isEmpty()) null else "Bearer $token", it.getHeader("Authorization"))
+    }
+
+    private fun json(body: String, code: Int = 200) = backend.enqueue(MockResponse().setResponseCode(code).setBody(body))
+
+    private fun connect(): WebSocket {
+        json("""{"available":true,"busy":false}""")
+        val incoming = LinkedBlockingQueue<WebSocket>()
+        backend.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (text.startsWith("{")) incoming.add(webSocket)
+                messages.add(text)
+            }
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                messages.add(bytes)
+            }
+        }))
+        link.start()
+        request("GET", "/api/audio")
+        request("GET", "/api/audio/ws")
+        val ws = incoming.next()
+        val hello = JSONObject(messages.next() as String)
+        assertEquals("start", hello.getString("type"))
+        assertFalse(hello.getBoolean("includeExisting"))
+        return ws
+    }
+
+    private fun ready(ws: WebSocket) {
+        ws.send("""{"type":"ready"}""")
+        assertTrue(changes.next().assistantPending)
+        assertEquals(2, backend.requestCount)
+        link.phoneReady()
+        request("GET", "/api/sessions?scope=assistant")
+    }
+
+    @Test fun cancelBeforePhonePlaybackIsReadyCannotLaunchAnAssistant() {
+        val ws = connect()
+        link.phoneReady()
+        ws.send("""{"type":"ready"}""")
+        assertEquals(Sharing(ready = true, assistantPending = true), changes.next())
+        now = 6_000
+        link.tick()
+        assertEquals("ping", messages.next())
+        link.stop()
+        link.phoneReady()
+        assertNull(link.frames.capture)
+        assertEquals(2, backend.requestCount)
+    }
+
+    private fun useHttps(trusted: Boolean) {
+        val cert = HeldCertificate.Builder().addSubjectAlternativeName("localhost")
+            .addSubjectAlternativeName("127.0.0.1").build()
+        val server = HandshakeCertificates.Builder().heldCertificate(cert).build()
+        backend.useHttps(server.sslSocketFactory(), false)
+        if (trusted) {
+            val known = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
+            client = client.newBuilder().sslSocketFactory(known.sslSocketFactory(), known.trustManager).build()
+        }
+        token = "test-proxy-token"
+    }
+
+    @Test fun httpsIncludesAuthorizationAndOriginOnEveryRequestAndUpgrade() {
+        useHttps(trusted = true)
+        val ws = connect()
+        json("[]")
+        json(running, 201)
+        ready(ws)
+        request("POST", "/api/sessions")
+        assertEquals(Sharing(ready = true), changes.next())
+    }
+
+    @Test fun untrustedCertificatesStopBeforeSendingRequests() {
+        useHttps(trusted = false)
+        link.start()
+        assertEquals(Failure.CERTIFICATE, errors.next())
+        assertEquals(0, backend.requestCount)
+        assertNull(link.frames.capture)
+    }
+
+    @Test fun invalidListenerIdCannotEnableRecording() {
+        val ws = connect()
+        ws.send("""{"type":"ready"}""")
+        changes.next()
+        ws.send("""{"type":"state","listening":[null]}""")
+        assertEquals(Failure.INVALID, errors.next())
+        assertNull(link.frames.capture)
+        assertTrue(changes.isEmpty())
+    }
+
+    @Test fun earlyMuteSurvivesFirstRouteAndSharingWarnings() {
+        val ws = connect()
+        link.mute(true)
+        assertTrue(changes.next().muted)
+        ws.send("""{"type":"ready"}""")
+        assertEquals(Sharing(ready = true, muted = true, assistantPending = true), changes.next())
+        ws.send("""{"type":"state","listening":["test"],"playing":["test"]}""")
+        assertEquals(Routes(1, 1), changes.next().routes)
+        assertNull(link.frames.capture)
+        ws.send("""{"type":"state","listening":["test"],"warning":"unknown"}""")
+        assertTrue(changes.next().routes.paused)
+        link.mute(false)
+        assertFalse(changes.next().muted)
+        assertNull(link.frames.capture)
+        ws.send("""{"type":"state","listening":["test"]}""")
+        assertEquals(Routes(1, 0), changes.next().routes)
+        assertNotNull(link.frames.capture)
+    }
+
+    @Test fun oversizedHttpResponseCannotStartSharing() {
+        json("""{"available":true,"busy":false}""" + " ".repeat(300_000))
+        link.start()
+        assertEquals(Failure.INVALID, errors.next())
+        assertEquals(1, backend.requestCount)
+    }
+
+    @Test fun startupWaitsForReadyAndDoesNotRelaunchOnExit() {
+        val ws = connect()
+        assertEquals(2, backend.requestCount)
+        json("[]")
+        json(running, 201)
+        ready(ws)
+        val start = JSONObject(request("POST", "/api/sessions").body.readUtf8())
+        assertEquals("agent", start.getString("kind"))
+        assertEquals("assistant", start.getString("scope"))
+        assertTrue(start.getBoolean("headless"))
+        assertEquals(Sharing(ready = true), changes.next())
+        json("[]")
+        now = 6_000
+        link.tick()
+        request("GET", "/api/sessions?scope=assistant")
+        assertEquals(Failure.EXITED, errors.next())
+        assertEquals(5, backend.requestCount)
+        assertNull(link.frames.capture)
+    }
+
+    @Test fun attachesToRunningAssistantAndStillPingsAndPlaysWhileMuted() {
+        val ws = connect()
+        json("[$running]")
+        ready(ws)
+        assertEquals(Sharing(ready = true), changes.next())
+        assertNull(link.frames.capture)
+        ws.send("""{"type":"state","listening":["voice"],"playing":["voice"]}""")
+        assertEquals(Routes(1, 1), changes.next().routes)
+        val capture = link.frames.capture!!
+        val data = ByteArray(1920) { 17 }
+        capture.submit(data)
+        assertEquals(data.toByteString(), messages.next())
+        link.mute(true)
+        assertTrue(changes.next().muted)
+        capture.submit(data)
+        ws.send(data.toByteString())
+        ws.send("""{"type":"state","playing":["voice"]}""")
+        assertEquals(0, changes.next().routes.listening)
+        assertArrayEquals(data, link.frames.nextPlayback())
+        now = 2_000
+        link.tick()
+        assertEquals("ping", messages.next())
+        assertEquals(3, backend.requestCount)
+        link.toggleMute()
+        assertFalse(changes.next().muted)
+        assertNull(link.frames.capture)
+        ws.send("""{"type":"state","listening":["voice"]}""")
+        assertEquals(1, changes.next().routes.listening)
+        assertNotSame(capture, link.frames.capture)
+        now += 10_000
+        link.tick()
+        assertEquals(Failure.TIMEOUT, errors.next())
+        assertNull(link.frames.capture)
+    }
+
+    @Test fun ambiguousStartResponseIsNeverAutomaticallyReplayed() {
+        val ws = connect()
+        json("[]")
+        backend.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0"))
+        json(running, 201)
+        ready(ws)
+        request("POST", "/api/sessions")
+        assertEquals(Failure.UNAVAILABLE, errors.next())
+        assertEquals(4, backend.requestCount)
+    }
+
+    @Test fun handlesSimultaneousStartWithoutRetryingThePrompt() {
+        val ws = connect()
+        json("[]")
+        json("""{"error":"already running"}""", 409)
+        json("[$running]")
+        ready(ws)
+        request("POST", "/api/sessions")
+        request("GET", "/api/sessions?scope=assistant")
+        assertEquals(Sharing(ready = true), changes.next())
+    }
+
+    @Test fun reportsUncertainPromptWithoutResubmitting() {
+        val ws = connect()
+        json("[]")
+        json(JSONObject(running).put("prompt_delivery", "uncertain").toString(), 201)
+        ready(ws)
+        request("POST", "/api/sessions")
+        assertTrue(changes.next().checkTerminal)
+        assertEquals(4, backend.requestCount)
+    }
+
+    @Test fun busyPreflightDoesNotOpenAnyAudioDeviceOrStartAnAgent() {
+        json("""{"available":true,"busy":true}""")
+        link.start()
+        assertEquals(Failure.BUSY, errors.next())
+        assertEquals(1, backend.requestCount)
+    }
+
+    @Test fun redirectsAreNeverFollowed() {
+        backend.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "$origin/login"))
+        link.start()
+        assertEquals(Failure.ACCESS, errors.next())
+        assertEquals(1, backend.requestCount)
+    }
+
+    @Test fun protocolErrorsCannotStartAssistant() {
+        val ws = connect()
+        ws.send("""{"type":"state","listening":["should not start"]}""")
+        assertEquals(Failure.INVALID, errors.next())
+        assertNull(link.frames.capture)
+        assertEquals(2, backend.requestCount)
+    }
+
+    @Test fun cancellationWhileWaitingForAssistantLookupCannotLaunchIt() {
+        val ws = connect()
+        backend.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        ready(ws)
+        link.stop()
+        // A read already in flight must not be able to restore capture.
+        link.onMessage(ws, """{"type":"state","listening":["voice"]}""")
+        assertNull(link.frames.capture)
+        assertTrue(changes.isEmpty())
+        assertTrue(errors.isEmpty())
+        assertEquals(3, backend.requestCount)
+    }
+}

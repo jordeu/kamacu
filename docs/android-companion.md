@@ -1,0 +1,125 @@
+# Kamacu Companion for Android
+
+Use Kamacu on a laptop or TV and talk to the [assistant](assistant.md) through your phone, even with the screen locked. The phone supplies the microphone and speakers. You can also [catch up on Inbox messages](#inbox-notifications-and-catch-up) directly on the phone. It has no WebView, terminal, browser registration or screen controls. To let the assistant show work on your other screens, [enable Kamacu MCP](agent-integration.md#enable) for the agent on the host.
+
+<p>
+  <img src="images/android-companion.png" width="230" alt="Active voice call over a USB tunnel with a large Tap to mute button">
+  <img src="images/android-companion-notification.png" width="230" alt="Expanded Android notification showing the muted microphone, Unmute and Disconnect">
+</p>
+
+## Build and install
+
+Use Android 12 or later (API 31+). On the build machine, install JDK 21, Android SDK Platform 36, Build Tools 36.0.0 and Platform Tools. Set `JAVA_HOME` and `ANDROID_HOME` and add `$ANDROID_HOME/platform-tools` to `PATH`. The [Gradle wrapper](../companion/gradle/wrapper/gradle-wrapper.properties) downloads the build system on first use.
+
+From the repository root, build the private sideload APK.
+
+```sh
+cd companion
+./gradlew :app:assembleHousehold
+```
+
+The installable file is `companion/app/build/outputs/apk/household/app-household.apk` relative to the repository root. Transfer it to the phone and open the file. You can also install it with ADB over USB or Wi-Fi. Debugging is only needed for ADB.
+
+For [wireless debugging](https://developer.android.com/tools/adb#wireless), put both devices on the same Wi-Fi and open **Developer options → Wireless debugging → Pair device with pairing code**. Run `adb pair IP:PAIRING_PORT` on your computer while the dialog is open. Enter the code at the prompt. If the phone is missing from `adb devices -l`, run `adb connect IP:CONNECTION_PORT` using the address on the main **Wireless debugging** screen. Its port can change when Wi-Fi reconnects.
+
+From `companion/`, replace `SERIAL` with the phone's entry from the first command.
+
+```sh
+adb devices -l
+adb -s SERIAL install -r --no-incremental app/build/outputs/apk/household/app-household.apk
+adb -s SERIAL shell am start -n net.jordeu.kamacu.companion/.MainActivity
+```
+
+If ADB reports `INSTALL_FAILED_USER_RESTRICTED`, as observed on Xiaomi MIUI 14, copy the file to the phone and use its regular installer. Open **Files → Downloads → Kamacu-Companion.apk** and follow Android's prompts. Leave [Play Protect](https://support.google.com/googleplay/answer/2812853) enabled.
+
+```sh
+adb -s SERIAL push app/build/outputs/apk/household/app-household.apk /sdcard/Download/Kamacu-Companion.apk
+```
+
+The household build is minified and non-debuggable. It uses the build machine's local Android debug signing key for private installs. Keep that key to install updates over the same package. Use a dedicated release signer for distribution. The debug test app has a separate package ending in `.debug`.
+
+## Connect for the first time
+
+1. On the host, use [a build of Kamacu from this checkout](operations.md#development) with the [Linux audio prerequisites](browser-audio-investigation.md#requirements-and-limits). Sign in to the voice-capable agent and configure **Settings → Agents → Assistant** on your computer. Complete any sign-in or trust prompts there. Choose a working voice startup command such as `/voice call` for Claude Code or `/voice` for Codex. A blank prompt requires manual input.
+2. Give the phone access through a [private HTTPS proxy](operations.md#access-through-a-trusted-proxy). For Tailscale Serve, use the machine's tailnet hostname in `--allowed-host` and join the phone to the same tailnet. Run [`tailscale serve status`](https://tailscale.com/docs/reference/tailscale-cli/serve) on the host. Find the HTTPS address whose `/` route points to Kamacu (normally `http://127.0.0.1:7333`). Keep the Kamacu listener on loopback. **Anyone with unrestricted access to Kamacu can use its terminals.**
+3. Open **Kamacu Companion → Set up server**. Enter just the origin, for example `https://my-machine.example.ts.net` or `https://kamacu.example.net:8443`. Leave **Proxy bearer token** blank for Tailscale Serve. If your reverse proxy validates bearer tokens, enter its token without the `Bearer` prefix. Never enter Kamacu's MCP or hook token.
+4. Leave **Inbox notifications** checked for alerts or turn them off. Choose **Save settings** and allow notifications when prompted. To talk, stop sharing in any other tab or companion. Review the microphone notice, tap **Connect** and allow microphone access. Start the connection with the phone unlocked and the app visible.
+5. Wait for the assistant to open its voice streams, then lock the phone. For example, ask it to show work on a [named browser](assistant.md#which-browser-can-the-assistant-control). You can leave the phone in your pocket.
+
+**All compatible managed agents on this Kamacu instance can hear the shared mic across workspaces.** The server mixes their replies. Only connect while you trust those agents and the programs they run. The phone shows the number of open streams by direction. A listening agent can send speech to its provider and keep transcripts.
+
+## Controls
+
+| Action | Result |
+| --- | --- |
+| Tap the large microphone | Mute or unmute all microphone input. You keep hearing replies. |
+| Expand **Kamacu Companion** in notifications | Mute, unmute or disconnect without opening the app. Android's notification and lock screen settings control visibility. |
+| Press the selected headset button once | Toggle mute. **Earphone button** offers **Play/pause**, **Next track**, **Previous track** and **Off**. Play/pause also accepts separate play, pause and headset-hook keys. Volume controls keep their normal function. |
+| **Disconnect** | Release the mic, speaker, media buttons and connection. The assistant stays running. To end the agent, use **Stop** on the computer. |
+
+The headset button defaults to **Play/pause**. Disconnect before changing settings. **Connect** waits for audio, then starts the configured assistant if stopped. A running assistant is reused without resending the startup command. If the assistant ends, the phone disconnects. A network failure, audio interruption or server restart can end sharing. Reconnect explicitly. The app never starts the microphone at boot or retries a lost call on its own.
+
+## Inbox notifications and Catch up
+
+Tap **Catch up** on the main screen to review messages anytime. It works without a call, notification permission or microphone access.
+
+<p>
+  <img src="images/android-companion-inbox.png" width="230" alt="Android notification offering Catch up while the call is muted">
+  <img src="images/android-companion-catch-up.png" width="230" alt="A trail search question with one choice selected and a separate Confirm button">
+</p>
+
+**Inbox notifications** are on by default. Change the setting under **Settings** on the phone. The companion checks for new messages only while a screen in the app is visible or a call is active. During a call, alerts are silent and continue with the screen locked. Leaving the app without a call stops the checks. Existing messages and messages received while away are included in the pending count when you return, without a burst of alerts. One alert covers new arrivals and contains no message text or reply controls. If you handle those messages on another device, the alert clears when the last one leaves the queue.
+
+1. Tap a new Inbox notification or **Catch up**. A pass follows the current Inbox queue order. New arrivals wait for the next pass.
+2. Read the question, explanation and **Read full context** when available. Choose an option, then tap **Confirm**, or choose **Custom answer**, type a reply and tap **Send reply**. Completion choices can close a session or move its task. A custom completion reply keeps the session open. Handle terminal-only requests on your computer.
+3. **Skip for now** leaves the message pending in its original position. **Previous message** returns to the previous item, including your selection or draft. **Dismiss message** asks for confirmation before archiving across devices.
+4. Use **Start a new pass** for skipped messages and new arrivals. Back closes the pass and discards unsent drafts. During a call you can use the microphone button in the header or your usual headset and notification controls.
+
+If a message changes, review the new version and select the option again. If delivery is uncertain, check the message and the terminal before trying again. The app never resends an answer automatically. Your [browser notification](inbox.md#browser-notifications) setting is independent.
+
+## If the call is quiet
+
+- **Waiting for a voice call** means the server is connected. Check the assistant terminal on the computer if no voice stream opens. If an earlier call is still using the host's devices, end that voice call and reopen it after connecting the phone. Restart agents that predate Kamacu audio support. The companion leaves their configuration alone.
+- If the notification is hidden, allow notifications for **Assistant audio** and check Android's lock screen settings. If a button opens a music app, pause the other app and reconnect the companion. Some headsets reserve long presses, call controls or double taps for their own functions.
+- If the proxy denies access, check the exact HTTPS hostname, trusted certificate, proxy credentials and WebSocket upgrade support. Browser-based sign-in redirects are unsupported. To remove a saved credential, select **Remove saved token** and save.
+- For a local test with Kamacu on the USB-connected computer's default port, run `adb -s SERIAL reverse tcp:7333 tcp:7333` and enter `http://127.0.0.1:7333`. Use a trusted test phone because other local apps could reach that port. Remove the tunnel with `adb -s SERIAL reverse --remove tcp:7333` when finished.
+
+## Design notes
+
+**Android.** The [Kotlin app](../companion/app/src/main/java/net/jordeu/kamacu/companion/) uses AndroidX activities for audio and Catch up, XML views and a non-exported [microphone and media playback foreground service](https://developer.android.com/develop/background-work/services/fgs/service-types#microphone). The service owns the socket, an ongoing notification and a [partial wake lock](https://developer.android.com/develop/background-work/background-tasks/awake/wakelock/best-practices) while connected. The CPU can service audio and heartbeats with the display off. The notification uses immutable, call-specific actions, so a stale action cannot unmute a later call. A [media session](https://developer.android.com/media/legacy/media-buttons#finding-a-media-session) exists only for an active call with the mapping enabled. A single initial key-down toggles the mic. Key-up and repeats do nothing.
+
+**Access.** Kamacu delegates remote access control to the private proxy. `--allowed-host` and the origin checks alone cannot authenticate anyone. [Server](../companion/app/src/main/java/net/jordeu/kamacu/companion/Server.kt) validates the user-entered address. OkHttp uses Android's TLS verification, refuses redirects and sets the same `Origin` and optional `Authorization: Bearer …` on HTTP and the WebSocket upgrade. Only `127.0.0.1` and `localhost` permit unencrypted HTTP, without tokens. [Settings](../companion/app/src/main/java/net/jordeu/kamacu/companion/Settings.kt) encrypts the token with an [Android Keystore](https://developer.android.com/privacy-and-security/keystore) AES-GCM key and binds it to the saved origin. Changing the origin discards the old token. Preferences are excluded from backup and device transfer.
+
+**Connection.** [AudioConnection](../companion/app/src/main/java/net/jordeu/kamacu/companion/AudioConnection.kt) follows [the web client](../web/src/audio/connection.ts) and [the Go audio service](../internal/audio/service.go).
+
+1. Check availability and exclusive ownership with `GET /api/audio`. Open `wss://HOST/api/audio/ws` and send `{"type":"start","includeExisting":false}`. Wait for `ready`. Send the text `ping` every two seconds and terminate after about nine seconds without incoming messages.
+2. After Android grants audio focus and starts playback, check `GET /api/sessions?scope=assistant`. If stopped, send `POST /api/sessions` with `{"kind":"agent","scope":"assistant","headless":true}`. The [host](../internal/session/first_prompt.go) answers startup terminal queries locally while waiting for an untouched composer. A concurrent start triggers a fresh lookup. No prompt is retried and no terminal stream is sent to the phone. While attached, the client periodically checks that the same assistant is still running.
+3. Each `state` message sets the listening and playing routes. An unidentified stream pauses both directions. [PhoneAudio](../companion/app/src/main/java/net/jordeu/kamacu/companion/PhoneAudio.kt) uses Android communication mode and the [Android 12 communication device API](https://developer.android.com/develop/connectivity/bluetooth/ble-audio/audio-manager) to prefer wired, USB and Bluetooth headsets before the phone speaker. Independent `AudioRecord` and `AudioTrack` threads carry 20 ms frames of signed, mono 48 kHz PCM16 in little-endian order (960 samples, 1,920 bytes). Each active direction uses about 96 kB/s before transport overhead.
+4. The mic opens only while an agent is listening and the phone is unmuted. Mute invalidates the current capture immediately and releases the recorder. An in-progress read cannot be sent after a rapid unmute. Playback, audio focus and heartbeats continue. The client drops late mic frames at three queued frames and keeps at most five pending speaker frames. It writes silence between replies to keep the playback route and media keys active. It never saves or logs audio.
+
+**Inbox.** [InboxAlerts](../companion/app/src/main/java/net/jordeu/kamacu/companion/InboxAlerts.kt) shares one cancellable long poll between visible activities and the audio service. It uses a separate Android notification channel and no cloud push provider, scheduled work or additional service. [InboxApi](../companion/app/src/main/java/net/jordeu/kamacu/companion/InboxApi.kt) uses the same server, TLS policy, origin and proxy credentials as audio.
+
+- `GET /api/inbox/pending/changes?snapshot=1&since=0&duration_seconds=0` returns the complete, ordered set of visible pending items. The watcher takes a quiet baseline, then requests snapshots with the returned cursor and a 30-second wait. It compares IDs so edits, reordering and unchanged timeouts stay quiet. A returned message can alert again. Temporary failures keep the last successful set and retry with backoff.
+- [Catch up](../companion/app/src/main/java/net/jordeu/kamacu/companion/CatchUpModel.kt) takes a separate snapshot of the IDs in queue order. It loads the selected message with `GET /api/inbox/{id}?pending=1` and checks it again before submitting. Only a confirmed response advances the pass. `POST /api/inbox/{id}/answer` carries the reviewed revision and either an option ID or text. `POST /api/inbox/{id}/dismiss` carries only the revision. Drafts stay in memory during the pass and survive rotation. Changing the server address or replacing its credentials clears them.
+
+## Verify changes
+
+From `companion/`, run the JVM protocol, authentication, mute and Inbox tests, lint and package the debug APKs.
+
+```sh
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+```
+
+Use a dedicated emulator with microphone input from the host disabled. The device tests grant permissions to the debug app, change its private settings, and use an on-device loopback server that counts and discards microphone frames. For the lock test, enable **Swipe** screen lock and start unlocked. Replace `SERIAL` below. Omit `-e screenOff true` to test backgrounding without turning off the screen.
+
+```sh
+adb -s SERIAL install -r --no-incremental app/build/outputs/apk/debug/app-debug.apk
+adb -s SERIAL install -r --no-incremental app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s SERIAL shell am instrument -w -e screenOff true net.jordeu.kamacu.companion.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+From the repository root, `go test ./internal/api -run TestHeadlessAssistantPrompt` exercises a CLI that needs a terminal cursor report before accepting its voice command. See the [Linux audio tests](browser-audio-investigation.md#claude-code-and-verification) for the private PipeWire graph.
+
+For a manual Inbox check, leave one pending item before opening the app. Check that the count appears quietly. Create a new message with the app visible, then tap the alert, skip one message and return to it. Try again with the screen locked during a call. Disconnect and leave the app, then check that messages arriving while away appear quietly on return.
+
+For a physical audio check, connect a real headset, ask for a long spoken reply, mute during the reply and lock the phone. Verify that playback continues, the assistant cannot hear new speech until unmute, and a single button press restores input. Repeat with the notification and phone controls. Finally disconnect and confirm that a headset press cannot reopen the mic.

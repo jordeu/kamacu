@@ -101,6 +101,53 @@ func TestAssistantConcurrentStart(t *testing.T) {
 	}
 }
 
+func TestHeadlessAssistantPrompt(t *testing.T) {
+	srv, mgr, _ := newGlobalSessionServer(t)
+	bin := filepath.Join(t.TempDir(), "claude")
+	// Like the browser fixture, the CLI won't display its composer until a
+	// terminal answers a cursor query. No terminal is connected to the phone.
+	script := `#!/bin/bash
+stty -echo -icanon
+printf '\033[6n'
+IFS= read -rt 3 -d R report || exit 2
+[[ $report == $'\033[1;1' ]] || exit 3
+printf '\303'
+sleep 0.05
+printf '\251\033[6n'
+IFS= read -rt 3 -d R report || exit 4
+[[ $report == $'\033[1;2' ]] || exit 5
+stty icanon
+printf '\033[2J\033[H❯ '
+IFS= read -r line || exit 6
+# The temporary terminal must be gone after submitting the command.
+stty -icanon
+printf '\033[6n'
+if IFS= read -rt 0.2 -d R report; then exit 7; fi
+printf '\nreceived [%s]\n' "$line"
+exec cat
+`
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	mgr.SetAgentConfig(session.AgentConfig{ClaudeBin: bin})
+	url := srv.URL + "/api/sessions"
+	req := map[string]any{"kind": "agent", "scope": "assistant", "headless": true}
+	status, info := doJSON(t, "POST", url, req)
+	if status != http.StatusCreated || info["prompt_delivery"] != "submitted" {
+		t.Fatal(status, info)
+	}
+	s, ok := mgr.Get(info["id"].(string))
+	if !ok || s.Observation().Input != 1 {
+		t.Fatal("terminal reports must not count as user input")
+	}
+	for deadline := time.Now().Add(time.Second); !strings.Contains(string(s.Snapshot()), "received [/voice call]"); {
+		if time.Now().After(deadline) {
+			t.Fatalf("got %q", s.Snapshot())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func TestAssistantSession(t *testing.T) {
 	srv, mgr, db := newGlobalSessionServer(t)
 	path := filepath.Join(t.TempDir(), "claude")
@@ -119,6 +166,7 @@ exec cat
 	mgr.SetAgentReady(func(int64) error { return errors.New("monitoring disabled") })
 	url := srv.URL + "/api/sessions"
 	for _, bad := range []map[string]any{
+		{"headless": true}, {"scope": "assistant", "kind": "agent", "headless": true, "terminal_only": true},
 		{"scope": "assistant"}, {"scope": "assistant", "kind": "agent", "task_id": 22},
 		{"scope": "assistant", "kind": "agent", "resume": true}, {"scope": "assistant", "kind": "agent", "send_description": true},
 		{"scope": "assistant", "kind": "agent", "reattach_tmux_name": "test"}, {"terminal_only": true},

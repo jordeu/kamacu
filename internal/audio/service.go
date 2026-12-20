@@ -1,4 +1,4 @@
-// Package audio connects a single browser to the host's agent audio devices.
+// Package audio connects one browser or companion to the host's agent audio devices.
 // Audio never travels through a terminal, its replay buffer, or the database.
 package audio
 
@@ -169,7 +169,7 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	if s.owner != nil || s.closed {
 		s.mu.Unlock()
-		_ = c.Close(websocket.StatusPolicyViolation, "Another tab is sharing audio.")
+		_ = c.Close(websocket.StatusPolicyViolation, "Another tab or device is sharing audio.")
 		return
 	}
 	s.owner = cancel

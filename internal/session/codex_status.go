@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/hinshun/vt10x"
 )
@@ -214,18 +213,7 @@ func (s *Session) noteCodexOutputLocked(chunk []byte) {
 		// This observer must never answer terminal queries; xterm owns that path.
 		c.terminal = vt10x.New(vt10x.WithSize(cols, rows), vt10x.WithWriter(io.Discard))
 	}
-	// vt10x.Write retains escape state, but not partial UTF-8 runes.
-	data := append(c.utf8Tail, chunk...)
-	end := 0
-	for end < len(data) {
-		if !utf8.FullRune(data[end:]) {
-			break
-		}
-		_, size := utf8.DecodeRune(data[end:])
-		end += size
-	}
-	_, _ = c.terminal.Write(data[:end])
-	c.utf8Tail = append([]byte(nil), data[end:]...)
+	c.utf8Tail = writeTerminalChunk(c.terminal, c.utf8Tail, chunk)
 	screen := c.terminal.String()
 	if screen == c.ignoreScreen {
 		return

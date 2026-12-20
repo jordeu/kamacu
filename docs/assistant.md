@@ -2,6 +2,8 @@
 
 Use the robot icon at the bottom left of Kamacu to talk to a CLI agent while you work. Try “Show me a running session”, “Open the latest artifact for this task in full screen” or “Open Inbox Catch up on Office laptop”.
 
+To leave the interface on your laptop or TV and talk with your phone locked, [set up the Android companion](android-companion.md). Tap **Connect** on the phone to start sharing audio and launch the configured assistant.
+
 ## First call
 
 1. Install and sign in to a voice-capable agent on the Kamacu host. For browser audio, use a [supported Linux audio setup](browser-audio-investigation.md#requirements-and-limits) and open Kamacu over private HTTPS or a loopback tunnel.
@@ -13,7 +15,7 @@ Use the robot icon at the bottom left of Kamacu to talk to a CLI agent while you
 
 On first use Kamacu prefers the installed default among Claude Code and Codex. **Save assistant** selects an agent for the whole instance and saves that agent's prompt. You can switch back to another agent without losing its saved prompt. Changes apply on the next start.
 
-**Every compatible managed agent across all workspaces can use the shared microphone.** The waveform button shows which sessions are recording or playing. One browser tab can share audio at a time. Only share while you trust the agents and the programs they run.
+**Every compatible managed agent across all workspaces can use the shared microphone.** The waveform button shows which sessions are recording or playing when sharing from this browser. Only one browser tab or companion can share audio at a time. Only share while you trust the agents and the programs they run.
 
 ## During a call
 
@@ -31,7 +33,7 @@ One assistant runs per Kamacu instance, independently of Scratchpad and task ter
 
 Kamacu keeps a private working directory per agent beside the database. Claude Code and Pi reuse a reserved conversation ID, including during first-time setup. Codex and OpenCode supply their own conversation IDs once they save a session. Kamacu checks the agent's private directory if an interrupted process did not report its ID. Conversation history depends on the CLI retaining its local files. For custom agents, use `{{session_id}}` in the launch command to pass a stable ID to a CLI that supports it.
 
-The assistant does not use the task monitoring model. A server restart can reattach a surviving worker without resending the startup prompt. Reloading a browser or restarting Kamacu ends audio sharing. Reconnect audio and restart the CLI call if necessary.
+The assistant does not use the task monitoring model. A server restart can reattach a surviving worker without resending the startup prompt. Reloading the tab sharing audio ends that connection. A phone sharing audio through the companion stays connected when you reload a browser. Restarting Kamacu ends audio sharing for either client. Reconnect audio and restart the CLI call if necessary.
 
 If you need to sign in or trust a folder, choose **Open terminal → Start without audio**. Complete setup there, stop the assistant, then choose **Start**. Kamacu waits up to 30 seconds for an untouched, ready prompt and never automatically accepts a dialog. If delivery is uncertain, check the terminal before entering a command again. Audio readiness alone doesn't confirm that the provider accepted the call.
 

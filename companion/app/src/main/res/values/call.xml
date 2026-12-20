@@ -1,0 +1,16 @@
+<resources>
+    <dimen name="call_width">520dp</dimen>
+    <dimen name="halo_size">176dp</dimen>
+    <dimen name="mic_size">150dp</dimen>
+    <dimen name="mic_icon_size">56dp</dimen>
+    <dimen name="privacy_gap">12dp</dimen>
+    <dimen name="call_padding">12dp</dimen>
+    <dimen name="title_gap">16dp</dimen>
+    <style name="CallBody">
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingVertical">@dimen/call_padding</item>
+    </style>
+    <style name="CallInfo">
+        <item name="android:layout_marginTop">@dimen/title_gap</item>
+    </style>
+</resources>

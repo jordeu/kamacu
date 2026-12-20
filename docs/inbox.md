@@ -76,6 +76,10 @@ Interrupted publication is recovered visibly after restart without rerunning the
 Inbox model or resending a response. Full assessment inputs, model settings and
 decisions are retained separately for audit.
 
+## Android notifications
+
+The [Android companion](android-companion.md#inbox-notifications-and-catch-up) can notify you while the app is visible or a call is active, including with the phone locked during a call. Tap a notification or **Catch up** in the companion to review and answer messages on the phone. You can use Catch up without starting a call.
+
 ## Browser notifications
 
 Browser notifications for new inbox messages are enabled by default. Choose
