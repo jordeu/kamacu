@@ -41,7 +41,7 @@ If no servers appear, check that the updated Kamacu server logged `Kamacu TV dis
 | --- | --- |
 | Arrows | Move between controls and cards. Hold Up or Down to page through long lists. In a full-screen report, Up and Down scroll immediately. |
 | Page Up / Down or Channel Up / Down | Scroll the current content, including in pointer mode, if the TV passes these keys to the app. |
-| OK | Activate a control. Select a terminal to start sending it keys. |
+| OK | Activate a control. Select a text field to open the keyboard or a terminal to start sending it keys. |
 | Back | Leave pointer mode, a preview, an editor or terminal. Close a dialog, exit full screen, go back or leave the app. |
 | Hold OK | Return to navigation, use a pointer, reload, change servers or exit. |
 | Arrows in pointer mode | Move the cursor. Keep pressing Up or Down at the edge to scroll. OK taps. Hold OK while moving to drag. |

@@ -45,7 +45,24 @@ function visible(el: HTMLElement) {
     el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && el.offsetWidth > 1 && el.offsetHeight > 1;
 }
 
+// Android opens its keyboard as soon as an arrow lands on a text field.
+// Keep the D-pad available for navigation until the user actually selects it.
+const browsing = new WeakSet<HTMLElement>();
+
 function focus(el: HTMLElement) {
+  if (el !== document.activeElement && el.matches(editor) && el.inputMode !== "none") {
+    const mode = el.getAttribute("inputmode");
+    const release = () => el.blur();
+    el.inputMode = "none";
+    browsing.add(el);
+    el.addEventListener("pointerdown", release);
+    el.addEventListener("blur", () => {
+      browsing.delete(el);
+      el.removeEventListener("pointerdown", release);
+      if (mode === null) el.removeAttribute("inputmode");
+      else el.setAttribute("inputmode", mode);
+    }, { once: true });
+  }
   el.focus({ preventScroll: true });
   el.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
@@ -179,6 +196,12 @@ export function installRemote() {
       return;
     }
     if (active?.closest('[role=menu], [role=listbox], .xterm')) return;
+    if (event.key === "Enter" && active instanceof HTMLElement && browsing.has(active)) {
+      event.preventDefault();
+      active.blur();
+      active.focus({ preventScroll: true });
+      return;
+    }
     if (artifact && active === artifact && (event.key === "Enter" || event.key.startsWith("Arrow"))) {
       const target = artifact.querySelector<HTMLElement>('[aria-label="Exit full screen"]');
       if (target) {
@@ -193,7 +216,8 @@ export function installRemote() {
       return;
     }
     if (!event.key.startsWith("Arrow")) return;
-    if (active?.matches(editor) && (event.key === "ArrowLeft" || event.key === "ArrowRight")) return;
+    if (active instanceof HTMLElement && active.matches(editor) && !browsing.has(active) &&
+      (event.key === "ArrowLeft" || event.key === "ArrowRight")) return;
     event.preventDefault();
     event.stopPropagation();
     move(event.key);
