@@ -37,6 +37,7 @@ class MainActivity : ComponentActivity() {
     private var picker: ServerPicker? = null
     private var ready = false
     private var pointer: Pointer? = null
+    private var lastScroll = 0L
     private var pressed = false
     private val longPress = Runnable {
         pressed = false
@@ -235,7 +236,27 @@ class MainActivity : ComponentActivity() {
             }.show()
     }
 
+    private fun scroll(view: WebView, event: KeyEvent, up: Boolean) {
+        if (event.action != KeyEvent.ACTION_DOWN) return
+        if (event.repeatCount > 0 && event.eventTime - lastScroll < 200) return
+        lastScroll = event.eventTime
+        val direction = if (up) "up" else "down"
+        view.evaluateJavascript("window.KamacuTV?.scroll?.('$direction')", null)
+    }
+
     private fun handleRemote(view: WebView, event: KeyEvent): Boolean {
+        // Channel keys are not consistently forwarded as page keys by WebView.
+        // Dispatch to the top-level page even when focus is inside an iframe.
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                scroll(view, event, true)
+                return true
+            }
+            KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                scroll(view, event, false)
+                return true
+            }
+        }
         val center = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER
         pointer?.let { cursor ->
             if (center) {
@@ -243,7 +264,9 @@ class MainActivity : ComponentActivity() {
                 return true
             }
             if (event.keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT) {
-                if (event.action == KeyEvent.ACTION_DOWN) cursor.move(event.keyCode, event.repeatCount)
+                if (event.action == KeyEvent.ACTION_DOWN && !cursor.move(event.keyCode, event.repeatCount)) {
+                    scroll(view, event, event.keyCode == KeyEvent.KEYCODE_DPAD_UP)
+                }
                 return true
             }
         }

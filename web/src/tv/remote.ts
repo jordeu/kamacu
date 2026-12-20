@@ -1,3 +1,5 @@
+import { scrollContent, scrollPage } from "@/frontends/scroll";
+
 const actions = [
   "a[href]", "button", "summary", "input", "select", "textarea", "[contenteditable=true]",
   "[role=button]", "[role=tab]", "[role=checkbox]", "[role=radio]", "[role=switch]",
@@ -9,7 +11,7 @@ const terminal = "[data-tv-terminal]";
 
 declare global {
   interface Window {
-    KamacuTV?: { back: () => boolean; menu: () => void };
+    KamacuTV?: { back: () => boolean; menu: () => void; scroll: (direction: "up" | "down") => void };
   }
 }
 
@@ -51,7 +53,7 @@ function focus(el: HTMLElement) {
 function scrollPane(from: HTMLElement, key: string, next?: HTMLElement) {
   const vertical = key === "ArrowUp" || key === "ArrowDown";
   const sign = key === "ArrowUp" || key === "ArrowLeft" ? -1 : 1;
-  for (let pane = from.parentElement; pane; pane = pane.parentElement) {
+  for (let pane: HTMLElement | null = from; pane; pane = pane.parentElement) {
     const overflow = getComputedStyle(pane)[vertical ? "overflowY" : "overflowX"];
     if (overflow !== "scroll" && overflow !== "auto") continue;
     const pos = vertical ? pane.scrollTop : pane.scrollLeft;
@@ -95,7 +97,18 @@ function move(key: string) {
       best = candidate;
     }
   }
-  if (!scrollPane(origin, key, best) && best) focus(best);
+  if (scrollPane(origin, key, best)) return;
+  if (best) focus(best);
+  else if (key === "ArrowUp" || key === "ArrowDown") scroll(key === "ArrowUp" ? "up" : "down");
+}
+
+function scroll(direction: "up" | "down") {
+  const overlay = topLayer();
+  if (overlay && !overlay.matches("[data-tv-artifact],.diff-review,[data-kamacu-catch-up]")) {
+    scrollPage(overlay, direction);
+    return;
+  }
+  void scrollContent(direction);
 }
 
 export function installRemote() {
@@ -142,17 +155,32 @@ export function installRemote() {
     return false;
   }
 
+  let lastScroll = 0;
   function handle(event: KeyboardEvent) {
     // Let MCP's targeted key presses reach the requested web control.
     if (!event.isTrusted || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
     const active = document.activeElement;
-    if (active?.closest('[role=menu], [role=listbox], .xterm')) return;
+    const page = ["PageUp", "PageDown", "ChannelUp", "ChannelDown"].includes(event.key);
+    const vertical = event.key === "ArrowUp" || event.key === "ArrowDown";
     const artifact = active?.closest<HTMLElement>("[data-tv-artifact]");
-    if (artifact && (event.key === "ArrowDown" || (active === artifact && (event.key === "Enter" || event.key.startsWith("Arrow"))))) {
-      // Keep input outside the preview until the viewer explicitly enters it.
-      const target = event.key === "ArrowDown"
-        ? artifact.querySelector<HTMLElement>("iframe, [role=alert] + button")
-        : artifact.querySelector<HTMLElement>('[aria-label="Exit full screen"]');
+    // Keep focus outside a sandboxed preview and out of the terminal's input
+    // while reading. Short arrows still select controls in ordinary lists.
+    if (page || (vertical && !active?.closest(editor + ",.xterm,[role=menu],[role=listbox]") && (
+      active?.closest("[data-artifact-id],.diff-scroll") || active?.matches(terminal) ||
+      (event.repeat && active?.closest("main,[data-sessions-list],[data-kamacu-catch-up]"))
+    ))) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (artifact && active !== artifact) focus(artifact);
+      if (!event.repeat || performance.now() - lastScroll >= 200) {
+        lastScroll = performance.now();
+        scroll(event.key.endsWith("Up") ? "up" : "down");
+      }
+      return;
+    }
+    if (active?.closest('[role=menu], [role=listbox], .xterm')) return;
+    if (artifact && active === artifact && (event.key === "Enter" || event.key.startsWith("Arrow"))) {
+      const target = artifact.querySelector<HTMLElement>('[aria-label="Exit full screen"]');
       if (target) {
         event.preventDefault();
         focus(target);
@@ -171,7 +199,7 @@ export function installRemote() {
     move(event.key);
   }
 
-  window.KamacuTV = { back, menu };
+  window.KamacuTV = { back, menu, scroll };
   window.addEventListener("focusout", lostFocus);
   window.addEventListener("focus", restore);
   window.addEventListener("keydown", handle, true);

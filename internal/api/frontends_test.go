@@ -189,6 +189,15 @@ func TestFrontendTargetAndAcknowledgement(t *testing.T) {
 		{`{"action":"sidebar","sidebar_open":false,"view":"inbox"}`, 400},
 		{`{"action":"open","view":"inbox","sidebar_open":false}`, 400},
 		{`{"action":"click","ref":"a","sidebar_open":true}`, 400},
+		{`{"action":"scroll"}`, 400},
+		{`{"action":"scroll","value":"left"}`, 400},
+		{`{"action":"scroll","value":"right"}`, 400},
+		{`{"action":"scroll","value":"all"}`, 400},
+		{`{"action":"scroll","value":"down","view":"inbox"}`, 400},
+		{`{"action":"scroll","value":"down","sidebar_open":true}`, 400},
+		{`{"action":"scroll","value":"down","fullscreen":false}`, 400},
+		{`{"action":"scroll","value":"top","ref":"a"}`, 403},
+		{`{"action":"scroll","value":"right","ref":"a"}`, 403},
 	} {
 		if got := <-call("/"+first.ClientID+"/control", tc.body); got.code != tc.code {
 			t.Fatalf("body %s: %+v", tc.body, got)
@@ -215,6 +224,21 @@ func TestFrontendTargetAndAcknowledgement(t *testing.T) {
 	}
 	if got := <-collapsing; got.code != 200 || !strings.Contains(got.body, `"sidebar_open":false`) {
 		t.Fatal(got)
+	}
+	for _, direction := range []string{"up", "down", "top", "bottom"} {
+		scrolling := call("/"+first.ClientID+"/control", `{"action":"scroll","value":"`+direction+`"}`)
+		var scroll request
+		if err := wsjson.Read(ctx, a, &scroll); err != nil || scroll.Command.Action != "scroll" ||
+			scroll.Command.Ref != "" || scroll.Command.Value == nil || *scroll.Command.Value != direction {
+			t.Fatal(scroll, err)
+		}
+		first.RequestID = scroll.RequestID
+		if err := wsjson.Write(ctx, a, first); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-scrolling; got.code != 200 || !strings.Contains(got.body, `"mode":"navigate"`) {
+			t.Fatal(got)
+		}
 	}
 	path := "/" + second.ClientID
 	pending := call(path+"/control", `{"action":"open","view":"catch_up"}`)

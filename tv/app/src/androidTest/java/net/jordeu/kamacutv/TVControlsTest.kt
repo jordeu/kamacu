@@ -29,14 +29,19 @@ class TVControlsTest {
         val html = """
             <!doctype html><html data-kamacu-tv><button id="pick" onclick="selections++">Pick</button>
             <script>
-              let selections = 0, backs = 0;
-              window.KamacuTV = { menu() { pick.focus() }, back() { backs++; return true } };
+              let selections = 0, backs = 0, pages = [];
+              window.KamacuTV = {
+                menu() { pick.focus() }, back() { backs++; return true }, scroll(direction) { pages.push(direction) }
+              };
             </script></html>
         """.trimIndent()
         withPage(html) { scenario ->
             waitForPage(scenario, "navigator.userAgent.includes(' KamacuTV/1') && document.activeElement === pick")
             device.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
             waitForPage(scenario, "selections === 1")
+            device.sendKeyDownUpSync(KeyEvent.KEYCODE_PAGE_DOWN)
+            device.sendKeyDownUpSync(KeyEvent.KEYCODE_PAGE_UP)
+            waitForPage(scenario, "pages.join(',') === 'down,up'")
             val now = SystemClock.uptimeMillis()
             device.sendKeySync(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 0))
             SystemClock.sleep(ViewConfiguration.getLongPressTimeout().toLong() + 350)
@@ -44,6 +49,20 @@ class TVControlsTest {
             device.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
             device.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
             waitForPointer(scenario, true)
+            scenario.onActivity { activity ->
+                // Some launchers intercept Channel keys before the app sees them.
+                val root = frame(activity)
+                for (key in listOf(KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN)) {
+                    root.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+                    root.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+                }
+                val cursor = root.children.filterIsInstance<Pointer>().single()
+                for (step in 1..root.height) {
+                    if (!cursor.move(KeyEvent.KEYCODE_DPAD_DOWN, 10)) break
+                }
+            }
+            device.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+            waitForPage(scenario, "pages.join(',') === 'down,up,up,down,down'")
             device.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
             waitForPointer(scenario, false)
             waitForPage(scenario, "selections === 1")

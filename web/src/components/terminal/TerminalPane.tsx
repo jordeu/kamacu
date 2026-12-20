@@ -73,11 +73,19 @@ function SessionTerminal({
   active = true,
   autoFocus = false,
 }: TerminalPaneProps) {
-  const { paneRef, fullscreen, setFullscreen } = useFullscreenPane(active);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [showKeyboard, setShowKeyboard] = useState(false);
   const keyboardId = useId();
   const [term, setTerm] = useState<Terminal | null>(null);
+  const { paneRef, fullscreen, setFullscreen } = useFullscreenPane(active, (direction) => {
+    // Remote navigation only moves local scrollback. Wheel and keyboard
+    // events can write to the PTY, especially in alternate-screen programs.
+    if (!term || term.buffer.active.type !== "normal" || !term.buffer.active.baseY) return false;
+    if (direction === "top") term.scrollToTop();
+    else if (direction === "bottom") term.scrollToBottom();
+    else term.scrollPages(direction === "up" ? -1 : 1);
+    return true;
+  });
   const [conn, setConn] = useState<ConnState>({ kind: "connecting" });
   const [stopping, setStopping] = useState(false);
 

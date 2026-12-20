@@ -37,6 +37,9 @@ func (c frontendCommand) interactive() bool {
 	switch c.Action {
 	case "inspect", "open", "fullscreen", "sidebar", "close":
 		return false
+	case "scroll":
+		// Targeting a control by reference still requires interaction.
+		return c.Ref != ""
 	}
 	return true
 }
@@ -58,7 +61,7 @@ func (h *frontendHub) resolve(ctx context.Context, c *frontendCommand) error {
 				return nil
 			}
 		case "click", "focus", "fill", "select", "press", "scroll":
-			if c.Ref == "" || len(c.Ref) > 80 || strings.ContainsFunc(c.Ref, unicode.IsControl) {
+			if (c.Ref == "" && c.Action != "scroll") || len(c.Ref) > 80 || strings.ContainsFunc(c.Ref, unicode.IsControl) {
 				return errFrontendCommand
 			}
 			if c.Action == "click" || c.Action == "focus" {
@@ -74,8 +77,12 @@ func (h *frontendHub) resolve(ctx context.Context, c *frontendCommand) error {
 					}
 				case "scroll":
 					switch *c.Value {
-					case "up", "down", "left", "right", "top", "bottom":
+					case "up", "down", "top", "bottom":
 						return nil
+					case "left", "right":
+						if c.Ref != "" {
+							return nil
+						}
 					}
 				default:
 					return nil

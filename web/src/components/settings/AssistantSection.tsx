@@ -224,7 +224,7 @@ function BrowserSettings() {
         </select>
         <p className="text-xs text-muted-foreground">
           {currentMode === "off" ? "Disconnect this browser from remote control. Normal presence updates continue."
-            : currentMode === "navigate" ? "MCP clients with the instance token can see your current view, open pages, switch tabs, expand or collapse the sidebar and change full screen."
+            : currentMode === "navigate" ? "MCP clients with the instance token can see and scroll the current view, open pages, switch tabs, expand or collapse the sidebar and change full screen."
             : "Trusted MCP clients can also see control labels, click buttons and fill forms. This can change data. Browser permissions stay local."}
         </p>
       </div>

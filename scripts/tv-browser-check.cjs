@@ -51,7 +51,30 @@ const [base, scratchpad, picture, received] = process.argv.slice(2);
     return result;
   };
   const open = (view, options = {}, expected) => control({ action: "open", view, ...options }, expected);
+  const scroll = (value, expected) => control({ action: "scroll", value }, expected);
+  const position = target => target.evaluate(el => el.scrollTop);
+  const waitScroll = async (target, edge) => {
+    await target.evaluate(async (el, edge) => {
+      for (let i = 0; i < 80; i++) {
+        const max = el.scrollHeight - el.clientHeight;
+        if (max > 0 && (edge === "top" ? el.scrollTop === 0 :
+          edge === "bottom" ? el.scrollTop >= max - 1 : el.scrollTop > 0 && el.scrollTop < max)) return;
+        await new Promise(requestAnimationFrame);
+      }
+      throw Error("Expected " + edge + ", found " + el.scrollTop + "/" + (el.scrollHeight - el.clientHeight));
+    }, edge);
+  };
   try {
+    // Populate the sessions drawer without starting dozens of processes.
+    await page.route("**/api/agents/status", async route => {
+      const response = await route.fetch();
+      const sessions = await response.json();
+      for (let taskId = 2; taskId <= 13; taskId++) {
+        sessions.push({ live: true, taskId, projectId: 1, sessionId: "history-" + taskId, status: "idle",
+          source: "manual", taskTitle: "Board row " + (taskId - 1), projectName: "Kamacu TV" });
+      }
+      await route.fulfill({ json: sessions });
+    });
     await page.goto(base);
     await page.getByText("Navigate with the remote", { exact: true }).waitFor();
     const tv = await waitForTV("Kamacu TV", "navigate");
@@ -76,7 +99,24 @@ const [base, scratchpad, picture, received] = process.argv.slice(2);
       assert.equal(await focused(), "Views");
     }
     await control({ action: "click", ref: "test" }, 403);
+    await control({ action: "scroll", value: "down", ref: "test" }, 403);
+    await scroll("left", 400);
+    await scroll("sideways", 400);
+    const column = page.locator('[data-slot="board-column"] .overflow-y-auto').first();
+    await scroll("down");
+    await waitScroll(column, "middle");
+    await press("PageUp");
+    await waitScroll(column, "top");
+    await press("PageDown");
+    await waitScroll(column, "middle");
+    await scroll("top");
+    await waitScroll(column, "top");
+    assert.equal(await focused(), "Views");
     await press("ArrowDown", "ArrowDown");
+    assert.equal(await focused(), "Navigate with the remote");
+    await press("ArrowDown", "ArrowDown", "ArrowDown");
+    await waitScroll(column, "middle");
+    await press("ArrowUp", "ArrowUp", "ArrowUp");
     assert.equal(await focused(), "Navigate with the remote");
     await press("Enter");
     await page.waitForURL(base + "/projects/1/tasks/1");
@@ -88,6 +128,7 @@ const [base, scratchpad, picture, received] = process.argv.slice(2);
     assert.equal(await focused(), "Board");
     await shot("views");
     await open("inbox", {}, 409);
+    await scroll("down", 409);
     await control({ action: "sidebar", sidebar_open: true }, 409);
     assert.equal((await inspect()).sidebar_open, false);
     assert(await back());
@@ -113,21 +154,43 @@ const [base, scratchpad, picture, received] = process.argv.slice(2);
       await checkScreen(title, "[data-tv-artifact]:focus");
       return frame.contentFrame();
     };
-    const report = await showArtifact(artifacts[0].id, "Nightly report");
+    const reportID = artifacts.find(a => a.title === "Nightly report").id;
+    const report = await showArtifact(reportID, "Nightly report");
+    const doc = report.locator("html");
+    await press("ArrowDown");
+    await waitScroll(doc, "middle");
+    assert.equal(await page.locator("[data-tv-artifact]:focus").count(), 1);
+    await press("ArrowUp");
+    await waitScroll(doc, "top");
     await press("Enter");
     assert.equal(await focused(), "Exit full screen");
-    await press("ArrowDown", "ArrowDown");
-    await report.locator("body").evaluate(async () => {
-      for (let i = 0; i < 60 && scrollY === 0; i++) await new Promise(requestAnimationFrame);
-      if (!scrollY) throw Error("Remote could not scroll the report");
-    });
+    await press("ArrowDown");
+    await waitScroll(doc, "middle");
+    await scroll("bottom");
+    await waitScroll(doc, "bottom");
+    await scroll("up");
+    await waitScroll(doc, "middle");
+    await scroll("top");
+    await waitScroll(doc, "top");
+    await report.locator("h1").click();
+    await press("ArrowDown");
+    await waitScroll(doc, "middle");
+    await press("PageUp");
+    await waitScroll(doc, "top");
     assert(await back());
     await page.locator("[data-tv-artifact]:focus").waitFor();
     assert(await back());
     await button("Full screen artifact").waitFor();
-    await showArtifact(artifacts[0].id, "Nightly report");
+    assert.equal((await scroll("down")).fullscreen, false);
+    await waitScroll(page.frameLocator('iframe[title="Nightly report"]').locator("html"), "middle");
+    const nested = await showArtifact(artifacts.find(a => a.title === "Nested report").id, "Nested report");
+    await scroll("bottom");
+    await waitScroll(nested.locator("main"), "bottom");
+    await press("ArrowUp");
+    await waitScroll(nested.locator("main"), "middle");
     const preview = await showArtifact(picture, "TV preview");
     assert.deepEqual(await preview.getByRole("img", { name: "Sunset" }).boundingBox(), screen);
+    await scroll("down", 409);
     assert.equal((await control({ action: "close" })).fullscreen, false);
 
     const sessions = await (await page.request.get(base + "/api/sessions?task_id=1")).json();
@@ -136,7 +199,21 @@ const [base, scratchpad, picture, received] = process.argv.slice(2);
       const response = await open("session", { session_id, fullscreen: true });
       assert.equal(response.session_id, session_id);
       await checkScreen(session_id === task ? "task-terminal" : "scratchpad", '[data-kamacu-session="' + session_id + '"]');
-      await page.locator('[data-kamacu-session="' + session_id + '"] [data-tv-terminal]').focus();
+      const viewport = page.locator('[data-kamacu-session="' + session_id + '"] [data-tv-terminal]');
+      await viewport.focus();
+      const slider = viewport.locator(".xterm-scrollable-element .vertical .slider");
+      const historyPosition = () => slider.evaluate(el => parseInt(el.style.top, 10));
+      await page.waitForFunction(() => Array.from(document.querySelectorAll(".vertical .slider")).some(el =>
+        el.getClientRects().length && parseInt(el.style.top, 10) > 0));
+      const bottom = await historyPosition();
+      await scroll("top");
+      await page.waitForFunction(el => parseInt(el.style.top, 10) === 0, await slider.elementHandle());
+      await press("ArrowDown");
+      await page.waitForFunction(el => parseInt(el.style.top, 10) > 0, await slider.elementHandle());
+      assert(await historyPosition() < bottom);
+      await scroll("bottom");
+      assert.equal((await inspect()).session_id, session_id);
+      assert.equal(await page.locator(".xterm-helper-textarea:focus").count(), 0);
       await press("Enter");
       await page.locator(".xterm-helper-textarea:focus").waitFor({state:"attached"});
       assert(await back());
@@ -154,8 +231,46 @@ const [base, scratchpad, picture, received] = process.argv.slice(2);
       return {x, y, width, height};
     }), screen);
     await shot("diff");
+    await scroll("bottom");
+    await waitScroll(page.locator(".diff-scroll"), "bottom");
     assert(await back());
     await exit.waitFor({state:"hidden"});
+    await open("inbox");
+    await page.getByRole("heading", { name: "Inbox" }).waitFor();
+    const inboxPage = page.locator("main .overflow-y-auto").first();
+    await waitScroll(inboxPage, "top");
+    await scroll("down");
+    const firstPage = await position(inboxPage);
+    assert(firstPage > 0);
+    await press("PageDown");
+    assert(await position(inboxPage) > firstPage);
+    await scroll("top");
+    await waitScroll(inboxPage, "top");
+    await button("Expand active sessions").click();
+    const sessionsList = page.locator("[data-sessions-list]");
+    await waitScroll(sessionsList, "top");
+    await scroll("bottom");
+    await waitScroll(sessionsList, "bottom");
+    const listBottom = await position(sessionsList);
+    await press("PageUp");
+    assert(await position(sessionsList) < listBottom);
+    assert.equal(await position(inboxPage), 0);
+    await button("Collapse active sessions").click();
+    await page.route("**/api/sessions", async route => {
+      const response = await route.fetch();
+      const sessions = await response.json();
+      for (let i = 1; i <= 16; i++) {
+        sessions.push({ id: "shell-" + i, label: "Shell " + i, status: "exited", createdAt: new Date().toISOString() });
+      }
+      await route.fulfill({ json: sessions });
+    });
+    await open("terminal");
+    const rail = page.locator("[data-session-rail]");
+    await waitScroll(rail, "top");
+    await scroll("bottom");
+    await waitScroll(rail, "bottom");
+    await press("PageUp");
+    await waitScroll(rail, "middle");
 
     for (const [view, options] of [["workspace",{workspace_id:1}],["inbox"],["automations"],["activity"],
       ["notifications"],["import"],["terminal"],["board",{project_id:1}]]) {
@@ -195,7 +310,7 @@ const [base, scratchpad, picture, received] = process.argv.slice(2);
     assert(connections.includes("/api/frontends/ws"));
     assert(!connections.includes("/api/audio/ws"));
     assert.deepEqual(errors, []);
-    console.log("TV naming, sidebar control, remote navigation, full-screen reports, pictures, sessions, diff and local permissions passed.");
+    console.log("TV navigation, sidebar, content scrolling, sandboxed previews, sessions, diff and local permissions passed.");
   } catch (e) {
     await shot("failure");
     console.error(await focused(), (await page.locator("body").innerText()).slice(0, 900), errors);

@@ -25,7 +25,7 @@
     <string name="tv_controls">TV controls</string>
     <string name="to_navigation">Go to navigation</string>
     <string name="pointer">Use pointer</string>
-    <string name="pointer_help">Arrows move  ·  OK taps  ·  Back leaves pointer</string>
+    <string name="pointer_help">Hold Up or Down at the edge to scroll  ·  OK taps  ·  Back leaves pointer</string>
     <string name="reload">Reload Kamacu</string>
     <string name="change_server">Change server</string>
     <string name="exit">Exit Kamacu TV</string>

@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { BrowserPreferences } from "./context";
 import { parseRouteIds } from "@/presence/beacon";
+import { isScrollDirection, scrollContent } from "./scroll";
 import { currentInbox, currentPane, currentTabs } from "./targets";
 
 export interface BrowserView extends BrowserPreferences {
@@ -133,6 +134,11 @@ export async function navigateFrontend(read: () => BrowserView, command: Command
     await until(() => pane()?.element === target.element && pane()?.fullscreen === fullscreen);
   }
   check();
+  if (command.action === "scroll") {
+    if (!isScrollDirection(command.value)) throw new Error("Scroll up, down, top or bottom.");
+    if (!await scrollContent(command.value)) throw new Error("No scrollable content is available in this view.");
+    return;
+  }
   if (command.action === "sidebar") {
     const open = command.sidebar_open;
     if (typeof open !== "boolean") throw new Error("Specify sidebar_open as true or false.");

@@ -18,6 +18,8 @@ class Pointer(private val page: WebView) : View(page.context) {
     private var cy = page.height / 2f
     private var pressedAt = 0L
 
+    // At a vertical edge, continuing in the same direction pages the content.
+    // A held OK remains a real drag and must never trigger a second scroll.
     fun move(key: Int, repeat: Int): Boolean {
         val step = (if (repeat < 5) 6 else 18) * density
         when (key) {
@@ -27,11 +29,12 @@ class Pointer(private val page: WebView) : View(page.context) {
             KeyEvent.KEYCODE_DPAD_DOWN -> cy += step
             else -> return false
         }
+        val overEdge = cy < 1f || cy > page.height - 1f
         cx = cx.coerceIn(1f, page.width - 1f)
         cy = cy.coerceIn(1f, page.height - 1f)
         if (pressedAt != 0L) touch(MotionEvent.ACTION_MOVE)
         invalidate()
-        return true
+        return !overEdge || pressedAt != 0L
     }
 
     fun touch(action: Int) {

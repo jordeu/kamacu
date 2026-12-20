@@ -377,6 +377,22 @@ async function run() {
     const report = await open(screen.client_id, "artifact", { artifact_id: artifact.id, fullscreen: true });
     assert.equal(report.artifact_id, artifact.id);
     assert.equal(report.audio, "off");
+    const tvReport = tv.frameLocator('iframe[title="Demo"]').locator("html");
+    let position = 0;
+    for (const value of ["down", "bottom", "up", "top"]) {
+      const state = await control(screen.client_id, "scroll", { value });
+      assert.equal(state.artifact_id, artifact.id);
+      assert.equal(state.mode, "navigate");
+      assert.equal(state.fullscreen, true);
+      const [y, max] = await tvReport.evaluate(el => [scrollY, el.scrollHeight - el.clientHeight]);
+      if (value === "top") assert.equal(y, 0);
+      if (value === "bottom") assert.equal(y, max);
+      if (value === "down") assert(y > position && y < max);
+      if (value === "up") assert(y < position && y > 0);
+      position = y;
+    }
+    await assert.rejects(control(screen.client_id, "scroll", { value: "down", ref: "no" }), /navigation only/);
+    await assert.rejects(control(screen.client_id, "scroll", { value: "left" }), /invalid parameters/);
     await tv.close();
     assert.equal(page.url(), mobileURL);
     assert.equal((await inspect(id)).audio, "sharing");

@@ -47,7 +47,7 @@ export function TVNavigation() {
         }}>
           <DialogHeader>
             <DialogTitle>Kamacu TV</DialogTitle>
-            <DialogDescription>Use the arrows to move and OK to select. Hold OK for a pointer or to change servers.</DialogDescription>
+          <DialogDescription>Use the arrows to move and OK to select. Hold Up or Down to scroll. Hold OK for a pointer or to change servers.</DialogDescription>
           </DialogHeader>
           <div className="grid grid-cols-3 gap-2">
             {views.map(([Icon, name, url]) => url ? (

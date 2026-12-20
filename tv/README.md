@@ -9,9 +9,9 @@ Kamacu TV opens the normal Kamacu web app in an Android TV WebView. Start the [K
 3. On the TV, open **Settings → Agents → Assistant → This browser**. The default name is **Kamacu TV**. If you have multiple screens, give each a distinct name such as **Living room TV**. Choose **Save browser** after changing the name or permission.
 4. On your phone, open the same Kamacu instance, [enable MCP for your assistant](../docs/agent-integration.md#enable) and [start the assistant](../docs/assistant.md#first-call). Say the TV’s name when asking for a page. You can try “On Living room TV, show task 17’s diff full screen” or “Show the running agent’s terminal on Living room TV.”
 
-**Navigation only** lets MCP clients inspect the current view, open pages, switch tabs, expand or collapse the project sidebar and change full screen. **Navigation and interaction** also allows clicks, typing into supported fields and scrolling. It can change data. **Off** disconnects this display from remote control. These settings are local to the TV for each server.
+**Navigation only** lets MCP clients inspect and scroll the current view, open pages, switch tabs, expand or collapse the project sidebar and change full screen. **Navigation and interaction** also allows clicks, typing into supported fields and scrolling specific controls. It can change data. **Off** disconnects this display from remote control. These settings are local to the TV for each server.
 
-The first Kamacu build with named browser control works with manual URL entry and its standard web layout. Build this branch with `make build` and deploy the updated server and MCP binary for sidebar control, the TV toolbar, D-pad focus cues and optional server discovery. On the TV, hold **OK** and choose **Reload Kamacu**. In the TV toolbar, select the screen name to go straight to its settings.
+The first Kamacu build with named browser control works with manual URL entry and its standard web layout. Use a matching Kamacu server and MCP binary built with `make build` for artifact scrolling, sidebar control, the TV toolbar, D-pad focus cues and optional server discovery. To pick up an updated server on the TV, hold **OK** and choose **Reload Kamacu**. In the TV toolbar, select the screen name to go straight to its settings.
 
 **Anyone with the remote can use your terminals.** Keep the server private and use a trusted TV. Hold **OK** and choose **Change server** → **Forget server** to remove the saved address and clear cookies and web storage.
 
@@ -39,13 +39,14 @@ If no servers appear, check that the updated Kamacu server logged `Kamacu TV dis
 
 | Button | Action |
 | --- | --- |
-| Arrows | Move focus or scroll a pane. Left and Right move the caret in a text field. |
+| Arrows | Move between controls and cards. Hold Up or Down to page through long lists. In a full-screen report, Up and Down scroll immediately. |
+| Page Up / Down or Channel Up / Down | Scroll the current content, including in pointer mode, if the TV passes these keys to the app. |
 | OK | Activate a control. Select a terminal to start sending it keys. |
 | Back | Leave pointer mode, a preview, an editor or terminal. Close a dialog, exit full screen, go back or leave the app. |
 | Hold OK | Return to navigation, use a pointer, reload, change servers or exit. |
-| Arrows in pointer mode | Move the cursor. OK taps. Hold OK while moving to drag or scroll. |
+| Arrows in pointer mode | Move the cursor. Keep pressing Up or Down at the edge to scroll. OK taps. Hold OK while moving to drag. |
 
-Use **Views** to switch pages. In a full-screen report or picture, **OK** reveals the controls and **Down** enters the preview. **Back** leaves the preview, then exits full screen.
+Use **Views** to switch pages. In a full-screen report or picture, **OK** reveals the controls. **Back** leaves a focused preview or exits full screen. On a terminal, Up and Down scroll local history until you press **OK** to send keys. **Back** returns to navigation.
 
 ## Control the display through MCP
 
@@ -57,10 +58,14 @@ For `control_frontend`, replace the placeholders below with IDs from Kamacu. The
 {"client_id":"…","action":"open","view":"task","task_id":17,"tab":"diff","fullscreen":true}
 {"client_id":"…","action":"open","view":"session","session_id":"…","fullscreen":true}
 {"client_id":"…","action":"open","view":"artifact","artifact_id":"…","fullscreen":true}
+{"client_id":"…","action":"scroll","value":"down"}
+{"client_id":"…","action":"scroll","value":"bottom"}
 {"client_id":"…","action":"close"}
 {"client_id":"…","action":"sidebar","sidebar_open":false}
 {"client_id":"…","action":"sidebar","sidebar_open":true}
 ```
+
+Try “Scroll down on Kamacu TV” or “Go to the top of the report on Kamacu TV.” Use `up`, `down`, `top` or `bottom` without a `ref`. The current page, artifact or terminal history scrolls while your phone stays on the call.
 
 Try “Collapse the sidebar on Kamacu TV” or “Expand the sidebar on Kamacu TV.” The `sidebar` action sets the left project sidebar to the requested state without changing pages. The result reports `sidebar_open`. Use `false` for the icon rail and `true` for the full project list.
 

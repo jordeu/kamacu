@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,7 +26,7 @@ func tvBrowserFixture(t *testing.T) (*httptest.Server, string, string, string) {
 	t.Helper()
 	root := t.TempDir()
 	repo := gitRepoWithCommit(t)
-	if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("hello\nFull screen TV diff\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("hello\nFull screen TV diff\n"+strings.Repeat("Long change\n", 80)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	db := newPRTestDB(t)
@@ -37,6 +38,11 @@ func tvBrowserFixture(t *testing.T) (*httptest.Server, string, string, string) {
 	}
 	if _, err := db.Exec("INSERT INTO tasks(id,project_id,title,position,description,worktree_path) VALUES(1,1,'Navigate with the remote',0,'Test the directional pad on Google TV.',?)", repo); err != nil {
 		t.Fatal(err)
+	}
+	for i := 1; i <= 12; i++ {
+		if _, err := db.Exec("INSERT INTO tasks(project_id,title,position) VALUES(1,?,?)", fmt.Sprintf("Board row %d", i), i); err != nil {
+			t.Fatal(err)
+		}
 	}
 	svc, err := artifact.New(db, t.TempDir())
 	if err != nil {
@@ -59,8 +65,11 @@ func tvBrowserFixture(t *testing.T) (*httptest.Server, string, string, string) {
 	}
 	publish(1, "Nightly report", `<!doctype html>
 		<style>body{margin:0;background:#112235;color:white;font:24px sans-serif}
-		main{height:150vh;padding:48px}strong{color:#7feabc}</style>
+		html{scroll-behavior:smooth}main{height:350vh;padding:48px}strong{color:#7feabc}</style>
 		<main><h1>Nightly report</h1><strong>12 of 12 checks passed</strong></main><footer>End of report</footer>`)
+	publish(1, "Nested report", `<!doctype html>
+		<style>body{margin:0;overflow:hidden}main{height:100vh;overflow-y:auto}article{height:400vh}</style>
+		<main><article>Independent scrolling pane</article></main>`)
 	preview := publish(0, "TV preview", `<!doctype html>
 		<style>body{margin:0}img{display:block;width:100vw;height:100vh;object-fit:contain}
 		h1{position:absolute;left:2em;top:1em;font-family:sans-serif;color:white}</style>
@@ -68,7 +77,13 @@ func tvBrowserFixture(t *testing.T) (*httptest.Server, string, string, string) {
 		<img alt="Sunset" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 90'%3E%3Crect width='160' height='90' fill='%2341528d'/%3E%3Ccircle cx='104' cy='46' r='20' fill='%23ffcb82'/%3E%3Cpath d='M0 70L56 32L110 70L160 44V90H0Z' fill='%23172d42'/%3E%3C/svg%3E">`)
 
 	sink := filepath.Join(root, "sink")
-	if err = os.WriteFile(sink, []byte("#!/bin/sh\nstty -echo\nprintf '\\033[?2004hTest agent session\\r\\n❯ '\nexec cat > received\n"), 0700); err != nil {
+	if err = os.WriteFile(sink, []byte(`#!/bin/sh
+stty -echo
+i=1
+while [ "$i" -le 120 ]; do echo "Session history line $i"; i=$((i+1)); done
+printf '\033[?2004hTest agent session\r\n❯ '
+exec cat > received
+`), 0700); err != nil {
 		t.Fatal(err)
 	}
 	mgr := session.NewManager()
@@ -99,8 +114,16 @@ func tvBrowserFixture(t *testing.T) (*httptest.Server, string, string, string) {
 	SessionRoutes(api, mgr, db, tmux.Client{})
 	MonitorRoutes(api, db, sampleMonitor{})
 	ArtifactRoutes(api, svc, "test")
-	messages := inbox.New(db, func(string) inbox.Session { return inbox.Session{} })
+	messages := inbox.New(db, func(string) inbox.Session { return inbox.Session{TaskID: 1, Live: true} })
 	t.Cleanup(messages.Close)
+	for i := 1; i <= 12; i++ {
+		title := fmt.Sprintf("Review item %d", i)
+		if _, err := messages.Create(t.Context(), inbox.Identity{TaskID: 1, SessionID: fmt.Sprint(i)}, inbox.Create{
+			Key: "test", Abstract: title, Summary: title, Context: "Review this example.", Question: "Continue?",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	InboxRoutes(api, messages, "test")
 	mux := http.NewServeMux()
 	FrontendRoutes(mux, db, mgr, "test", nil)
