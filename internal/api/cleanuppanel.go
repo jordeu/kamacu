@@ -895,6 +895,9 @@ func (h *cleanupPanelHandlers) passesAllGates(ctx context.Context, repo string, 
 		return false
 	}
 	if ew.task != nil {
+		if saved, err := hasTaskVM(ctx, h.db, ew.task.id); err != nil || saved {
+			return false
+		}
 		if count, err := cleanupSessionCount(ctx, h.db, h.mgr, h.tmuxClient, ew.task.id); err != nil || count > 0 {
 			return false
 		}
@@ -946,6 +949,10 @@ func (h *cleanupPanelHandlers) clearPointer(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if saved, err := hasTaskVM(ctx, h.db, req.TaskID); err != nil || saved {
+		writeError(w, http.StatusConflict, savedVMReason)
+		return
+	}
 	if task.WorktreePath == nil || task.Adopted {
 		writeError(w, http.StatusConflict, "task no longer has a stale worktree")
 		return

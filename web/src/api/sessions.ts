@@ -3,6 +3,7 @@ import { del, get, patch, post } from "./client";
 import type { ApiError } from "./client";
 
 export interface TermSession {
+  isolationId?: string;
   prompt_delivery?: "delivered" | "not_ready" | "uncertain";
   assistant?: boolean;
   assistantId?: string;
@@ -63,6 +64,9 @@ export function useSpawnSession(taskId?: number) {
       taskId !== undefined
         ? post<TermSession>("/api/sessions", { task_id: taskId })
         : post<TermSession>("/api/sessions"),
+    onSettled: () => {
+      if (taskId !== undefined) void queryClient.invalidateQueries({ queryKey: ["task-vm", taskId] });
+    },
     onSuccess: (session) => {
       // Spawn-select race fix (Phase 2): write the fresh session into the
       // scoped cache BEFORE invalidating so the new tab renders immediately.
@@ -132,6 +136,9 @@ export function useSpawnAgent(taskId: number) {
         kind: "agent",
         ...(options?.sendDescription && { send_description: true }),
       }),
+    onSettled: () => {
+      if (taskId !== undefined) void queryClient.invalidateQueries({ queryKey: ["task-vm", taskId] });
+    },
     onSuccess: (session) => {
       // Same spawn-select race fix as useSpawnSession: write the fresh
       // session into the scoped cache so the pane attaches immediately.
@@ -156,6 +163,9 @@ export function useResumeAgent(taskId: number) {
         kind: "agent",
         resume: true,
       }),
+    onSettled: () => {
+      if (taskId !== undefined) void queryClient.invalidateQueries({ queryKey: ["task-vm", taskId] });
+    },
     onSuccess: (session) => {
       // Same spawn-select race fix as useSpawnAgent: write the fresh session
       // into the scoped cache so the pane attaches from the mutation result.

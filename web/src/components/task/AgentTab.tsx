@@ -1,3 +1,4 @@
+import type { TaskVM } from "@/api/isolation";
 import { MonitoringSetup } from "@/components/settings/MonitoringSetup";
 import { needsMonitoring, useMonitoringConfig } from "@/api/monitoring";
 import { useRef, useState } from "react";
@@ -60,6 +61,7 @@ export function AgentTab({
   seed,
   autoFocus,
   taskSpawnMutation,
+  vm,
   sendingDescription = false,
 }: {
   scope: AgentTabScope;
@@ -76,6 +78,7 @@ export function AgentTab({
   // use the same pending and error state.
   taskSpawnMutation?: ReturnType<typeof useSpawnAgent>;
   sendingDescription?: boolean;
+  vm?: TaskVM;
 }) {
   const isTask = scope.kind === "task";
   // Both hook sets are declared unconditionally (rules-of-hooks); the set a
@@ -105,8 +108,8 @@ export function AgentTab({
   // ["global"] query the /global shell drives (D-17; both cached app-wide).
   const { data: task } = useTask(taskId);
   const workspaceId = isTask ? scope.workspaceId : undefined;
-  const monitoring = useMonitoringConfig(false, agentSession?.status !== "running");
-  const setupRequired = needsMonitoring(monitoring.data, workspaceId);
+  const monitoring = useMonitoringConfig(false, !vm?.enabled && agentSession?.status !== "running");
+  const setupRequired = !vm?.enabled && needsMonitoring(monitoring.data, workspaceId);
   const { data: globalConfig } = useGlobal();
   const { data: settings } = useSettings();
   const customPrompts = isTask ? parseCustomPrompts(settings?.custom_prompts?.value) : [];
@@ -120,7 +123,8 @@ export function AgentTab({
   const agentStatus = isTask
       ? statusEntries.find((e) => e.taskId === scope.taskId)
       : statusEntries.find((e) => e.source === "global");
-  const resumable = agentStatus?.resumable ?? false;
+  const resumable = vm?.enabled ? vm.resume && !vm.changed : agentStatus?.resumable ?? false;
+  const resumeFallback = !vm?.enabled && agentStatus?.resumeFallback;
   // Mutual exclusion: while either Resume or Reset is in flight both buttons
   // disable, preventing a double-spawn racing the one-per-task 409 gate.
   const busy = spawn.isPending || resume.isPending || sendingDescription;
@@ -136,16 +140,17 @@ export function AgentTab({
     if (resumable) {
       return (
         <div className="flex flex-col items-center gap-2 py-8 text-center">
-          <h2 className="text-xl font-medium">{agentStatus?.resumeFallback ? `Start or resume an agent` : `Agent session ended.`}</h2>
+          <h2 className="text-xl font-medium">{resumeFallback ? `Start or resume an agent` : `Agent session ended.`}</h2>
           <p className="max-w-[480px] text-sm text-muted-foreground">
-            {agentStatus?.resumeFallback ? `Resume looks for the latest Codex conversation in this directory, if one exists.` : `A previous conversation can be picked up where it left off. Reset starts a fresh session instead.`}
+            {vm?.enabled && vm.engine === "codex" ? "Resume opens the Codex session picker inside this task’s VM. Reset starts a fresh session." :
+              resumeFallback ? `Resume looks for the latest Codex conversation in this directory, if one exists.` : `A previous conversation can be picked up where it left off. Reset starts a fresh session instead.`}
           </p>
-          <MonitoringSetup workspaceId={workspaceId} />
+          {!vm?.enabled && <MonitoringSetup workspaceId={workspaceId} />}
           <div className="flex items-center gap-2">
-            <Button variant={agentStatus?.resumeFallback ? "default" : "ghost"} disabled={busy || setupRequired} onClick={() => spawn.mutate()}>
-              {spawn.isPending ? `Starting…` : agentStatus?.resumeFallback ? `Start agent` : `Reset session`}
+            <Button variant={resumeFallback ? "default" : "ghost"} disabled={busy || setupRequired} onClick={() => spawn.mutate()}>
+              {spawn.isPending ? `Starting…` : resumeFallback ? `Start agent` : `Reset session`}
             </Button>
-            <Button variant={agentStatus?.resumeFallback ? "outline" : "default"} disabled={busy || setupRequired} onClick={() => resume.mutate()}>
+            <Button variant={resumeFallback ? "outline" : "default"} disabled={busy || setupRequired} onClick={() => resume.mutate()}>
               {resume.isPending ? `Resuming…` : `Resume session`}
             </Button>
           </div>
@@ -162,14 +167,20 @@ export function AgentTab({
       const hasDirectory = Boolean(task?.worktree_path || task?.project_folder);
       const branch = task?.branch ?? "";
       const cta = (
-        <Button disabled={!hasDirectory || setupRequired || busy} onClick={() => spawn.mutate()}>
+        <Button disabled={!hasDirectory || setupRequired || busy || (vm?.enabled && (!vm.access.model || vm.changed))} onClick={() => spawn.mutate()}>
           {spawn.isPending ? `Starting…` : `Start agent`}
         </Button>
       );
       return (
         <div className="flex flex-col items-center gap-2 py-8 text-center">
           <h2 className="text-xl font-medium">{`No agent session`}</h2>
-          {task?.project_folder ? (
+          {vm?.enabled ? (
+            <p className="max-w-md text-sm text-muted-foreground">
+              {vm.changed ? "The saved VM has different access settings. Open the VM panel to resolve them before launching." : vm.connectionError || (vm.access.model
+                ? "The agent and Bash tabs share a private VM copy. Open the VM panel to review and apply edits."
+                : "Enable a model connection for this project in Settings → Isolation to run the agent. Bash works offline.")}
+            </p>
+          ) : task?.project_folder ? (
             <p className="text-sm text-muted-foreground">
               The agent edits files directly in the shared project folder.
             </p>
@@ -184,7 +195,7 @@ export function AgentTab({
               {`The agent needs a worktree. Use Create worktree above.`}
             </p>
           )}
-          <MonitoringSetup workspaceId={workspaceId} />
+          {!vm?.enabled && <MonitoringSetup workspaceId={workspaceId} />}
           {hasDirectory ? (
             cta
           ) : (
@@ -295,10 +306,10 @@ export function AgentTab({
   //
   // Keep the restart action visible during setup. The setup dialog stays
   // mounted until the user finishes, including after a model is selected.
-  const restartDisabled = busy || monitoring.isLoading || setupRequired;
+  const restartDisabled = busy || (!vm?.enabled && monitoring.isLoading) || setupRequired;
   const restartActions = (
     <>
-      <MonitoringSetup workspaceId={workspaceId} compact />
+      {!vm?.enabled && <MonitoringSetup workspaceId={workspaceId} compact />}
       <Button variant={resumable ? "ghost" : "default"} size="sm" disabled={restartDisabled} onClick={() => spawn.mutate()}>
         {spawn.isPending ? `Resetting…` : `Reset session`}
       </Button>

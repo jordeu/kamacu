@@ -912,6 +912,15 @@ func (h *taskHandlers) delete(w http.ResponseWriter, r *http.Request) {
 	}
 	unlock := h.mgr.LockTaskLifecycle(id)
 	defer unlock()
+	hasVM, vmErr := hasTaskVM(r.Context(), h.db, id)
+	if vmErr != nil {
+		writeError(w, 500, "could not check task VM storage")
+		return
+	}
+	if hasVM {
+		writeError(w, 409, "review the VM draft and discard its disk before deleting the task")
+		return
+	}
 	// Use the same cross-server lock as task creation and archive cleanup.
 	if h.folders != nil {
 		unlockContext, err := h.folders.LockArchive()

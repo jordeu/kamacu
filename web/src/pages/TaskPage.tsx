@@ -45,6 +45,8 @@ import {
 import { StatusDot } from "@/components/StatusDot";
 import { setActiveSession } from "@/presence/activeSessionStore";
 import { QuotaIndicator } from "@/components/quota/QuotaIndicator";
+import { useTaskVM } from "@/api/isolation";
+import { TaskIsolation } from "@/components/task/TaskIsolation";
 import { AgentTab } from "@/components/task/AgentTab";
 import { FirstPromptNotice } from "@/components/task/FirstPromptNotice";
 import { AgentCommandWarning } from "@/components/AgentCommandWarning";
@@ -159,6 +161,10 @@ function TaskPageContent({ task }: { task: Task }) {
     isFetchedAfterMount: sessionsFetched,
     isError: sessionsError,
   } = useSessions(taskId);
+  const { data: vm } = useTaskVM(taskId);
+  const oldMode = sessions?.find((session) =>
+    vm && session.status === "running" && !!session.isolationId !== vm.enabled,
+  );
   const spawn = useSpawnSession(taskId);
   const stopSession = useStopSession();
   const deleteSession = useDeleteSession();
@@ -492,6 +498,7 @@ function TaskPageContent({ task }: { task: Task }) {
             <AgentCommandWarning agent={activeAgent} />
           )}
           <AgentTab
+            vm={vm}
             scope={{ kind: "task", taskId: task.id, workspaceId: project?.workspace_id }}
             agentSession={agentSession}
             taskSpawnMutation={startAgent}
@@ -521,7 +528,7 @@ function TaskPageContent({ task }: { task: Task }) {
     // but only enable the query on activation. Task changes reset the editor.
     {
       id: "diff",
-      label: "Diff",
+      label: vm?.enabled ? "Host diff" : "Diff",
       keepMounted: true,
       disabled: !task.worktree_path,
       disabledTooltip: task.project_folder ? "Diff is available for tasks in Git worktrees" : "The diff needs a worktree",
@@ -781,10 +788,18 @@ function TaskPageContent({ task }: { task: Task }) {
             />
           )}
           {!isPR && <span className="font-mono">#{task.id}</span>}
+          {vm && <TaskIsolation task={taskId} vm={vm} active={sessions?.some(s => s.status === "running") ?? false} />}
           {activeAgent && (
-            <span className="min-w-0 truncate">{activeAgent.name} · {task.model || "Agent default"}</span>
+            <span className="min-w-0 truncate">{activeAgent.name} · {vm?.enabled ? vm.model || "VM connection" : task.model || "Agent default"}</span>
           )}
         </div>
+        {oldMode && (
+          <p role="status" className="text-sm font-medium text-amber-700 dark:text-amber-300">
+            {oldMode.isolationId
+              ? "These terminals are still in the VM. Close them before starting host sessions."
+              : "These terminals still run on the host. Close them before starting isolated sessions."}
+          </p>
+        )}
         {moveTask.isError && (
           <p role="alert" className="text-sm text-destructive">
             Could not move task. {moveTask.error.message}

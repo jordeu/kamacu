@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/google/subcommands"
 
+	"kamacu/internal/isolation"
 	"kamacu/internal/session"
 )
 
@@ -22,6 +24,16 @@ func printVersion(w io.Writer) {
 }
 
 func main() {
+	if len(os.Args) >= 2 && os.Args[1] == "__vm_guest" {
+		if err := isolation.GuestMain(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if name := filepath.Base(os.Args[0]); name == "gh" || name == "aws" {
+		os.Exit(isolation.LinkedCommand(name, os.Args[1:], os.Stdout, os.Stderr))
+	}
 	if len(os.Args) == 2 && os.Args[1] == "__session" {
 		if err := session.RunWorker(); err != nil {
 			fmt.Fprintln(os.Stderr, err)

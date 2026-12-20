@@ -38,6 +38,7 @@ type WorkerMeta struct {
 }
 
 type workerLaunch struct {
+	Dir                  string
 	Meta                 WorkerMeta
 	Path                 string
 	Args, Env, ExtraArgs []string
@@ -48,7 +49,8 @@ func (meta WorkerMeta) session() *Session {
 	info := meta.Info
 	ring, _ := circbuf.NewBuffer(1 << 20)
 	s := &Session{
-		id: info.ID, taskID: info.TaskID, projectID: meta.ProjectID, contextDir: meta.ContextDir,
+		isolationID: info.IsolationID,
+		id:          info.ID, taskID: info.TaskID, projectID: meta.ProjectID, contextDir: meta.ContextDir,
 		label: info.Label, global: info.Global, assistantID: info.AssistantID, kind: info.Kind, engine: info.Engine,
 		claudeSessionID: meta.ClaudeSessionID, codexSessionID: meta.CodexSessionID,
 		seq: meta.Seq, createdAt: info.CreatedAt, status: StatusRunning,
@@ -66,7 +68,7 @@ func (meta WorkerMeta) session() *Session {
 // The process holding the PTY also owns the plugin directory and the
 // renderer. Neither depends on the lifetime of a particular HTTP server.
 func (s *Session) startPTY(cmd *exec.Cmd, extraArgs []string) error {
-	if s.kind == KindAgent && (s.engine == "" || s.engine == "claude") {
+	if s.isolationID == "" && s.kind == KindAgent && (s.engine == "" || s.engine == "claude") {
 		plugin, cleanup, err := projectcontext.ClaudePlugin(s.contextDir)
 		if err != nil {
 			slog.Warn("Claude skill discovery unavailable", "task", s.taskID, "error", err)
@@ -127,6 +129,12 @@ func RunWorker() error {
 	}
 	s := launch.Meta.session()
 	cmd := &exec.Cmd{Path: launch.Path, Args: launch.Args, Env: launch.Env, Dir: launch.Meta.Cwd}
+	if launch.Meta.Info.IsolationID != "" {
+		if !filepath.IsAbs(launch.Dir) {
+			return errors.New("missing private VM directory")
+		}
+		cmd.Dir = launch.Dir
+	}
 	if err := s.startPTY(cmd, launch.ExtraArgs); err != nil {
 		_ = gob.NewEncoder(conn).Encode(err.Error())
 		return err

@@ -44,15 +44,16 @@ const (
 
 // Info is a JSON-ready snapshot of a session for the REST layer.
 type Info struct {
-	ID         string    `json:"id"`
-	Label      string    `json:"label"`
-	Status     Status    `json:"status"`
-	ExitCode   *int      `json:"exitCode,omitempty"`
-	ExitSource string    `json:"exitSource,omitempty"` // terminal interaction or external request
-	CreatedAt  time.Time `json:"createdAt"`
-	TaskID     int64     `json:"taskId,omitempty"` // 0 omitted for dev sessions
-	Kind       Kind      `json:"kind,omitempty"`   // "bash" or "agent"
-	Engine     string    `json:"engine,omitempty"` // agent only: "claude" | "custom" — lets the status handler/UI distinguish
+	IsolationID string    `json:"isolationId,omitempty"`
+	ID          string    `json:"id"`
+	Label       string    `json:"label"`
+	Status      Status    `json:"status"`
+	ExitCode    *int      `json:"exitCode,omitempty"`
+	ExitSource  string    `json:"exitSource,omitempty"` // terminal interaction or external request
+	CreatedAt   time.Time `json:"createdAt"`
+	TaskID      int64     `json:"taskId,omitempty"` // 0 omitted for dev sessions
+	Kind        Kind      `json:"kind,omitempty"`   // "bash" or "agent"
+	Engine      string    `json:"engine,omitempty"` // agent only: "claude" | "custom" — lets the status handler/UI distinguish
 
 	// Agent-only fields (kind == "agent").
 	Monitor       MonitorStatus `json:"monitor"`
@@ -89,7 +90,8 @@ type Info struct {
 // markExited just before Done() fires; replay via Attach still works after
 // exit so late attachers can render the final output.
 type Session struct {
-	agentPID        int // immutable, received from a persistent worker over its private socket
+	isolationID     string // empty for host sessions
+	agentPID        int    // immutable, received from a persistent worker over its private socket
 	projectID       int64
 	contextDir      string // immutable context directory passed to this agent
 	id              string
@@ -266,6 +268,7 @@ func (s *Session) Info() Info {
 		kind = KindBash // legacy zero value: bash
 	}
 	info := Info{
+		IsolationID: s.isolationID,
 		ID:          s.id,
 		Label:       s.label,
 		Status:      s.status,

@@ -285,6 +285,20 @@ func TestCatalogCoversAPI(t *testing.T) {
 			}
 		})
 	}
+	// Isolation controls are reserved for the trusted UI. Guard against
+	// accidentally adding an MCP tool that grants access or applies files.
+	for _, route := range []string{
+		"GET /api/isolation",
+		"GET /api/isolation/runtime",
+		"PUT /api/isolation",
+		"GET /api/tasks/{id}/isolation",
+		"POST /api/tasks/{id}/isolation/{action}",
+	} {
+		if !uncovered[route] {
+			t.Errorf("expected a UI-only isolation route: %s", route)
+		}
+		delete(uncovered, route)
+	}
 	for name := range tools {
 		if !covered[name] {
 			t.Errorf("missing request fixture for %s", name)

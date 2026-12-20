@@ -58,6 +58,7 @@ describe("settings categories", () => {
     const expected = {
       workspace: ["Worktree base directory", "Shell", "Branch name template", "Browser notifications", "Telegram inbox"],
       agents: ["Agent controls", "Import recent sessions", "Integration controls", "Profile controls", "Scratchpad controls", "Monitor controls", "Notification model controls", "Notification rules controls", "Inbox agent controls"],
+      isolation: ["Task isolation"],
       context: ["Always included", "Edit rules for"],
       prompts: ["Custom prompts", "Add prompt"],
       github: ["GitHub integration", "Notification controls"],
@@ -78,7 +79,7 @@ describe("settings categories", () => {
   it("starts with workspace and keeps other panels mounted but hidden", () => {
     const html = render();
     expect(panel(html, "workspace")).toContain('data-state="active"');
-    for (const name of ["agents", "context", "prompts", "github", "cleanup", "updates"]) {
+    for (const name of ["agents", "isolation", "context", "prompts", "github", "cleanup", "updates"]) {
       expect(panel(html, name)).toContain('hidden=""');
     }
     expect(html).toContain("Agent controls");

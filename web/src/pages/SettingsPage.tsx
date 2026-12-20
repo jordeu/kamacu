@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUpCircle, Bot, FolderGit2, GitPullRequest, MessageSquareText, Eraser, Layers } from "lucide-react";
+import { ArrowUpCircle, Bot, FolderGit2, GitPullRequest, MessageSquareText, Eraser, Layers, Shield } from "lucide-react";
+import { IsolationSection } from "@/components/settings/IsolationSection";
 import { TaskContextSettings } from "@/components/settings/TaskContextSettings";
 import { SettingsSearch } from "@/components/settings/SettingsSearch";
 import { GuideLink } from "@/components/shared/GuideLink";
@@ -147,6 +148,12 @@ const SETTINGS_GROUPS = [
     description: "Configure coding agents, integrations, and Kamacu automation.",
   },
   {
+    id: "isolation",
+    icon: Shield,
+    label: "Isolation",
+    description: "Run each task’s agent and Bash tabs in a separate Linux microVM.",
+  },
+  {
     id: "context",
     icon: Layers,
     label: "Task context",
@@ -259,7 +266,7 @@ export default function SettingsPage() {
           >
             <TabsList
               aria-label="Settings categories"
-              className="sticky -top-4 z-10 grid h-auto! w-full grid-cols-4 gap-1 border bg-sidebar p-1 shadow-sm md:-top-7 @4xl:grid-cols-7"
+              className="sticky -top-4 z-10 grid h-auto! w-full grid-cols-4 gap-1 border bg-sidebar p-1 shadow-sm md:-top-7 @4xl:grid-cols-8"
             >
               {SETTINGS_GROUPS.map((group) => (
                 <TabsTrigger
@@ -338,6 +345,9 @@ export default function SettingsPage() {
                 className="space-y-6"
               >
                 <AgentSettings active={activeGroup === "agents"} />
+              </TabsContent>
+              <TabsContent value="isolation" forceMount hidden={activeGroup !== "isolation"}>
+                <IsolationSection active={activeGroup === "isolation"} />
               </TabsContent>
               <TabsContent value="context" forceMount hidden={activeGroup !== "context"}>
                 <TaskContextSettings active={activeGroup === "context"} />
