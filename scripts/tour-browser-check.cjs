@@ -324,7 +324,7 @@ async function run() {
       }
       const data = {
         projects: empty ? [] : projects,
-        workspaces: [{ id: 1, name: "Personal", is_default: true }],
+        workspaces: [{ id: 1, name: "Personal", is_default: true, usage_panels: [] }],
         pending: { state: "idle" },
         agents,
         "agents/status": empty ? [] : statuses,

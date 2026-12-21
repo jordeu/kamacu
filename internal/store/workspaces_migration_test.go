@@ -7,6 +7,41 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
+func TestWorkspaceUsagePanelsUpgrade(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "upgrade.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	goose.SetBaseFS(migrationsFS)
+	if err := goose.SetDialect("sqlite3"); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpTo(db, "migrations", 73); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO workspaces(name) VALUES ('Existing')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM workspaces WHERE usage_panels='["claude"]'`).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("Claude defaults after upgrade: %d, %v", count, err)
+	}
+	if _, err := db.Exec("UPDATE workspaces SET usage_panels='[]' WHERE name='Existing'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	var panels string
+	if err := db.QueryRow("SELECT usage_panels FROM workspaces WHERE name='Existing'").Scan(&panels); err != nil || panels != "[]" {
+		t.Fatalf("empty selection after restart: %q, %v", panels, err)
+	}
+}
+
 // TestWorkspacesMigration proves the WSDATA-01/02 invariants of migration
 // 00012_workspaces.sql against the REAL goose runner by exercising the actual
 // upgrade path: it stages the DB at the pre-00012 schema (migrations up to

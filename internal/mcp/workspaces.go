@@ -4,16 +4,21 @@ import (
 	"context"
 	"net/http"
 
+	"kamacu/internal/quota"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func registerWorkspaceTools(s *mcp.Server, b *bridge) {
 	id := integer(1, "Workspace ID.")
 	name := nonempty("Unique workspace name.")
-	b.tool(s, "list_workspaces", readOnly, "List workspaces and agent defaults ordered by name.", object(nil), b.listWorkspaces)
-	b.tool(s, "create_workspace", additive, "Create a workspace.", object(fields{"name": name}, "name"), b.createWorkspace)
+	panels := array(enum(quota.ProviderIDs()...), 0)
+	panels["uniqueItems"] = true
+	panels["description"] = "Usage panels on project boards and tasks, in display order. Pass [] to hide all panels. New workspaces default to Claude."
+	b.tool(s, "list_workspaces", readOnly, "List workspaces, usage panels and agent defaults ordered by name.", object(nil), b.listWorkspaces)
+	b.tool(s, "create_workspace", additive, "Create a workspace.", object(fields{"name": name, "usage_panels": panels}, "name"), b.createWorkspace)
 	b.tool(s, "update_workspace", destructive|idempotent, "Update only the supplied workspace settings.",
-		object(fields{"workspace_id": id, "name": name, "default_agent_id": optionalID("Agent ID or null for the global default."),
+		object(fields{"workspace_id": id, "name": name, "usage_panels": panels, "default_agent_id": optionalID("Agent ID or null for the global default."),
 			"notifications_muted": boolean("Ignore pending and incoming GitHub notifications for all projects in this workspace. Project mutes still apply.")}, "workspace_id"), b.updateWorkspace)
 	b.tool(s, "delete_workspace", destructive, "Delete an empty, non-default workspace after user approval.",
 		object(fields{"workspace_id": id}, "workspace_id"), b.deleteWorkspace)

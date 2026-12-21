@@ -491,7 +491,7 @@ export default function GlobalTaskPage() {
           <h1 className="text-base font-medium">{`Scratchpad`}</h1>
           {isClaudeEngine && (
             <div className="ml-auto">
-              <QuotaIndicator />
+              <QuotaIndicator provider="claude" />
             </div>
           )}
         </header>

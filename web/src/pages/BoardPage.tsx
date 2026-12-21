@@ -12,11 +12,11 @@ import { useLocation, useNavigate, useParams } from "react-router";
 import { AgentExitDialog } from "@/components/task/AgentExitDialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useAgents, useProjects, useTasks } from "@/api/queries";
+import { useProjects, useTasks } from "@/api/queries";
 import { STATUSES } from "@/api/types";
 import { ProjectTasks } from "@/components/board/ProjectTasks";
 import { NewTaskDialog } from "@/components/board/NewTaskDialog";
-import { QuotaIndicator } from "@/components/quota/QuotaIndicator";
+import { WorkspaceQuota } from "@/components/quota/QuotaIndicator";
 
 export default function BoardPage() {
   const params = useParams();
@@ -37,13 +37,6 @@ export default function BoardPage() {
   const { data: tasks, isLoading, isError, refetch } = useTasks(projectId);
   const { data: projects } = useProjects();
   const project = projects?.find((p) => p.id === projectId);
-  // M001: hide the Claude-only QuotaIndicator when this board's project runs a
-  // non-claude agent. Mirrors the TaskPage engine-awareness.
-  const { data: allAgents } = useAgents();
-  const projectEngine = allAgents?.find(
-    (a) => a.id === (project?.agent_id ?? project?.workspace_agent_id),
-  )?.engine;
-  const isClaudeAgent = projectEngine === "claude";
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -78,7 +71,7 @@ export default function BoardPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 md:px-6 md:py-4">
+      <header className="@container flex flex-wrap items-center justify-between gap-2 px-3 py-3 md:px-6 md:py-4">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <h1 className="truncate text-lg font-semibold tracking-tight md:text-xl">{project?.name ?? ""}</h1>
           {project?.github_repo && (
@@ -100,8 +93,8 @@ export default function BoardPage() {
             </Button>
           )}
         </div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 md:gap-3">
-          {isClaudeAgent ? <QuotaIndicator /> : null}
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 md:gap-3 @max-lg:contents">
+          <WorkspaceQuota workspaceId={project?.workspace_id} />
           <div className="flex">
             <Button
               className={githubEnabled ? "rounded-r-none" : undefined}

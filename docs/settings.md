@@ -47,6 +47,14 @@ Choose **Agents → Kamacu integrations** to check which clients Kamacu can find
 
 ![Integration status, enable and management controls for installed CLIs](images/integrations.png)
 
+## Workspace usage panels
+
+Open the workspace name in the sidebar, choose **Manage workspaces**, then select the gear beside a workspace. Under **Usage panels**, check **Claude**, **OpenAI / Codex** or **Google Gemini** in any combination. Each change saves immediately. Clear all three to hide usage.
+
+New and upgraded workspaces start with Claude selected. The selection applies to every project board and task in that workspace, regardless of the coding agent. A moved project follows its destination workspace. Scratchpad keeps its separate Claude indicator when it uses Claude.
+
+Hover over a panel or tap it on a touch screen to see usage, remaining quota and reset times. Each provider shows the account signed in on the Kamacu server. Workspaces sharing a provider see the same account totals. If you see **Not configured**, check the [CLI login and quota requirements](operations.md#provider-usage).
+
 ## Task context
 
 Open **Settings → Task context**. You can also use **Manage workspaces → workspace gear → Task context** or **Project settings → Task context**.

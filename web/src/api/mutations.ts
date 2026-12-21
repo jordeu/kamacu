@@ -73,6 +73,20 @@ export function useSetWorkspaceDefaultAgent() {
   });
 }
 
+export function useSetWorkspaceUsagePanels() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, usage_panels }: Pick<Workspace, "id" | "usage_panels">) =>
+      patch<Workspace>(`/api/workspaces/${id}`, { usage_panels }),
+    onSuccess: (saved) => {
+      queryClient.setQueryData<Workspace[]>(["workspaces"], (items) =>
+        items?.map((item) => item.id === saved.id ? saved : item),
+      );
+      return queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+    },
+  });
+}
+
 /**
  * Transfer a project to another workspace (WSPROJ-01, D-17). This is a PATCH to
  * the *project* endpoint (an optional `workspace_id` on the partial-PATCH — no

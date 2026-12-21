@@ -23,6 +23,7 @@ func outputSchema(name string) fields {
 	}
 	task := shape(fields{"id": number, "project_id": number, "title": text, "status": text, "agent_id": nullableID, "model": text, "project_folder": nullableText, "worktree_path": nullableText, "worktree_error": nullableText, "context_summary": record, "context_error": text})
 	project := shape(fields{"id": number, "name": text, "workspace_id": number, "agent_id": nullableID, "repo_path": text, "from_scratch": flag, "managed": flag, "pinned": flag})
+	workspace := shape(fields{"id": number, "name": text, "default_agent_id": nullableID, "usage_panels": array(text, 0)})
 	session := shape(fields{
 		"id": text, "status": text, "kind": text, "label": text, "engine": text, "taskId": number,
 		"global": flag, "assistant": flag, "assistantId": text, "orphaned": flag, "prompt_delivery": text,
@@ -54,9 +55,9 @@ func outputSchema(name string) fields {
 	case "get_project_github_origin":
 		return shape(fields{"suggestion": text})
 	case "list_workspaces":
-		return list(shape(fields{"id": number, "name": text, "default_agent_id": nullableID}))
+		return list(workspace)
 	case "create_workspace", "update_workspace":
-		return shape(fields{"id": number, "name": text, "default_agent_id": nullableID})
+		return workspace
 	case "list_project_context":
 		return shape(fields{"items": array(record, 0), "mode": text, "revision": text, "always_skills": number, "always_memories": number, "unavailable": array(text, 0)}, "items")
 	case "list_context_sources":
@@ -203,7 +204,7 @@ func outputSchema(name string) fields {
 	case "manage_integration":
 		return shape(fields{"engine": text, "enabled": flag, "managed": flag})
 	case "get_usage":
-		return shape(fields{"state": text, "stale": flag, "windows": records})
+		return shape(fields{"state": text, "stale": flag, "fetchedAt": nullableText, "windows": records, "plan": text, "credits": record, "extraUsage": fields{"type": []string{"object", "null"}}})
 	case "get_telegram", "configure_telegram":
 		return shape(fields{"enabled": flag, "bot": text, "paired": flag, "pair_url": text})
 	case "get_update_status", "install_update":

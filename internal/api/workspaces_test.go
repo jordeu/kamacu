@@ -3,10 +3,49 @@ package api
 import (
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"kamacu/internal/store"
 )
+
+func TestWorkspaceUsagePanels(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	url := srv.URL + "/api/workspaces"
+	own := url + "/" + itoa(personalWorkspaceID(t, srv.URL))
+	selected := []any{"gemini", "openai"}
+	check := func(status, want int, got map[string]any, panels []any) {
+		t.Helper()
+		if status != want || !reflect.DeepEqual(got["usage_panels"], panels) {
+			t.Fatalf("status %d, body %v, want %d with panels %v", status, got, want, panels)
+		}
+	}
+	status, other := doJSON(t, "POST", url, map[string]any{"name": "Other"})
+	check(status, 201, other, []any{"claude"})
+	status, got := doJSON(t, "PATCH", own, map[string]any{"usage_panels": selected})
+	check(status, 200, got, selected)
+	status, got = doJSON(t, "PATCH", own, map[string]any{"name": "Home", "notifications_muted": true})
+	check(status, 200, got, selected)
+	// A rejected edit must neither change the panels nor partially apply a rename.
+	for _, invalid := range []any{nil, "claude", 12, []any{nil}, []any{1}, []any{"unknown"}, []any{"openai", "openai"}} {
+		status, got = doJSON(t, "PATCH", own, map[string]any{"name": "Bad edit", "usage_panels": invalid})
+		if status != 400 {
+			t.Fatalf("invalid %v: got %d %v", invalid, status, got)
+		}
+	}
+	status, list := doJSONList(t, url)
+	if status != 200 || len(list) != 2 || list[0]["name"] != "Home" || list[0]["notifications_muted"] != true {
+		t.Fatal(status, list)
+	}
+	check(status, 200, list[0], selected)
+	check(status, 200, list[1], []any{"claude"})
+	status, got = doJSON(t, "PATCH", own, map[string]any{"usage_panels": []any{}})
+	check(status, 200, got, []any{})
+	status, list = doJSONList(t, url)
+	check(status, 200, list[0], []any{})
+	status, got = doJSON(t, "POST", url, map[string]any{"name": "Custom", "usage_panels": selected})
+	check(status, 201, got, selected)
+}
 
 // personalWorkspaceID returns the id of the default (is_default=true) workspace
 // from GET /api/workspaces. On a fresh migrated DB that is Personal (id 1).

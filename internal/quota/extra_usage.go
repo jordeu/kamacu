@@ -58,6 +58,9 @@ func normalizeExtraUsage(body []byte) *ExtraUsage {
 // Account identity survives access-token refreshes. Hash it before persistence;
 // never combine different accounts or store credentials in the history database.
 func (s *Service) accountID() string {
+	if s.accountPath == "" {
+		return ""
+	}
 	raw, err := os.ReadFile(s.accountPath)
 	if err != nil {
 		return ""

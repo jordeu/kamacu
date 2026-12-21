@@ -26,7 +26,7 @@ Use `tools/list` to see the exact arguments, required fields and output schemas 
 | UI action | MCP tools |
 | --- | --- |
 | Set up the app or import agent conversations | `get_setup_status`, `list_recent_sessions`, `import_session`, `import_sessions` |
-| Manage workspaces and agent defaults | `list_workspaces`, `create_workspace`, `update_workspace`, `delete_workspace`, `move_project_to_workspace` |
+| Manage workspaces, usage panels and agent defaults | `list_workspaces`, `create_workspace`, `update_workspace`, `delete_workspace`, `move_project_to_workspace` |
 | Start from scratch, add a folder, clone, edit, pin or remove a project | `list_projects`, `get_project`, `get_project_github_origin`, `create_project`, `update_project`, `delete_project` |
 | Search, edit, reorder, make recurrent or snooze tasks | `list_tasks`, `get_task`, `create_task`, `update_task`, `move_task`, `snooze_task`, `reactivate_task`, `delete_task` |
 | Select and inspect task memories and skills | `list_project_context`, `get_task_context`, `get_task_context_entry`, `set_recurring_task_context` |
@@ -85,6 +85,20 @@ Call `get_update_status` with `{"refresh":true}` to check GitHub now. While `sta
 ## Common workflows
 
 The examples use the `name` and `arguments` fields of `tools/call`. Replace sample IDs and revisions with values from the same Kamacu instance.
+
+**Choose usage panels.** Read `list_workspaces` for the workspace ID and its current `usage_panels`. Pass the complete list in display order to `update_workspace`. This example shows OpenAI and Gemini on the workspace’s project boards and tasks.
+
+```json
+{"name":"update_workspace","arguments":{"workspace_id":1,"usage_panels":["openai","gemini"]}}
+```
+
+Use each of `claude`, `openai` and `gemini` at most once. Pass `[]` to hide all panels. Omit the field to leave it unchanged. `create_workspace` also accepts the list and defaults to `["claude"]`.
+
+**Check an account’s quota.** Call `get_usage` for one provider. Omitting `provider` selects Claude. The workspace setting controls visibility only. For login requirements and response states, see [provider usage](operations.md#provider-usage).
+
+```json
+{"name":"get_usage","arguments":{"provider":"openai","refresh":true}}
+```
 
 **Start a project from scratch.** Supply just a name to create a private folder under `~/.kamacu/projects/`. Tasks share the returned folder until the first Git commit. After that, new tasks use worktrees and existing tasks keep their `project_folder`. Removing the project keeps its original folder.
 

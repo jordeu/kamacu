@@ -2,8 +2,9 @@ import { Link } from "react-router";
 import { useState } from "react";
 import { Pencil, Plus, Trash2, Settings } from "lucide-react";
 import { useAgents, useProjects, useWorkspaces } from "@/api/queries";
-import { useDeleteWorkspace, useSetWorkspaceDefaultAgent } from "@/api/mutations";
+import { useDeleteWorkspace, useSetWorkspaceDefaultAgent, useSetWorkspaceUsagePanels } from "@/api/mutations";
 import type { Workspace } from "@/api/types";
+import { usageProviderIDs, usageProviders } from "@/api/usage";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -18,6 +19,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -206,6 +208,7 @@ export function ManageWorkspacesDialog({
                 </Link>
               </Button>
               <WorkspaceDefaultAgent workspace={settingsWorkspace} />
+              <WorkspaceUsagePanels key={settingsWorkspace.id} workspace={settingsWorkspace} />
               <MonitoringSection workspaceId={settingsWorkspace.id} />
             </>
           )}
@@ -242,6 +245,35 @@ export function ManageWorkspacesDialog({
         </AlertDialogContent>
       </AlertDialog>
     </>
+  );
+}
+
+function WorkspaceUsagePanels({ workspace }: { workspace: Workspace }) {
+  const update = useSetWorkspaceUsagePanels();
+  const selected = workspace.usage_panels ?? ["claude"];
+  return (
+    <fieldset className="space-y-2">
+      <legend className="text-xs font-medium">Usage panels</legend>
+      <p className="text-xs text-muted-foreground">
+        Show account usage on this workspace’s boards and tasks. Clear all to hide usage.
+      </p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        {usageProviderIDs.map((id) => (
+          <label key={id} className="flex min-h-9 cursor-pointer items-center gap-1.5 text-xs">
+            <Checkbox
+              checked={selected.includes(id)}
+              disabled={update.isPending}
+              onCheckedChange={(checked) => update.mutate({
+                id: workspace.id,
+                usage_panels: checked ? [...selected, id] : selected.filter((item) => item !== id),
+              })}
+            />
+            {usageProviders[id].name}
+          </label>
+        ))}
+      </div>
+      {update.isError && <p role="alert" className="text-xs text-destructive">{update.error.message}</p>}
+    </fieldset>
   );
 }
 

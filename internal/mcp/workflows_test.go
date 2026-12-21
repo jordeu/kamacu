@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -45,6 +46,9 @@ func newTestApp(t *testing.T) *testApp {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", "")
+	t.Setenv("GEMINI_CLI_HOME", "")
+	t.Setenv("GOOGLE_GENAI_USE_GCA", "")
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("HISTFILE", os.DevNull)
@@ -103,7 +107,10 @@ func newTestApp(t *testing.T) *testApp {
 	api.PullRequestRoutes(mux, db, github.New(github.Config{}), wt, folders)
 	api.ActivityRoutes(mux, db, nil)
 	api.PresenceRoutes(mux, presence.NewTracker(), "test-instance-secret")
-	api.UsageRoutes(mux, quota.New(quota.Config{CredentialsPath: filepath.Join(home, "no-credentials"), UserAgent: "test"}))
+	api.UsageRoutes(mux, quota.New(map[string]quota.Config{
+		quota.Claude: {UserAgent: "test"},
+		quota.Gemini: {CredentialsPath: filepath.Join(home, "no-credentials")},
+	}))
 	api.UpdateRoutes(t.Context(), mux, update.New("dev", nil))
 	api.TelegramRoutes(mux, telegram.New(t.Context(), db, box, nil, filepath.Join(home, "telegram")))
 	api.MonitorRoutes(mux, db, nil)
@@ -184,6 +191,25 @@ func TestMCPProjectFromScratch(t *testing.T) {
 	}
 	if got := app.call(t, "get_task", fields{"task_id": first["id"]}); got["project_folder"] != folder {
 		t.Fatal("first task must keep its original folder", got)
+	}
+}
+
+func TestMCPWorkspaceUsagePanels(t *testing.T) {
+	app := newTestApp(t)
+	ws := app.call(t, "create_workspace", fields{"name": "Testing", "usage_panels": []string{"gemini"}})
+	if !reflect.DeepEqual(ws["usage_panels"], []any{"gemini"}) {
+		t.Fatal(ws)
+	}
+	for _, panels := range [][]any{{"openai", "gemini"}, {}} {
+		got := app.call(t, "update_workspace", fields{"workspace_id": ws["id"], "usage_panels": panels})
+		if !reflect.DeepEqual(got["usage_panels"], panels) {
+			t.Fatal(got)
+		}
+	}
+	for _, provider := range quota.ProviderIDs() {
+		if got := app.call(t, "get_usage", fields{"provider": provider, "refresh": true}); got["state"] != "no_credentials" {
+			t.Fatal(provider, got)
+		}
 	}
 }
 

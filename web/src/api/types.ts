@@ -1,3 +1,5 @@
+import type { UsageProvider } from "./usage";
+
 export type Status = "todo" | "in_progress" | "in_review" | "done";
 
 export const STATUSES: Status[] = ["todo", "in_progress", "in_review", "done"];
@@ -47,6 +49,7 @@ export interface Workspace {
   is_default: boolean;
   default_agent_id: number | null;
   notifications_muted: boolean;
+  usage_panels: UsageProvider[];
   created_at: string;
   updated_at: string;
 }

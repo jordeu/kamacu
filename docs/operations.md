@@ -281,6 +281,49 @@ icon. Click it to reopen the details or cancel queued checks; started checks
 finish normally. Closing the dialog leaves the queue running, while a server
 restart stops it.
 
+### Provider usage
+
+[Choose panels per workspace](settings.md#workspace-usage-panels). Each panel reads account-wide limits from the CLI login available to the OS user running the Kamacu server. Usage is best effort because the providers can change their CLI endpoints.
+
+| Provider ID | Login on the server | What the panel shows |
+| --- | --- | --- |
+| `claude` | Claude Code OAuth in `~/.claude/.credentials.json` | Subscription windows, model limits and extra spending when reported |
+| `openai` | [Codex with ChatGPT](https://developers.openai.com/codex/auth/) in `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`) | Plan, [Codex limits](https://github.com/openai/codex/blob/main/codex-rs/backend-client/src/client/rate_limit_resets.rs) such as 5-hour and weekly windows, reset times and credit balance when available |
+| `gemini` | [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) for personal Google accounts, or Gemini CLI for an eligible Code Assist account | Gemini model group limits in Antigravity, or [Code Assist quota](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/types.ts) by model. Both show percentages and reset times when reported. |
+
+#### Google Gemini sign-in
+
+**Personal accounts.** Google [retired consumer access to Gemini CLI through Code Assist](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals). Install Antigravity CLI 1.5.22 or later on the Kamacu server and make sure `agy` is on the server's `PATH`. Run [`agy login`](https://antigravity.google/docs/cli/reference/) as the same OS user, or `agy login --no-browser` over SSH. Kamacu checks the CLI version and login status, then calls `agy usage --json` without submitting a prompt. It shows only the Gemini group and the windows your plan reports. Some accounts only have a weekly limit.
+
+**Code Assist accounts.** Sign in with Google in Gemini CLI. Kamacu reads `.gemini/oauth_creds.json` under `GEMINI_CLI_HOME` or the server user's home. A Gemini CLI login with `GOOGLE_CLOUD_PROJECT` or `GOOGLE_CLOUD_PROJECT_ID` set in the server environment takes precedence over Antigravity. The [Code Assist override](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/oauth2.ts) also takes precedence when `GOOGLE_GENAI_USE_GCA=true` and `GOOGLE_CLOUD_ACCESS_TOKEN` are set. Otherwise Kamacu tries a signed-in Antigravity CLI first, then checks Gemini CLI for an existing managed project. It never creates or enrolls a project.
+
+#### Availability and refresh
+
+**Not configured** means Kamacu found no supported login. API keys alone do not provide these quotas. **No access** means the account or project lacks quota access. For an expired login, open the relevant CLI on the server and sign in again, then refresh the panel. Each CLI manages its own login and token refresh. The browser and MCP receive normalized usage only.
+
+Visible panels poll once a minute. Refresh targets one provider, respects a ten-second minimum between attempts and backs off after rate limiting. A failed request can show the last known result until three consecutive failures. Kamacu clears the previous result immediately if access is denied or the Antigravity command fails. Hiding panels stops the browser polling them. Claude’s background spending history continues independently.
+
+#### HTTP API
+
+`GET /api/workspaces` includes the ordered `usage_panels` array. Use `PATCH /api/workspaces/{id}` with `{"usage_panels":["openai","gemini"]}` to replace it, or `{"usage_panels":[]}` to clear it. Omitting the field preserves the current selection on update and defaults to Claude on `POST /api/workspaces`. Null, duplicate and unknown providers are rejected.
+
+`GET /api/usage?provider=openai` reads one account. Append `&refresh=1` for a manual refresh. `GET /api/usage` defaults to Claude. Supported providers return HTTP 200 with `state` set to `ok`, `no_credentials`, `no_access`, `auth_expired` or `error`. Check `stale` and `fetchedAt` before using the numbers. Each window’s `utilization` is the percent used. Codex `credits.balance` is in credits. Claude `extraUsage` amounts use minor currency units.
+
+#### Checking provider usage
+
+To check a local login without printing account data, run `KAMACU_QUOTA_LIVE=openai go test ./internal/quota -run '^TestLiveUsage$' -count=1 -v` with the desired provider ID.
+
+To exercise the UI against disposable workspaces and fixture providers, build the frontend and [install Playwright and axe-core](#refresh-the-screenshots). Run the following from the repository root. Omit `KAMACU_AXE_SCRIPT` to skip the focused accessibility checks.
+
+```sh
+KAMACU_BROWSER_TEST=1 \
+  KAMACU_PLAYWRIGHT_PACKAGE="$tools/node_modules/playwright" \
+  KAMACU_AXE_SCRIPT="$tools/node_modules/axe-core/axe.min.js" \
+  go test ./internal/api -run '^TestUsagePanelsBrowser$' -count=1
+```
+
+#### Claude extra spending
+
 The Claude quota indicator opens a popup showing extra-credit spending for the
 current month and the configured monthly spending limit. When a subscription
 window reaches 100%, the popup highlights today's recorded extra spending (UTC).

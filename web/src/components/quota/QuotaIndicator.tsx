@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Popover } from "radix-ui";
 import { useMediaQuery } from "@/hooks/use-media-query";
-import { RefreshCw, TriangleAlert } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   HoverCard,
@@ -9,11 +9,14 @@ import {
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
 import {
+  usageProviders,
   useQuota,
   useRefreshQuota,
+  type UsageProvider,
   type UsageResponse,
   type UsageWindow,
 } from "@/api/usage";
+import { useWorkspaces } from "@/api/queries";
 import { ExtraUsageDetails } from "./ExtraUsageDetails";
 import { formatAgo } from "@/lib/time";
 
@@ -48,100 +51,85 @@ function formatReset(iso: string, now: number): string {
   return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
-/** Compact reset column: bare duration text ("4h 12m"), "now" once past,
- *  em dash when the server gives no reset (checkpoint feedback — no label,
- *  no icon; the title attribute keeps the full wording). FIXED w-14 so every
- *  row's bar track gets identical width and fills stay visually comparable
- *  regardless of how long the duration text is ("—", "now", "23h 59m"). */
-function ResetCell({
-  resetsAt,
-  now,
-}: {
-  resetsAt: string | null;
-  now: number;
-}) {
-  const duration =
-    resetsAt === null
-      ? "—"
-      : Date.parse(resetsAt) <= now
-        ? "now"
-        : formatReset(resetsAt, now);
-  return (
-    <span
-      title={
-        resetsAt === null
-          ? undefined
-          : duration === "now"
-            ? "Resets now"
-            : `Resets in ${duration}`
-      }
-      className="w-14 shrink-0 text-right whitespace-nowrap text-muted-foreground tabular-nums"
-    >
-      {duration}
-    </span>
-  );
-}
-
 function QuotaRow({ w, now }: { w: UsageWindow; now: number }) {
   const pct = Math.min(100, Math.max(0, w.utilization));
+  const used = Math.round(pct);
+  const reset = w.resetsAt ? Date.parse(w.resetsAt) : NaN;
   return (
-    <div className="flex items-center gap-2 text-xs">
-      <span className="w-12 shrink-0 truncate text-muted-foreground">
-        {w.label}
-      </span>
-      {/* Row bar colored by this window's OWN utilization (D-69 scheme).
-          The bar flexes while every other column is fixed-width, so all rows
-          get an IDENTICAL bar track and the fills are visually comparable. */}
-      <div className="h-1.5 min-w-10 flex-1 overflow-hidden rounded-full bg-zinc-800">
+    <div className="space-y-1 text-xs tabular-nums">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+        <span className="wrap-anywhere">{w.label}</span>
+        <span className="text-muted-foreground">{used}% used · {100 - used}% left</span>
+      </div>
+      <div className="h-1.5 overflow-hidden rounded-full bg-zinc-800">
         <div
-          className={`h-full rounded-full ${barColor(w.utilization)}`}
+          className={`h-full rounded-full ${barColor(pct)}`}
           style={{ width: `${pct}%` }}
         />
       </div>
-      <span className="w-9 shrink-0 text-right tabular-nums">
-        {Math.round(w.utilization)}%
-      </span>
-      <ResetCell resetsAt={w.resetsAt} now={now} />
+      <div className="flex justify-between gap-2 text-[11px] text-muted-foreground">
+        {w.remaining != null && <span>{w.remaining.toLocaleString()} remaining</span>}
+        {w.resetsAt && Number.isFinite(reset) && (
+          <span className="ml-auto" title={new Date(reset).toLocaleString()}>
+            {reset <= now ? "Resets now" : `Resets in ${formatReset(w.resetsAt, now)}`}
+          </span>
+        )}
+      </div>
     </div>
   );
 }
 
-/** Popup body: window rows + Updated/refresh footer. Lives in its own
- *  component so the 10s useNow tick exists only while the popup is open. */
-function QuotaPopup({
-  data,
-  windows,
-}: {
-  data: UsageResponse;
-  windows: UsageWindow[];
-}) {
+function creditBalance(credits: NonNullable<UsageResponse["credits"]>) {
+  if (credits.unlimited) return "Unlimited";
+  if (credits.balance != null) return credits.balance.toLocaleString(undefined, { maximumFractionDigits: 4 });
+  return credits.hasCredits ? "Available" : "None";
+}
+
+// The reset and age timers only run while the details are open.
+export function QuotaPopup({ provider, data }: { provider: UsageProvider; data: UsageResponse }) {
   const now = useNow(10_000);
-  const refresh = useRefreshQuota();
+  const refresh = useRefreshQuota(provider);
+  const { name, setup } = usageProviders[provider];
+  const windows = data.windows ?? [];
+  const message = data.state === "no_credentials" ? "Not configured."
+    : data.state === "no_access" ? "This account or project has no quota access."
+    : data.state === "auth_expired" ? "Sign-in expired."
+    : null;
   return (
     <>
-      {/* One row per server-returned window, in server order — the set,
-          labels, and order are never hardcoded here (QUOTA-02/D-74/D-75). */}
-      <div className="flex flex-col gap-2">
-        {windows.map((w) => (
-          <QuotaRow key={w.key} w={w} now={now} />
-        ))}
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-1 text-xs">
+        <span className="font-medium">{name}</span>
+        {data.plan && <span className="capitalize text-muted-foreground">{data.plan.replaceAll("_", " ")} plan</span>}
       </div>
-      <ExtraUsageDetails extra={data.extraUsage} windows={windows} stale={data.stale} now={now} />
+      {message ? (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {message} {setup}
+        </p>
+      ) : windows.length === 0 && !data.extraUsage && (
+        <p className="text-xs text-muted-foreground">Quota details unavailable.</p>
+      )}
+      <div className="flex flex-col gap-2.5">
+        {windows.map((w) => <QuotaRow key={w.key} w={w} now={now} />)}
+      </div>
+      {data.credits && (
+        <div className="mt-2.5 flex justify-between gap-2 border-t border-foreground/10 pt-2 text-xs">
+          <span className="text-muted-foreground">Credits left</span>
+          <span className="tabular-nums">{creditBalance(data.credits)}</span>
+        </div>
+      )}
+      {provider === "claude" && (windows.length > 0 || data.extraUsage) && (
+        <ExtraUsageDetails extra={data.extraUsage} windows={windows} stale={data.stale} now={now} />
+      )}
       <div className="mt-2.5 flex items-center justify-between border-t border-foreground/10 pt-1.5">
-        {data.stale ? (
-          // Stale variant (D-73): amber footer text, trigger untouched.
-          <span className="text-xs text-amber-400">
-            error · {formatAgo(data.fetchedAt, now)} old
-          </span>
-        ) : (
-          <span className="text-xs text-muted-foreground">
-            Updated {formatAgo(data.fetchedAt, now)} ago
-          </span>
-        )}
+        <span className={data.stale || refresh.isError ? "text-xs text-amber-400" : "text-xs text-muted-foreground"}>
+          {refresh.isError ? "Refresh failed" : data.fetchedAt && (
+            `${data.stale ? "Last known" : "Updated"} ${formatAgo(data.fetchedAt, now)} ago`
+          )}
+        </span>
         <Button
           variant="ghost"
           size="icon-sm"
-          aria-label="Refresh quota"
+          aria-label={`Refresh ${name} quota`}
           onClick={() => refresh.mutate()}
           disabled={refresh.isPending}
         >
@@ -152,24 +140,31 @@ function QuotaPopup({
   );
 }
 
-/** Touch devices need an explicit popup trigger; HoverCard suppresses taps. */
-function QuotaDetails({ children, content }: { children: ReactNode; content: ReactNode }) {
+/** Touch devices need an explicit popup trigger. HoverCard suppresses taps. */
+function QuotaDetails({ name, description, children, content }: {
+  name: string;
+  description: string;
+  children: ReactNode;
+  content: ReactNode;
+}) {
   const touchOnly = useMediaQuery("(hover: none)");
   const trigger = (
     <button
       type="button"
-      aria-label="Claude quota details"
+      aria-description={description}
       className="flex min-h-11 min-w-12 shrink-0 flex-col items-center justify-center gap-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-0"
     >
       {children}
+      <span className="sr-only">quota details</span>
     </button>
   );
+  const size = "max-h-[min(80dvh,32rem)] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain";
   if (touchOnly) {
     return (
       <Popover.Root>
         <Popover.Trigger asChild>{trigger}</Popover.Trigger>
         <Popover.Portal>
-          <Popover.Content align="end" sideOffset={8} aria-label="Claude quota" className="z-50 w-72 max-w-[calc(100vw-2rem)] rounded-lg bg-popover p-2.5 text-popover-foreground shadow-md ring-1 ring-foreground/10">
+          <Popover.Content align="end" sideOffset={8} collisionPadding={12} aria-label={`${name} quota`} className={`${size} z-50 rounded-lg bg-popover p-2.5 text-popover-foreground shadow-md ring-1 ring-foreground/10`}>
             {content}
           </Popover.Content>
         </Popover.Portal>
@@ -177,63 +172,74 @@ function QuotaDetails({ children, content }: { children: ReactNode; content: Rea
     );
   }
   return (
-    <HoverCard openDelay={150}>
+    <HoverCard openDelay={200} closeDelay={100}>
       <HoverCardTrigger asChild>{trigger}</HoverCardTrigger>
-      <HoverCardContent align="end" className="w-72">{content}</HoverCardContent>
+      <HoverCardContent align="end" collisionPadding={12} className={size}>{content}</HoverCardContent>
     </HoverCard>
   );
 }
 
-/** Compact "Claude 5h" quota trigger with an all-windows hover popup.
- *  Five-state render mapping (D-71/D-72/D-73): loading or no_credentials →
- *  nothing; windows present → bar + popup (stale footer variant); empty
- *  auth_expired/error → motion-free warning chip. */
-export function QuotaIndicator() {
-  const { data } = useQuota();
+const unavailable: UsageResponse = {
+  state: "error", stale: false, fetchedAt: null, windows: null, extraUsage: null,
+};
 
-  // Loading (first fetch unresolved) and credential-less users render
-  // nothing in the header (D-71) — never a fabricated 0% bar.
-  if (data === undefined || data.state === "no_credentials") return null;
-
+export function QuotaIndicator({ provider }: { provider: UsageProvider }) {
+  const query = useQuota(provider);
+  if (query.isPending) return null;
+  const data = query.isError && query.data?.fetchedAt
+    ? { ...query.data, stale: true }
+    : query.data ?? unavailable;
+  const { name, label, byModel, setup } = usageProviders[provider];
   const windows = data.windows ?? [];
-
-  if (windows.length === 0 && !data.extraUsage) {
-    // Warning-chip states (D-72): credentials exist but no data to show.
-    const message =
-      data.state === "auth_expired"
-        ? "Token expired — re-authenticate with `claude`"
-        : "Quota unavailable";
-    return (
-      <QuotaDetails content={<p className="text-xs text-muted-foreground">{message}</p>}>
-        <span className="text-xs leading-none text-muted-foreground">
-          Claude 5h
-        </span>
-        <TriangleAlert
-          aria-label="Quota warning"
-          className="size-3.5 text-amber-400"
-        />
-      </QuotaDetails>
-    );
-  }
-
-  // Bar WIDTH = the 5h window's utilization (D-68); bar COLOR = threshold
-  // of the MAX utilization across ALL windows (QUOTA-07/D-70) — a 20%-wide
-  // bar must turn red when the 7d window hits 85.
-  const fiveHour = windows.find((w) => w.key === "five_hour") ?? windows[0];
-  const fiveHourUtil = Math.min(100, Math.max(0, fiveHour?.utilization ?? 0));
-  const maxUtil = Math.max(0, ...windows.map((w) => w.utilization));
+  // Show the short window on time-based plans and the busiest model for
+  // Gemini. Color always reflects the highest utilization across windows.
+  const busiest = windows.reduce<UsageWindow | undefined>(
+    (max, w) => !max || w.utilization > max.utilization ? w : max, undefined,
+  );
+  const primary = byModel ? busiest : windows.find((w) => w.key === "five_hour") ?? windows[0];
+  const status = data.state === "no_credentials" ? "Not configured"
+    : data.state === "no_access" ? "No access"
+    : data.state === "auth_expired" ? "Sign in again"
+    : data.credits ? "Credits"
+    : data.extraUsage ? "Extra usage"
+    : "Unavailable";
+  const summary = primary ? `${name} · ${primary.label} · ${Math.round(primary.utilization)}% used`
+    : data.state === "no_credentials" || data.state === "no_access" || data.state === "auth_expired" ? setup : name;
 
   return (
-    <QuotaDetails content={<QuotaPopup data={data} windows={windows} />}>
+    <QuotaDetails name={name} description={summary} content={<QuotaPopup provider={provider} data={data} />}>
       <span className="text-xs leading-none text-muted-foreground">
-        {fiveHour ? "Claude 5h" : "Claude"}
+        {label}{primary && !byModel && ` ${primary.label}`}
       </span>
-      <div className="h-1.5 w-12 overflow-hidden rounded-full bg-zinc-800">
-        <div
-          className={`h-full rounded-full ${barColor(maxUtil)}`}
-          style={{ width: `${fiveHourUtil}%` }}
-        />
-      </div>
+      {primary && busiest ? (
+        <span className="h-1.5 w-12 overflow-hidden rounded-full bg-zinc-800">
+          <span
+            className={`block h-full rounded-full ${barColor(busiest.utilization)}`}
+            style={{ width: `${Math.min(100, Math.max(0, primary.utilization))}%` }}
+          />
+        </span>
+      ) : (
+        <span className={`text-[10px] leading-none ${data.state === "error" || data.state === "auth_expired" ? "text-amber-400" : "text-muted-foreground"}`}>
+          {status}
+        </span>
+      )}
     </QuotaDetails>
+  );
+}
+
+export function WorkspaceQuota({ workspaceId }: { workspaceId: number | undefined }) {
+  // Follow the project's owner, including direct links and project moves.
+  // Refresh workspace selection too, so API/MCP edits reach an open board.
+  const { data: workspaces } = useWorkspaces(60_000);
+  const workspace = workspaces?.find((item) => item.id === workspaceId);
+  if (!workspace) return null;
+  const providers = workspace.usage_panels ?? ["claude"];
+  if (providers.length === 0) return null;
+  return (
+    <div className={`flex max-w-full flex-wrap items-center justify-end gap-3 ${providers.length > 1 ? "@max-lg:order-last @max-lg:basis-full" : "@max-xs:order-last @max-xs:basis-full"}`}>
+      {providers.map((provider) => (
+        Object.hasOwn(usageProviders, provider) && <QuotaIndicator key={provider} provider={provider} />
+      ))}
+    </div>
   );
 }

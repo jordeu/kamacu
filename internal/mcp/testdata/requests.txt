@@ -2,7 +2,7 @@
 # "=" forwards the whole input. Omitted expected-body means no payload.
 list_workspaces GET /api/workspaces
 create_workspace POST /api/workspaces {"name":"North"} =
-update_workspace PATCH /api/workspaces/1 {"workspace_id":1,"name":"South","default_agent_id":null} {"name":"South","default_agent_id":null}
+update_workspace PATCH /api/workspaces/1 {"workspace_id":1,"name":"South","default_agent_id":null,"usage_panels":["openai","gemini"]} {"name":"South","default_agent_id":null,"usage_panels":["openai","gemini"]}
 delete_workspace DELETE /api/workspaces/1 {"workspace_id":1}
 move_project_to_workspace PATCH /api/projects/2 {"workspace_id":1,"project_id":2} {"workspace_id":1}
 list_projects GET /api/projects?workspace_id=1 {"workspace_id":1}
@@ -161,7 +161,7 @@ list_sessions GET /api/sessions?scope=assistant {"scope":"assistant"}
 update_global PUT /api/global {"root_path":"/tmp/local","agent_id":4} =
 list_integrations GET /api/integrations
 manage_integration POST /api/integrations/codex/repair {"engine":"codex","action":"repair"}
-get_usage GET /api/usage?refresh=1 {"refresh":true}
+get_usage GET /api/usage?provider=openai&refresh=1 {"provider":"openai","refresh":true}
 get_telegram GET /api/telegram
 configure_telegram PUT /api/telegram {"action":"enable"} {"action":"enable","token":"bot-secret"}
 get_update_status GET /api/update

@@ -44,7 +44,7 @@ import {
 } from "@/components/ui/tooltip";
 import { StatusDot } from "@/components/StatusDot";
 import { setActiveSession } from "@/presence/activeSessionStore";
-import { QuotaIndicator } from "@/components/quota/QuotaIndicator";
+import { WorkspaceQuota } from "@/components/quota/QuotaIndicator";
 import { useTaskVM } from "@/api/isolation";
 import { TaskIsolation } from "@/components/task/TaskIsolation";
 import { AgentTab } from "@/components/task/AgentTab";
@@ -120,13 +120,12 @@ export default function TaskPage() {
 function TaskPageContent({ task }: { task: Task }) {
   const projectId = task.project_id;
   const taskId = task.id;
-  // Task overrides also determine agent-specific controls and quota visibility.
+  // Task overrides determine agent-specific controls.
   const { data: allProjects } = useProjects();
   const { data: allAgents } = useAgents();
   const project = allProjects?.find((p) => p.id === projectId);
   const activeAgentId = task.agent_id ?? project?.agent_id ?? task.workspace_agent_id ?? project?.workspace_agent_id;
   const activeAgent = allAgents?.find((agent) => agent.id === activeAgentId);
-  const isClaudeAgent = activeAgent?.engine === "claude";
   const navigate = useNavigate();
   const location = useLocation();
   const startAgent = useSpawnAgent(taskId);
@@ -646,7 +645,7 @@ function TaskPageContent({ task }: { task: Task }) {
     // keeps its 860px island.
     <div className="flex h-full min-h-0 min-w-0 w-full flex-col gap-3 p-3 md:gap-6 md:p-4">
       <div className="w-full shrink-0 space-y-2">
-        <header className="flex items-center gap-2">
+        <header className="@container flex flex-wrap items-center gap-2">
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -700,7 +699,7 @@ function TaskPageContent({ task }: { task: Task }) {
             />
           )}
 
-          {isClaudeAgent ? <QuotaIndicator /> : null}
+          <WorkspaceQuota workspaceId={project?.workspace_id} />
           <SnoozeTask key={task.id} task={task} />
 
           {/* ⋯ menu OMITTED for a PR review (D-10): no Delete-task, no
