@@ -14,6 +14,7 @@ import (
 	"kamacu/internal/inbox"
 	"kamacu/internal/monitor"
 	"kamacu/internal/settings"
+	"kamacu/internal/store"
 )
 
 // Model validates response contracts before reporting or recording the outcome.
@@ -142,6 +143,9 @@ func (s *Service) Recover(ctx context.Context) error {
 }
 
 func (s *Service) Run(ctx context.Context) {
+	packingDone := make(chan struct{})
+	go func() { defer close(packingDone); s.packSnapshots(ctx) }()
+	defer func() { <-packingDone }()
 	reconcileDone := make(chan struct{})
 	go func() { defer close(reconcileDone); s.runHandoffReconciliation(ctx) }()
 	defer func() { <-reconcileDone }()
@@ -175,6 +179,33 @@ func (s *Service) Run(ctx context.Context) {
 		}
 	}
 }
+
+// Keep storage maintenance off the model and publication paths. Yield the
+// shared connection between batches, then periodically revisit any inputs
+// that were still being produced, publishing or unavailable on the last pass.
+func (s *Service) packSnapshots(ctx context.Context) {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	var after int64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			next, err := store.PackNextNotificationSnapshot(ctx, s.DB, after)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
+				slog.Warn("packing notification snapshot", "row", next, "error", err)
+			}
+			after = next
+			if err != nil {
+				timer.Reset(time.Minute)
+			} else {
+				timer.Reset(25 * time.Millisecond)
+			}
+		}
+	}
+}
+
 func (s *Service) Tick(ctx context.Context) error {
 	s.workMu.Lock()
 	defer s.workMu.Unlock()

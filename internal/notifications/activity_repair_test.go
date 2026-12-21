@@ -10,7 +10,10 @@ func oldIncompleteDecision(t *testing.T, f *activityGitHubFixture) (string, int6
 	t.Helper()
 	id := seed(t, f.s, f.source, f.event)
 	batch := "old-incomplete"
-	snapshot := mustJSON(map[string]any{"subjects": []any{map[string]any{"source": map[string]any{"url": f.event.URL, "evidence_complete": false}}}})
+	snapshot := mustJSON(map[string]any{
+		"subjects": []any{map[string]any{"source": map[string]any{"url": f.event.URL, "evidence_complete": false}}},
+		"tasks":    []AgentTask{{ID: 1, Description: "historical input"}},
+	})
 	if _, err := f.s.DB.Exec(`INSERT INTO notification_batches(id,status,created_at,updated_at,processor_snapshot) VALUES(?,'completed',?,?,?)`, batch, time.Now().UnixMilli(), time.Now().UnixMilli(), snapshot); err != nil {
 		t.Fatal(err)
 	}
@@ -25,6 +28,7 @@ func oldIncompleteDecision(t *testing.T, f *activityGitHubFixture) (string, int6
 func TestRepairPreviewDoesNotChangeHistoryAndRequeuesSelectedOnly(t *testing.T) {
 	f := newActivityFixture(t)
 	_, id := oldIncompleteDecision(t, f)
+	packAndCheckInputs(t, f.s)
 	items, err := f.s.NotificationRepairPreview(context.Background())
 	if err != nil || len(items) != 1 {
 		t.Fatal(items, err)
@@ -146,6 +150,7 @@ func TestBootstrapDoesNotHideKnownIncompleteHistoricalWindow(t *testing.T) {
 	f := newActivityFixture(t)
 	f.event.Version = f.now.Add(-4 * time.Hour).Format(time.RFC3339)
 	oldIncompleteDecision(t, f)
+	packAndCheckInputs(t, f.s)
 	f.addReview()
 	f.reviews[0]["submitted_at"] = f.event.Version
 	f.event.Version = f.now.Format(time.RFC3339)

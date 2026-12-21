@@ -168,7 +168,7 @@ func (s *Service) processSnapshot(ctx context.Context, id string, events []RawNo
 		// Avoid sending a thread to the model if it was muted while we
 		// fetched evidence. Publication also verifies the original revisions.
 		result, e := tx.ExecContext(c, `UPDATE notification_batches SET processor_snapshot=?
-			WHERE id=? AND NOT EXISTS (`+mutedBatchEvents+`)`, snapshotJSON, id, id)
+			WHERE id=? AND status='running' AND NOT EXISTS (`+mutedBatchEvents+`)`, snapshotJSON, id, id)
 		return requireBatchRow(result, e)
 	}); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -188,7 +188,8 @@ func (s *Service) processSnapshot(ctx context.Context, id string, events []RawNo
 		activityMetrics[key] -= value
 	}
 	if recordErr := s.journalWrite(recordCtx, "batch_result", func(c context.Context, tx *sql.Tx) error {
-		result, e := tx.ExecContext(c, `UPDATE notification_batches SET processor_snapshot=?,processor_result=?,processor_trace=?,activity_metrics=? WHERE id=?`, snapshotJSON, resultJSON, traceJSON, mustJSON(activityMetrics), id)
+		result, e := tx.ExecContext(c, `UPDATE notification_batches SET processor_snapshot=?,processor_result=?,processor_trace=?,activity_metrics=?
+			WHERE id=? AND status='running'`, snapshotJSON, resultJSON, traceJSON, mustJSON(activityMetrics), id)
 		return requireBatchRow(result, e)
 	}); recordErr != nil {
 		if err != nil {

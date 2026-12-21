@@ -13,9 +13,13 @@ var migrationsFS embed.FS
 // Migrate applies all pending embedded migrations to db.
 // Idempotent: goose's version table makes Up a no-op when current.
 func Migrate(db *sql.DB) error {
-	goose.SetBaseFS(migrationsFS)
-	if err := goose.SetDialect("sqlite3"); err != nil { // dialect string is "sqlite3"
-		return err // even though driver name is "sqlite"
+	if err := configureMigrations(); err != nil {
+		return err
 	}
 	return goose.Up(db, "migrations")
+}
+
+func configureMigrations() error {
+	goose.SetBaseFS(migrationsFS)
+	return goose.SetDialect("sqlite3") // dialect is "sqlite3", driver is "sqlite"
 }

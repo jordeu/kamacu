@@ -50,6 +50,7 @@ func main() {
 	subcommands.Register(serve, "")
 	subcommands.Register(mcpCmd{}, "")
 	subcommands.Register(integrationCmd{}, "")
+	subcommands.Register(&expandSnapshotsCmd{}, "")
 
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()

@@ -625,6 +625,7 @@ func TestExplicitReprocessingIncludesHandledVersionsWithoutChangingTheirReceipt(
 	if first.Status != "completed" {
 		t.Fatal(first)
 	}
+	packAndCheckInputs(t, f.s)
 	var id int64
 	f.s.DB.QueryRow(`SELECT id FROM notification_events LIMIT 1`).Scan(&id)
 	if err := f.s.SetRawStatus(context.Background(), id, "pending"); err != nil {
@@ -634,8 +635,7 @@ func TestExplicitReprocessingIncludesHandledVersionsWithoutChangingTheirReceipt(
 	if second.Status != "completed" {
 		t.Fatal(second)
 	}
-	var raw string
-	f.s.DB.QueryRow(`SELECT processor_snapshot FROM notification_batches WHERE id=?`, second.ID).Scan(&raw)
+	raw := packAndCheckInputs(t, f.s)[second.ID]
 	var snap AgentSnapshot
 	json.Unmarshal([]byte(raw), &snap)
 	if !snap.Subjects[0].Event.ActivityDelta.Replay || len(snap.Subjects[0].Event.ActivityDelta.Activities) != 2 {
