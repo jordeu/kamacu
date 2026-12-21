@@ -214,6 +214,62 @@ func TestRawNotificationRoutesAndManualProcessingRequest(t *testing.T) {
 	}
 }
 
+func TestNotificationBatchDetailsExpandOnlyRequestedInput(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "snapshots.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := store.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	const parent = `{"tasks":[{"id":42,"description":"original"}],"subjects":[]}`
+	const chunk = `{"tasks":[{"id":42,"description":"original"},{"id":7}]}`
+	if _, err := db.Exec(`INSERT INTO notification_batches(id,parent_batch_id,status,created_at,updated_at,processor_snapshot)
+		VALUES('p',NULL,'failed',1,1,?),('c','p','completed',1,1,?)`, parent, chunk); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	NotificationRoutes(mux, notifications.New(db, nil, nil, nil))
+	check := func(path string, code int, input string, chunks int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/notifications/batches/"+path, nil))
+		if w.Code != code {
+			t.Fatalf("%s: got %d, want %d: %s", path, w.Code, code, w.Body)
+		}
+		if code == 200 {
+			var body struct {
+				Snapshot json.RawMessage
+				Chunks   []notifications.Processing
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || string(body.Snapshot) != input || len(body.Chunks) != chunks {
+				t.Fatalf("%s: unexpected batch details: %s, %v", path, w.Body, err)
+			}
+		}
+	}
+	check("p?input=1", 200, parent, 1)
+	cursor, err := store.PackNextNotificationSnapshot(t.Context(), db, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("p", 200, "{}", 1)
+	check("p?input=1", 200, parent, 1)
+	check("c?input=1", 200, chunk, 0)
+	if _, err := store.PackNextNotificationSnapshot(t.Context(), db, cursor); err != nil {
+		t.Fatal(err)
+	}
+	check("c?input=1", 200, chunk, 0)
+	if _, err := db.Exec(`UPDATE notification_snapshots SET checksum=zeroblob(32) WHERE batch_id='p'`); err != nil {
+		t.Fatal(err)
+	}
+	check("p", 200, "{}", 1)
+	check("p?input=0", 200, "{}", 1)
+	check("p?input=1", 500, "", 0)
+	check("c?input=1", 200, chunk, 0)
+	check("missing?input=1", 404, "", 0)
+}
+
 func TestNotificationRepairRoutesPreviewAndStaleSelection(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "repair.db"))
 	if err != nil {

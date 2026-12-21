@@ -2,11 +2,15 @@ package api
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
-	"kamacu/internal/notifications"
 	"net/http"
+
+	"kamacu/internal/notifications"
+	"kamacu/internal/store"
 )
 
 func notificationRuleRoutes(mux *http.ServeMux, s *notifications.Service) {
@@ -120,24 +124,48 @@ func notificationRuleRoutes(mux *http.ServeMux, s *notifications.Service) {
 		writeJSON(w, 200, out)
 	})
 	mux.HandleFunc("GET /api/notifications/batches/{id}", func(w http.ResponseWriter, r *http.Request) {
-		var snapshot, result, config, trace, status, activityMetrics, chunks string
-		input := `'{}'`
-		if r.URL.Query().Get("input") == "1" {
-			input = "processor_snapshot"
+		details, err := notificationBatchDetails(r.Context(), s.DB, r.PathValue("id"), r.URL.Query().Get("input") == "1")
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, 404, "batch not found")
+			return
 		}
-		err := s.DB.QueryRowContext(r.Context(), `SELECT `+input+`,processor_result,processor_config,processor_trace,status,activity_metrics,
+		if err != nil {
+			writeError(w, 500, "could not read notification batch")
+			return
+		}
+		writeJSON(w, 200, details)
+	})
+}
+
+func notificationBatchDetails(ctx context.Context, db *sql.DB, id string, input bool) (map[string]any, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var result, config, trace, status, activityMetrics, chunks string
+	err = tx.QueryRowContext(ctx, `SELECT processor_result,processor_config,processor_trace,status,activity_metrics,
 			(SELECT json_group_array(json_object(
 				'id',chunk.id,'status',chunk.status,'error',chunk.error,'action_count',chunk.action_count,
 				'notification_count',(SELECT count(*) FROM notification_batch_events e WHERE e.batch_id=chunk.id)
 			) ORDER BY chunk.rowid) FROM notification_batches chunk WHERE chunk.parent_batch_id=notification_batches.id)
-			FROM notification_batches WHERE id=?`, r.PathValue("id")).Scan(&snapshot, &result, &config, &trace, &status, &activityMetrics, &chunks)
+			FROM notification_batches WHERE id=?`, id).Scan(&result, &config, &trace, &status, &activityMetrics, &chunks)
+	if err != nil {
+		return nil, err
+	}
+	snapshot := []byte("{}")
+	if input {
+		snapshot, err = store.NotificationBatchSnapshot(ctx, tx, id)
 		if err != nil {
-			writeError(w, 404, "batch not found")
-			return
+			return nil, err
 		}
-		writeJSON(w, 200, map[string]any{"status": status, "snapshot": json.RawMessage(snapshot), "result": json.RawMessage(result), "config": json.RawMessage(config), "reads": json.RawMessage(trace), "activity_metrics": json.RawMessage(activityMetrics), "chunks": json.RawMessage(chunks)})
-	})
+		if !json.Valid(snapshot) {
+			return nil, errors.New("invalid notification batch input")
+		}
+	}
+	return map[string]any{"status": status, "snapshot": json.RawMessage(snapshot), "result": json.RawMessage(result), "config": json.RawMessage(config), "reads": json.RawMessage(trace), "activity_metrics": json.RawMessage(activityMetrics), "chunks": json.RawMessage(chunks)}, nil
 }
+
 func ruleDecode(w http.ResponseWriter, r *http.Request, target any) bool {
 	// Up to 100 rules of 8000 bytes each, allowing JSON escape expansion.
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 6<<20))

@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -38,6 +39,7 @@ import (
 // Kamacu data, remote services, provider CLIs or Git remotes are used.
 type testApp struct {
 	client *mcp.ClientSession
+	db     *sql.DB
 	box    *inbox.Service
 	mgr    *session.Manager
 }
@@ -121,7 +123,7 @@ func newTestApp(t *testing.T) *testApp {
 	httpServer := httptest.NewServer(mux)
 	t.Cleanup(httpServer.Close)
 	b := &bridge{base: httpServer.URL, client: httpServer.Client(), token: "test-instance-secret", taskID: -1}
-	return &testApp{client: connectTools(t, newServer("test", b), nil), box: box, mgr: mgr}
+	return &testApp{client: connectTools(t, newServer("test", b), nil), db: db, box: box, mgr: mgr}
 }
 
 func (app *testApp) call(t *testing.T, name string, args fields) fields {
@@ -598,6 +600,28 @@ esac
 		t.Fatal(a)
 	}
 	app.call(t, "delete_agent", id)
+}
+
+func TestMCPNotificationBatchInput(t *testing.T) {
+	app := newTestApp(t)
+	if _, err := app.db.Exec(`INSERT INTO notification_batches(id,status,created_at,updated_at,processor_snapshot)
+		VALUES('saved','completed',1,1,'{"tasks":[{"description":"original"}]}')`); err != nil {
+		t.Fatal(err)
+	}
+	args := fields{"batch_id": "saved", "input": true}
+	before := app.call(t, "get_notification_batch", args)
+	if _, err := store.PackNextNotificationSnapshot(t.Context(), app.db, 0); err != nil {
+		t.Fatal(err)
+	}
+	brief := app.call(t, "get_notification_batch", fields{"batch_id": "saved"})
+	if !reflect.DeepEqual(brief["snapshot"], fields{}) {
+		t.Fatal("input included without request")
+	}
+	after := app.call(t, "get_notification_batch", args)
+	want := fields{"tasks": []any{fields{"description": "original"}}}
+	if !reflect.DeepEqual(after["snapshot"], want) || !reflect.DeepEqual(before, after) {
+		t.Fatal("MCP batch input changed", before, after)
+	}
 }
 
 func TestMCPNotificationAdministration(t *testing.T) {

@@ -339,6 +339,34 @@ the final response. Large source bodies appear once in the prompt. The batch
 trace retains the refreshed evidence, original reads and previous proposal,
 including when the final revision fails.
 
+### Saved notification inputs and downgrades
+
+Kamacu keeps a batch's original task descriptions and recent work even after
+the tasks change or disappear. Use `get_notification_batch` with `input: true`
+or `GET /api/notifications/batches/{id}?input=1` to read that input. Each
+chunk has its own batch ID. Ordinary detail requests omit the input.
+
+After a request and its chunks finish and all Inbox cards have published,
+a background worker shares identical task objects across completed and failed
+batches. It verifies the reconstructed bytes before committing each batch.
+Interrupted work resumes on restart. Unrecognized inputs stay in their
+original form. SQLite can reuse the freed pages, so the file may stay the
+same size until a separate rebuild.
+
+Before switching to a binary that predates migration 77, stop the server
+and back up the database. Allow space for the expanded JSON and SQLite
+write-ahead log. With the **new** binary, run this against the offline file.
+
+```sh
+kamacu expand-notification-snapshots --db /path/to/offline/kamacu.db
+```
+
+The command requires migration 77 to be the latest applied migration. It
+checks the length and checksum of each packed input and restores all the
+original JSON in one transaction. If it fails, keep using the newer binary
+until the rollback succeeds. Starting the newer server again reapplies the
+migration and resumes packing.
+
 ### Saved option actions
 
 Each actionable notification option carries its own versioned sequence of typed

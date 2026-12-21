@@ -59,6 +59,7 @@ func TestBatchRecordingRetriesCompletedModelResponseWithoutRegeneration(t *testi
 	if !strings.Contains(result, `"action":"finish"`) {
 		t.Fatal("completed result not retained", result)
 	}
+	packAndCheckInputs(t, s)
 }
 
 func TestBatchRecordingFailureIdentifiesStoragePhaseAndKeepsNotifications(t *testing.T) {

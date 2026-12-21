@@ -127,6 +127,9 @@ func TestOversizedNotificationRunProcessesIndependentChunks(t *testing.T) {
 			if s.Providers["github"].(*fakeProvider).enrichCalls != 3 {
 				t.Fatal("splitting refetched frozen GitHub evidence")
 			}
+			if inputs := packAndCheckInputs(t, s); len(inputs) < 2 {
+				t.Fatal("expected independently stored chunk inputs")
+			}
 			// Simulate a restart after child publication but before the full
 			// run summary was written.
 			if _, err := s.DB.Exec(`UPDATE notification_batches SET status='running',error='',action_count=0 WHERE id=?`, request.ID); err != nil {
