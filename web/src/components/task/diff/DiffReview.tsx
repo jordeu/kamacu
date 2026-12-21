@@ -536,6 +536,16 @@ export default function DiffReview({
           aria-label="File changes"
           tabIndex={0}
           className={`diff-scroll ${wrap || split || width < 620 ? "wrap" : ""}`}
+          onFocus={({ target, currentTarget }) => {
+            // Native focus scrolling can stop behind a sticky header. Its
+            // height varies with the file path and how the actions wrap.
+            if (!target.matches(".diff-gutter button:focus-visible")) return;
+            const header = target.closest(".diff-section")?.querySelector(".diff-file-head");
+            if (!header) return;
+            const overlap =
+              header.getBoundingClientRect().bottom - target.getBoundingClientRect().top;
+            if (overlap > 0) currentTarget.scrollTop -= Math.ceil(overlap);
+          }}
         >
           {!files.length && (
             <div className="flex h-full flex-col items-center justify-center gap-3 p-4 text-center text-sm text-muted-foreground">
