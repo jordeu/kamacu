@@ -13,6 +13,8 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.Spinner
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -53,6 +55,7 @@ class CompanionTest {
     private val automatic = AtomicInteger()
     private val inboxReady = AtomicInteger()
     private val peer = AtomicReference<WebSocket>()
+    private val reply = AtomicReference(ByteArray(FRAME_BYTES) { if (it % 48 >= 24) 2 else 0 }.toByteString())
     private val ticker = Executors.newSingleThreadScheduledExecutor()
     private var backend: MockWebServer? = null
     private var activity: ActivityScenario<MainActivity>? = null
@@ -69,7 +72,7 @@ class CompanionTest {
         }
     }
 
-    private fun start(button: ButtonMapping): ActivityScenario<MainActivity> {
+    private fun start(button: ButtonMapping, autoMute: AutoMuteSettings = AutoMuteSettings()): ActivityScenario<MainActivity> {
         val automation = instrumentation.uiAutomation
         automation.grantRuntimePermission(context.packageName, Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -79,10 +82,9 @@ class CompanionTest {
         backend = server
         server.dispatcher = testAssistant()
         server.start(InetAddress.getByName("127.0.0.1"), 0)
-        val reply = ByteArray(FRAME_BYTES) { if (it % 48 >= 24) 2 else 0 }.toByteString()
-        ticker.scheduleAtFixedRate({ peer.get()?.send(reply) }, 0, 20, TimeUnit.MILLISECONDS)
+        ticker.scheduleAtFixedRate({ peer.get()?.send(reply.get()) }, 0, 20, TimeUnit.MILLISECONDS)
         settings.inboxAlerts = false
-        settings.save("http://127.0.0.1:${server.port}", "", true, button)
+        settings.save("http://127.0.0.1:${server.port}", "", true, button, autoMute = autoMute)
         val screen = ActivityScenario.launch(MainActivity::class.java)
         activity = screen
         screen.onActivity { it.findViewById<View>(R.id.connect).performClick() }
@@ -362,6 +364,93 @@ class CompanionTest {
         checkMuted()
         assertEquals(second, AudioService.calls.value!!.id)
         action(R.string.unmute).actionIntent.send()
+        checkLive()
+    }
+
+    @Test fun autoMuteSettingDefaultsValidatesAndRemembersTheTimeoutWhenDisabled() {
+        settings.save("http://127.0.0.1:7333", "", true, ButtonMapping.NEXT, alerts = false)
+        context.getSharedPreferences("companion", Context.MODE_PRIVATE).edit()
+            .remove("auto_mute").remove("auto_mute_seconds").apply()
+        val version = settings.serverVersion
+        val screen = ActivityScenario.launch(MainActivity::class.java)
+        activity = screen
+        screen.onActivity {
+            it.findViewById<View>(R.id.settings).performClick()
+            val enabled = it.findViewById<CheckBox>(R.id.autoMute)
+            val seconds = it.findViewById<EditText>(R.id.autoMuteSeconds)
+            assertFalse(enabled.isChecked)
+            assertFalse(seconds.isShown)
+            enabled.performClick()
+            assertTrue(seconds.isShown)
+            assertEquals(20, seconds.text.toString().toInt())
+            for (invalid in listOf("", "0", "3601")) {
+                seconds.setText(invalid)
+                it.findViewById<View>(R.id.save).performClick()
+                assertNotNull(seconds.error)
+                assertEquals(AutoMuteSettings(), settings.autoMute)
+            }
+            seconds.setText("37")
+            it.findViewById<View>(R.id.save).performClick()
+            assertEquals(AutoMuteSettings(true, 37), Settings(it).autoMute)
+        }
+        screen.recreate()
+        screen.onActivity {
+            it.findViewById<View>(R.id.settings).performClick()
+            val enabled = it.findViewById<CheckBox>(R.id.autoMute)
+            assertTrue(enabled.isChecked)
+            assertEquals(37, it.findViewById<EditText>(R.id.autoMuteSeconds).text.toString().toInt())
+            enabled.performClick()
+            it.findViewById<View>(R.id.save).performClick()
+            assertEquals(AutoMuteSettings(false, 37), Settings(it).autoMute)
+            assertEquals(version, settings.serverVersion)
+            assertEquals(ButtonMapping.NEXT, settings.button)
+        }
+    }
+
+    @Test fun autoMuteReleasesRecorderInBackgroundAndHeadsetResumesTheCall() {
+        val screen = start(ButtonMapping.PLAY_PAUSE, AutoMuteSettings(enabled = true))
+        val original = AudioService.calls.value!!.id
+        screen.moveToState(Lifecycle.State.CREATED)
+        val lock = InstrumentationRegistry.getArguments().getString("screenOff") == "true"
+        try {
+            if (lock) {
+                shell("input keyevent SLEEP")
+                await("screen off and keyguard") {
+                    !context.getSystemService(PowerManager::class.java).isInteractive &&
+                        context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+                }
+            }
+            val start = SystemClock.elapsedRealtime()
+            reply.set(ByteArray(FRAME_BYTES).toByteString()) // Both routes stay open.
+            await("auto-mute after silence", 23_000) { AudioService.calls.value?.sharing?.muted == true }
+            assertTrue(SystemClock.elapsedRealtime() - start >= 19_500)
+            checkMuted()
+            mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            checkLive()
+            assertEquals(original, AudioService.calls.value!!.id)
+            assertEquals(0, restarts.get())
+            action(R.string.disconnect).actionIntent.send()
+            await("disconnect") { AudioService.calls.value?.sharing == null }
+        } finally {
+            if (lock) {
+                shell("input keyevent WAKEUP")
+                shell("wm dismiss-keyguard")
+            }
+        }
+    }
+
+    @Test fun shortTimeoutWaitsForPlaybackAndHasNoEffectWhenDisabled() {
+        val screen = start(ButtonMapping.OFF, AutoMuteSettings(enabled = true, seconds = 2))
+        Thread.sleep(2_500)
+        checkLive() // The server is still sending audible frames.
+        reply.set(ByteArray(FRAME_BYTES).toByteString())
+        checkMuted()
+        action(R.string.disconnect).actionIntent.send()
+        await("disconnect") { AudioService.calls.value?.sharing == null }
+        settings.save(settings.address, "", false, settings.button, autoMute = AutoMuteSettings(false, 2))
+        screen.onActivity { it.findViewById<View>(R.id.connect).performClick() }
+        checkLive()
+        Thread.sleep(2_500)
         checkLive()
     }
 

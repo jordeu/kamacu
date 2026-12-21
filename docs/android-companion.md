@@ -66,6 +66,14 @@ The household build is minified and non-debuggable. It uses the build machine's 
 
 The headset button defaults to **Play/pause**. Disconnect before changing settings. **Connect** waits for audio, then starts the configured assistant if stopped. A running assistant is reused without resending the startup command. If the assistant ends, the phone disconnects. A network failure, audio interruption or server restart can end sharing. Reconnect explicitly. The app never starts the microphone at boot.
 
+### Auto-mute after silence
+
+Auto-mute is off by default. While disconnected, open **Settings**, check **Auto-mute after silence**, and choose **Save settings**. The timeout starts at **20 seconds**. Change **Silence (seconds)** to any whole number from 1 to 3600. Turning auto-mute off keeps your chosen timeout.
+
+Once the mic is open, your speech or incoming assistant audio starts the countdown over. The phone waits while the assistant is working on a reply. A short double beep in your earphones or phone speaker means the mic has muted. You can still hear replies. Use your headset button, the notification or the mic on screen to unmute and start a fresh countdown. This also works with the screen locked.
+
+Auto-mute uses the same mute state as the manual controls. If a voice call ends while muted, automatic recovery waits until you unmute. If the voice streams disappear first, the countdown starts over when the mic reopens.
+
 ### Recover a voice call
 
 When a provider ends voice after silence, the assistant can still be running. Once the phone has seen that assistant listening, it watches for both of its audio streams to disappear for ten seconds. It then asks Kamacu to reopen voice, even with the screen locked. Silence on an open stream, other agents and ongoing playback do not trigger recovery. Automatic recovery waits while the mic is muted or sharing is paused. Choose **Disconnect** to stop recovery.
@@ -118,6 +126,8 @@ If a message changes, review the new version and select the option again. If del
 
 5. [Voice recovery](../companion/app/src/main/java/net/jordeu/kamacu/companion/VoiceRecovery.kt) uses `POST /api/assistant/voice/restart` with `connection`, `session_id` and `force`. The [host](../internal/api/assistant_voice.go) verifies the audio owner, selected conversation and current terminal before writing. A fresh microphone stream confirms recovery. The phone retries a refused automatic request at most twice, ten seconds apart, only when the host confirms it wrote nothing. An uncertain or submitted command is never repeated for the same loss.
 
+**Auto-mute.** When enabled, the foreground service checks [speech and silence](../companion/app/src/main/java/net/jordeu/kamacu/companion/AutoMute.kt) on the existing audio frames. It looks for a repeating voice waveform above the ambient level on the mic and checks incoming samples before mixing local cues. Open but silent routes keep counting down. At the deadline the phone checks the assistant session and defers muting while `agentStatus` is `working`. New audio during that check cancels the mute. As with other speech detectors, nearby voices can reset the timer.
+
 **Inbox.** [InboxAlerts](../companion/app/src/main/java/net/jordeu/kamacu/companion/InboxAlerts.kt) shares one cancellable long poll between visible activities and the audio service. It uses a separate Android notification channel and no cloud push provider, scheduled work or additional service. [InboxApi](../companion/app/src/main/java/net/jordeu/kamacu/companion/InboxApi.kt) uses the same server, TLS policy, origin and proxy credentials as audio.
 
 - `GET /api/inbox/pending/changes?snapshot=1&since=0&duration_seconds=0` returns the complete, ordered set of visible pending items. The watcher takes a quiet baseline, then requests snapshots with the returned cursor and a 30-second wait. It compares IDs so edits, reordering and unchanged timeouts stay quiet. A returned message can alert again. Temporary failures keep the last successful set and retry with backoff.
@@ -145,5 +155,7 @@ From the repository root, `go test ./internal/api -run TestHeadlessAssistantProm
 For a manual Inbox check, leave one pending item before opening the app. Check that the count appears quietly. Create a new message with the app visible, then tap the alert, skip one message and return to it. Disconnect and leave the app, then check that messages arriving while away appear quietly on return.
 
 On a physical phone, connect earphones, start a call and lock the screen. Send a new Inbox message during a spoken reply. Check for one vibration and one chime in the earphones within about a second, with speech still clear. Wait at least three seconds, then send several messages in quick succession and check that they share a single alert. After another three seconds, edit or reorder the pending messages and check that neither cue repeats. Send a new message during a quiet stretch with the mic muted and check for both cues again.
+
+For auto-mute, enable the 20-second timeout, connect, lock the phone and ask for a reply longer than the timeout. Check that the double beep sounds once about 20 seconds after the last speech, even with steady background noise. Confirm the lock-screen notification says **Microphone muted**. Unmute with the headset and speak just before the deadline to verify the countdown resets. Repeat with a shorter timeout, then with auto-mute off and verify the mic stays open.
 
 For a physical audio check, connect a real headset, ask for a long spoken reply, mute during the reply and lock the phone. Verify that playback continues, the assistant cannot hear new speech until unmute, and a single button press restores input. Repeat with the notification and phone controls. Finally disconnect and confirm that a headset press cannot reopen the mic.

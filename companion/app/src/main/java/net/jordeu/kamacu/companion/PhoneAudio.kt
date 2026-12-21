@@ -42,6 +42,9 @@ class PhoneAudio(
     private var focused = false
     private var selected: Int? = null
 
+    private val autoMute = Settings(context).autoMute
+    private val muteCue = if (autoMute.enabled) MuteCue() else null
+
     fun start() {
         check(manager.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
         focused = true
@@ -107,6 +110,7 @@ class PhoneAudio(
         val shorts = bytes.asShortBuffer()
         while (!closed) {
             val capture = frames.awaitCapture() ?: return
+            capture.silence = muteCue?.let { autoMute.timer(it::start) }
             if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 throw SecurityException()
             }
@@ -125,6 +129,7 @@ class PhoneAudio(
                     check(count > 0)
                     filled += count
                     if (filled == samples.size) {
+                        capture.observe(samples)
                         shorts.rewind()
                         shorts.put(samples)
                         capture.submit(bytes.array())
@@ -156,7 +161,8 @@ class PhoneAudio(
             // muted. Android uses local playback to choose a media key target.
             val silence = ByteArray(FRAME_BYTES)
             while (!closed) {
-                val data = frames.nextPlayback() ?: silence
+                val reply = frames.nextPlayback()
+                val data = muteCue?.mixInto(reply) ?: reply ?: silence
                 var offset = 0
                 while (!closed && offset < data.size) {
                     val n = track.write(data, offset, data.size - offset, AudioTrack.WRITE_BLOCKING)
