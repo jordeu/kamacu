@@ -17,7 +17,7 @@ func registerSessionImportTools(s *mcp.Server, b *bridge) {
 			}
 			return nil
 		}))
-	engine := enum("claude", "codex", "opencode", "pi")
+	engine := enum("claude", "codex", "opencode", "pi", "antigravity")
 	session := fields{"engine": engine, "session_id": nonempty("Native conversation ID from list_recent_sessions."),
 		"expected_cwd": str("Reviewed checkout directory."), "expected_branch": str("Reviewed branch, empty for detached HEAD.")}
 	workspaceID := integer(1, "Workspace for new projects. Omit with workspace_name or task_id.")

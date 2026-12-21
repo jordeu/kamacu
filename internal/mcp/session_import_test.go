@@ -62,6 +62,10 @@ func TestSessionImportTools(t *testing.T) {
 	if got := call("list_recent_sessions", map[string]any{"limit": 20, "offset": 60}); got != `{"projects":[],"next_offset":80}` {
 		t.Fatal(got)
 	}
+	call("import_session", map[string]any{"engine": "antigravity", "session_id": "08a33093-9b73-4738-8ee3-33086cf2d851"})
+	if item := (<-requests)["sessions"].([]any)[0].(map[string]any); item["engine"] != "antigravity" {
+		t.Fatal(item)
+	}
 	for _, k := range []string{"task_id", "workspace_id"} {
 		got := call("import_session", map[string]any{"engine": "opencode", "session_id": "ses_abc", k: 42})
 		if got != `{"tasks":[{"task_id":42}]}` {

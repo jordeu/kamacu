@@ -312,7 +312,7 @@ func (h *taskHandlers) adoptSession(ctx context.Context, tx *sql.Tx, p *proposed
 		var eligible bool
 		err := tx.QueryRowContext(ctx, `SELECT COALESCE(worktree_path,''),project_id=? AND source='manual'
 			AND COALESCE(claude_session_id,'')='' AND COALESCE(codex_session_id,'')=''
-			AND COALESCE(opencode_session_id,'')='' AND COALESCE(pi_session_id,'')=''
+			AND COALESCE(opencode_session_id,'')='' AND COALESCE(pi_session_id,'')='' AND COALESCE(antigravity_session_id,'')=''
 			AND NOT EXISTS(SELECT 1 FROM tmux_sessions WHERE task_id=tasks.id)
 			FROM tasks WHERE id=?`, p.ProjectID, *taskID).Scan(&t.PreviousWorktree, &eligible)
 		if err != nil {
@@ -334,9 +334,10 @@ func (h *taskHandlers) adoptSession(ctx context.Context, tx *sql.Tx, p *proposed
 		claude_session_id=CASE WHEN ?='claude' THEN ? END,
 		codex_session_id=CASE WHEN ?='codex' THEN ? END,
 		opencode_session_id=CASE WHEN ?='opencode' THEN ? END,
+		antigravity_session_id=CASE WHEN ?='antigravity' THEN ? END,
 		pi_session_id=CASE WHEN ?='pi' THEN ? END,pi_import_file=NULLIF(?,''),
 		updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?`,
 		item.checkout.Root, item.CWD, item.Branch, agentID, agentID,
-		item.Engine, item.ID, item.Engine, item.ID, item.Engine, item.ID, item.Engine, item.ID, item.PiFile, t.TaskID)
+		item.Engine, item.ID, item.Engine, item.ID, item.Engine, item.ID, item.Engine, item.ID, item.Engine, item.ID, item.PiFile, t.TaskID)
 	return t, err
 }

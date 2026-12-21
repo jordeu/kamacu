@@ -78,10 +78,10 @@ do not expand `~` or `$HOME` — always write the fully resolved absolute path.*
 
 ## 3. Enable the agent integration
 
-For Claude Code, Codex, OpenCode, or Pi, use the bundled installer:
+For Claude Code, Codex, OpenCode, Pi or Google Antigravity, use the bundled installer.
 
 ```sh
-<KAMACU_BIN> integration enable claude   # or: codex / opencode / pi
+<KAMACU_BIN> integration enable claude   # or codex / opencode / pi / antigravity
 <KAMACU_BIN> integration status
 ```
 
@@ -140,6 +140,18 @@ Verify and clean up with:
 ```sh
 claude mcp list                 # expect: kamacu: <KAMACU_BIN> mcp serve - ✔ Connected
 claude mcp remove kamacu -s user
+```
+
+### Google Antigravity
+
+For a manual [Antigravity MCP registration](https://antigravity.google/docs/mcp/?tab=cli), merge this entry into `~/.gemini/config/mcp_config.json` using the absolute path to Kamacu. Check `/mcp` in a new `agy` session.
+
+```json
+{
+  "mcpServers": {
+    "kamacu": { "command": "<KAMACU_BIN>", "args": ["mcp", "serve"] }
+  }
+}
 ```
 
 ### OpenCode

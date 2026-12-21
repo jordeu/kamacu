@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -105,6 +106,9 @@ func (m *Manager) readRegistration(ctx context.Context, engine string) (*registr
 	if engine == "pi" {
 		r.path = filepath.Join(m.piHome, "mcp.json")
 	}
+	if engine == "antigravity" {
+		r.path = filepath.Join(m.home, ".gemini", "config", "mcp_config.json")
+	}
 	if engine == "opencode" {
 		r.key = "mcp"
 		r.path = filepath.Join(m.configHome, "opencode", "opencode.json")
@@ -121,7 +125,10 @@ func (m *Manager) readRegistration(ctx context.Context, engine string) (*registr
 		return nil, err
 	}
 	r.data = data
-	if len(data) == 0 {
+	// agy initializes mcp_config.json as an empty file on first use.
+	if engine == "antigravity" && len(bytes.TrimSpace(data)) == 0 {
+		data = []byte("{}\n")
+	} else if len(data) == 0 {
 		if err == nil {
 			return nil, fmt.Errorf("empty configuration file: %s", r.path)
 		}
@@ -148,7 +155,7 @@ func (m *Manager) readRegistration(ctx context.Context, engine string) (*registr
 }
 
 func (r *registration) readFile() ([]byte, error) {
-	if r.engine != "pi" {
+	if r.engine != "pi" && r.engine != "antigravity" {
 		return os.ReadFile(r.path)
 	}
 	data, err := optionalFile(r.path)
@@ -175,6 +182,7 @@ func (m *Manager) compatible(r *registration) bool {
 		Args      []string        `json:"args"`
 		Type      string          `json:"type"`
 		Enabled   *bool           `json:"enabled"`
+		Disabled  bool            `json:"disabled"`
 		Env       json.RawMessage `json:"env"`
 		Transport struct {
 			Type    string   `json:"type"`
@@ -182,7 +190,7 @@ func (m *Manager) compatible(r *registration) bool {
 			Args    []string `json:"args"`
 		} `json:"transport"`
 	}
-	if json.Unmarshal(r.entry, &e) != nil || (e.Enabled != nil && !*e.Enabled) {
+	if json.Unmarshal(r.entry, &e) != nil || (e.Enabled != nil && !*e.Enabled) || (r.engine == "antigravity" && e.Disabled) {
 		return false
 	}
 	var command string
@@ -210,6 +218,19 @@ func (m *Manager) compatible(r *registration) bool {
 		}
 		if json.Unmarshal(e.Command, &command) != nil {
 			return false
+		}
+	}
+	if r.engine == "antigravity" && len(e.Env) != 0 {
+		var env map[string]string
+		if json.Unmarshal(e.Env, &env) != nil {
+			return false
+		}
+		for key := range env {
+			if strings.HasPrefix(key, "KAMACU_") {
+				// agy inherits the current task's identity from the parent.
+				// An explicit override could point at an unrelated instance.
+				return false
+			}
 		}
 	}
 	if r.engine == "pi" {
@@ -271,6 +292,10 @@ func (m *Manager) writeRegistration(ctx context.Context, r *registration, remove
 			patches = append(patches, map[string]any{"op": "add", "path": "/" + r.key, "value": map[string]any{}})
 		}
 		var entry any = map[string]any{"command": m.binary, "args": []string{"mcp", "serve"}, "type": "stdio"}
+		if r.engine == "antigravity" {
+			// Standalone agy passes its environment through to stdio servers.
+			entry = map[string]any{"command": m.binary, "args": []string{"mcp", "serve"}}
+		}
 		if r.engine == "pi" {
 			entry = map[string]any{"command": m.binary, "args": []string{"mcp", "serve"}, "env": piMCPEnvironment()}
 		}

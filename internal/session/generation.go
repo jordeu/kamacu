@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"kamacu/internal/antigravity"
 	"kamacu/internal/pi"
 )
 
@@ -20,6 +21,9 @@ var claudeGeneration = regexp.MustCompile(`^([✻✽✶✳✢·]) ([\p{L}]+)… 
 // lines may be quoted examples or command output and must remain meaningful.
 func GenerationLine(screen, engine string) int {
 	lines := strings.Split(screen, "\n")
+	if engine == "antigravity" {
+		return antigravity.WorkingLine(lines)
+	}
 	if engine == "pi" {
 		return pi.WorkingLine(lines)
 	}
@@ -50,6 +54,8 @@ func NormalizedScreen(screen, engine string) string {
 	lines := strings.Split(screen, "\n")
 	line := lines[index]
 	switch engine {
+	case "antigravity":
+		lines[index] = "<spinner> Working"
 	case "pi":
 		lines[index] = "── <spinner> Working ──"
 		if timer := pi.ElapsedLine(lines, index); timer >= 0 {

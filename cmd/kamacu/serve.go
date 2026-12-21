@@ -249,6 +249,10 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 		slog.Error("backfilling Pi agent", "error", err)
 		return subcommands.ExitFailure
 	}
+	if err := api.BackfillAntigravityAgent(db); err != nil {
+		slog.Error("backfilling Antigravity agent", "error", err)
+		return subcommands.ExitFailure
+	}
 
 	// v1.13 (GDATA-01): one-shot idempotent global_task guard. Migration 00017
 	// seeds the singleton, but a migration runs exactly once -- a hand-deleted
@@ -315,11 +319,11 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 	mgr.SetAgentConfig(session.AgentConfig{
 		ALSAConfig:      audioService.ALSAConfig(),
 		CodexMCPEnvArgs: codex.FeedbackEnvironmentArgs,
-		PiMCPEnabled: func() (bool, error) {
+		MCPEnabled: func(engine string) (bool, error) {
 			if integrationManager == nil {
 				return false, nil
 			}
-			return integrationManager.Enabled("pi")
+			return integrationManager.Enabled(engine)
 		},
 		ProjectContext: func(id int64, engine string) (string, error) {
 			if integrationManager == nil || engine == "custom" {

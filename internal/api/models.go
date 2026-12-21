@@ -254,7 +254,7 @@ func modelDiscoveryArgs(engine, command, discoveryCommand string) ([]string, err
 	switch engine {
 	case "codex":
 		return append(args, "debug", "models"), nil
-	case "opencode":
+	case "opencode", "antigravity":
 		return append(args, "models"), nil
 	case "claude":
 		// Query the protocol underlying supportedModels() without sending a prompt.
@@ -270,6 +270,11 @@ func runModelDiscovery(parent context.Context, args []string, engine string, bui
 	var input string
 	if builtin {
 		switch engine {
+		case "antigravity":
+			// Older agy builds may treat an unknown subcommand as a prompt.
+			if err := checkAntigravityVersion(parent, args[0]); err != nil {
+				return nil, err
+			}
 		case "claude":
 			input = `{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}` + "\n"
 		case "pi":
@@ -288,6 +293,22 @@ func runModelDiscovery(parent context.Context, args []string, engine string, bui
 	}
 	if engine == "pi" && builtin {
 		return parsePiDiscoveredModels(output)
+	}
+	if engine == "antigravity" && builtin {
+		// agy models writes a tab-separated slug and display label. Only
+		// the slug is a valid --model argument. Progress goes to stderr.
+		var models []string
+		for line := range strings.SplitSeq(string(output), "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			slug, label, ok := strings.Cut(line, "\t")
+			if !ok || strings.TrimSpace(label) == "" || strings.ContainsAny(slug, " \r\x1b") || strings.HasPrefix(slug, "-") {
+				return nil, errors.New("invalid Antigravity model catalog")
+			}
+			models = append(models, slug)
+		}
+		return cleanDiscoveredModels(models)
 	}
 	return parseDiscoveredModels(output)
 }
@@ -423,6 +444,10 @@ func parseDiscoveredModels(data []byte) ([]string, error) {
 			}
 		}
 	}
+	return cleanDiscoveredModels(models)
+}
+
+func cleanDiscoveredModels(models []string) ([]string, error) {
 	if len(models) == 0 {
 		return nil, errors.New("no models were discovered; you can add models manually")
 	}

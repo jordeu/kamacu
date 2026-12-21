@@ -433,7 +433,7 @@ func (h *globalHandlers) put(w http.ResponseWriter, r *http.Request) {
 	if rootSupplied {
 		sets = append(sets, "root_path = ?", "github_repo = ?")
 		args = append(args, newRoot, newRepo)
-		sets = append(sets, "claude_session_id = NULL", "opencode_session_id = NULL", "pi_session_id = NULL")
+		sets = append(sets, "claude_session_id = NULL", "opencode_session_id = NULL", "pi_session_id = NULL", "antigravity_session_id = NULL")
 	}
 	if req.AgentID != nil {
 		if !rootSupplied {

@@ -10,7 +10,9 @@ import (
 )
 
 func TestGenerationRecognitionAndNormalization(t *testing.T) {
+	const agyEditor = "\n───────────────────\n> \n───────────────────\nesc to cancel   Gemini Helium · high"
 	for _, tc := range []struct{ engine, before, after string }{
+		{"antigravity", "⢿  Generating..." + agyEditor, "⣽  Working.." + agyEditor},
 		{"codex", "• Working (4s • esc to interrupt)", "• Working (1m 4s • esc to interrupt)"},
 		{"claude", "✢ Scampering… (8s · ↓ 109 tokens)", "✻ Scampering… (3m 11s · ↓ 2.9k tokens)"},
 		{"claude", "✢ Hatching… (5s · thinking with medium effort)", "✶ Hatching… (27s · ↓ 2.5k tokens · thinking with medium effort)"},
@@ -32,6 +34,23 @@ func TestGenerationRecognitionAndNormalization(t *testing.T) {
 	}
 	if session.NormalizedScreen("Total 109 tokens", "codex") == session.NormalizedScreen("Total 110 tokens", "codex") {
 		t.Fatal("arbitrary counters normalized")
+	}
+}
+
+func TestAntigravityDialogHints(t *testing.T) {
+	const trust = "Do you trust the contents of this project?\n> Yes, I trust this folder\n  No, exit\n↑/↓ Navigate · enter Confirm"
+	const approval = "kamacu/get_task\n\nAllow calling this tool?\n> 1. Yes, allow tool call\n  2. No, deny tool call\n\n  ↑/↓ Navigate · tab Amend\nesc to cancel   Gemini Helium · low · ⚑ 1 needs you"
+	const idle = "\n───────────────────\n> \n───────────────────\n? for shortcuts   Gemini Helium · high"
+	for _, screen := range []string{trust, approval} {
+		if dialogFingerprint(screen, "antigravity") == "" || activeGeneration(screen, "antigravity") {
+			t.Fatalf("missed permission: %q", screen)
+		}
+		if dialogFingerprint(screen+idle, "antigravity") != "" || dialogFingerprint(screen, "custom") != "" {
+			t.Fatalf("matched historical permission: %q", screen)
+		}
+	}
+	if got := conversationalChoices("Continue?\n1. Yes\n2. No"+idle, "Continue?"); len(got) != 2 || got[1] != "2. No" {
+		t.Fatal(got)
 	}
 }
 

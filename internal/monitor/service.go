@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"kamacu/internal/antigravity"
 	"kamacu/internal/diagnostics"
 	"kamacu/internal/inbox"
 	"kamacu/internal/observation"
@@ -512,6 +513,9 @@ func (s *Service) publish(ctx context.Context, info session.Info, w *watch) {
 	kind := "question"
 	question := d.Question
 	mode := d.InputMode
+	if info.Engine == "antigravity" && mode == "text" && !antigravity.EmptyEditor(current.Screen) {
+		mode = "terminal"
+	}
 	var options []inbox.Option
 	if d.Kind == "question" && mode == "text" {
 		for i, label := range d.Options {

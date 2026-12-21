@@ -3,7 +3,9 @@ import { useIntegrations, useUpdateIntegration, type IntegrationEngine, type Int
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
-const names: Record<IntegrationEngine, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "Pi" };
+const names: Record<IntegrationEngine, string> = {
+  claude: "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "Pi", antigravity: "Google Antigravity",
+};
 type Action = "enable" | "repair" | "remove";
 
 function status(item: IntegrationStatus) {

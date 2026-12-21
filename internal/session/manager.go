@@ -303,10 +303,12 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 					return nil, fmt.Errorf("resolve Pi agent directory: %w", err)
 				}
 				envExtra = append(envExtra, "PI_CODING_AGENT_DIR="+agentDir)
-				if cfg.PiMCPEnabled != nil {
-					enabled, err := cfg.PiMCPEnabled()
+				fallthrough
+			case "antigravity":
+				if cfg.MCPEnabled != nil {
+					enabled, err := cfg.MCPEnabled(opts.AgentEngine)
 					if err != nil {
-						return nil, fmt.Errorf("read Pi integration status: %w", err)
+						return nil, fmt.Errorf("read %s integration status: %w", opts.AgentEngine, err)
 					}
 					if enabled {
 						envExtra = append(envExtra, "KAMACU_HOOK_TOKEN="+cfg.Token, "KAMACU_HOOK_BASE="+cfg.BaseURL)

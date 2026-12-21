@@ -104,7 +104,9 @@ type Session struct {
 	engine          string       // agent only: the resolved agent's engine ("claude" | "custom" | "" ); custom agents skip the working/waiting/idle heuristics (D-M001-2)
 	codexState      *codexStatus // Codex-only lifecycle and rendered screen reducer
 	codexSessionID  string       // codex only: the uuid codex mints (hook payload session_id), captured by the hook receiver; first hook wins
-	idCaptured      bool         // the server finished discovering this worker's OpenCode ID
+	agyID           string       // first Antigravity conversation seen on this terminal
+	agyTail         []byte       // partial terminal title during conversation discovery
+	idCaptured      bool         // the server finished discovering this worker's native ID
 	tmuxName        string       // tmux-backed bash tab: the kamacu-<task>-<n> session name ("" = not tmux)
 	tmuxClient      *tmux.Client // socket/config for lifecycle probes; nil unless tmuxName != ""
 	killer          func() error // non-nil: how Stop terminates the underlying work (assigned ONCE
@@ -177,6 +179,9 @@ func (s *Session) pump() {
 }
 
 func (s *Session) broadcastLocked(chunk []byte) {
+	if s.engine == "antigravity" && s.agyID == "" {
+		s.captureAntigravityTitle(chunk)
+	}
 	s.pasteMode.feed(chunk, s.ring.TotalWritten())
 	_, _ = s.ring.Write(chunk)
 	for id, q := range s.conns {

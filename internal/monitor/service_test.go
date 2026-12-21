@@ -40,6 +40,13 @@ func (fixtureClassifier) Classify(_ context.Context, _ Profile, s observation.Sn
 	return Decision{State: "unknown", Kind: "none", InputMode: "none"}, nil
 }
 func TestTerminalToInboxWithoutHooks(t *testing.T) {
+	t.Run("custom", func(t *testing.T) { testTerminalToInbox(t, "custom", "> ") })
+	t.Run("antigravity", func(t *testing.T) {
+		testTerminalToInbox(t, "antigravity", "────────────────\r\n> \r\n────────────────\r\n? for shortcuts   Gemini Helium · high")
+	})
+}
+
+func testTerminalToInbox(t *testing.T, engine, prompt string) {
 	db, e := store.Open(filepath.Join(t.TempDir(), "monitor.db"))
 	if e != nil {
 		t.Fatal(e)
@@ -57,11 +64,11 @@ func TestTerminalToInboxWithoutHooks(t *testing.T) {
 	_, _ = db.Exec(`UPDATE monitor_settings SET default_profile_id=?`, p.ID)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "agent")
-	if e = os.WriteFile(bin, []byte("#!/bin/sh\nstty sane\nprintf 'Continue?\\r\\n1. Yes\\r\\n2. No\\r\\n> '\nread answer\nprintf '\\033[2J\\033[HAll done\\r\\n> '\nread next\n"), 0700); e != nil {
+	if e = os.WriteFile(bin, []byte("#!/bin/sh\nstty sane\nprintf 'Continue?\\r\\n1. Yes\\r\\n2. No\\r\\n"+prompt+"'\nread answer\nprintf '\\033[2J\\033[HAll done\\r\\n"+prompt+"'\nread next\n"), 0700); e != nil {
 		t.Fatal(e)
 	}
 	mgr := session.NewManager()
-	sess, e := mgr.Spawn(session.SpawnOpts{Kind: session.KindAgent, AgentEngine: "custom", AgentArgs: []string{bin}, Cwd: dir, Global: true})
+	sess, e := mgr.Spawn(session.SpawnOpts{Kind: session.KindAgent, AgentEngine: engine, AgentArgs: []string{bin}, Cwd: dir, Global: true})
 	if e != nil {
 		t.Fatal(e)
 	}

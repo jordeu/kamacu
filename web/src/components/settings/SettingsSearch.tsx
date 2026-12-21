@@ -51,7 +51,7 @@ const destinations = [
     section: "agents",
     agent: "coding",
     keywords:
-      "default custom command model discovery claude codex opencode pi cli executable path install missing",
+      "default custom command model discovery claude codex opencode pi google antigravity agy cli executable path install missing",
   },
   {
     title: "Import recent sessions",

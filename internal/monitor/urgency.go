@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"kamacu/internal/antigravity"
 	"kamacu/internal/terminalchoice"
 )
 
@@ -18,6 +19,27 @@ var dialogHeading = regexp.MustCompile(`(?i)^(?:(?:choose|select)\b.*|(?:which|w
 var dialogSelection = regexp.MustCompile(`^\s*[❯›>]\s*([1-9][0-9]*[.)]\s+)`)
 
 func dialogFingerprint(screen, engine string) string {
+	if engine == "antigravity" {
+		if antigravity.TrustDialog(screen) {
+			return "antigravity:trust"
+		}
+		// Tool permissions replace the ruled editor. The cancel hint
+		// remains visible, even though generation is awaiting approval.
+		lines := strings.Split(strings.TrimSpace(screen), "\n")
+		if len(lines) > 2 && strings.TrimSpace(lines[len(lines)-2]) == "↑/↓ Navigate · tab Amend" &&
+			strings.HasPrefix(strings.TrimSpace(lines[len(lines)-1]), "esc to cancel") {
+			for i := len(lines) - 3; i > 0; i-- {
+				if strings.TrimSpace(lines[i]) == "Allow calling this tool?" && dialogChoice.MatchString(lines[i+1]) {
+					for j := i - 1; j >= 0; j-- {
+						if tool := strings.TrimSpace(lines[j]); tool != "" {
+							return "antigravity:tool:" + tool
+						}
+					}
+				}
+			}
+		}
+		return ""
+	}
 	if engine != "codex" && engine != "claude" {
 		return ""
 	}

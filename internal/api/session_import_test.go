@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -101,9 +102,29 @@ func (e *importEnv) history(t *testing.T, engine, cwd string) (selectedSession, 
 	case "opencode":
 		key.ID = "ses_test"
 		path = filepath.Join(e.home, ".local/share/opencode/opencode.db")
+	case "antigravity":
+		path = filepath.Join(e.home, ".gemini/antigravity-cli/conversations", key.ID+".db")
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
+	}
+	if engine == "antigravity" {
+		db, err := sql.Open("sqlite", filepath.Join(filepath.Dir(path), "..", "conversation_summaries.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		ddl, err := os.ReadFile("../recent/testdata/antigravity.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(ddl)); err != nil {
+			t.Fatal(err)
+		}
+		uri := (&url.URL{Scheme: "file", Path: cwd}).String()
+		if _, err := db.Exec("INSERT INTO conversation_summaries(conversation_id,title,workspace_uris,last_modified_time) VALUES(?,'Fix search',json_array(?),?)", key.ID, uri, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if engine == "opencode" {
 		db, err := sql.Open("sqlite", path)
@@ -178,11 +199,11 @@ func TestSessionImportPreviewAndConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := e.preview(t, "")
-	if len(p.Agents) != 4 || len(p.Projects) != 1 || p.Skipped != 1 || len(p.Projects[0].Sessions) != 3 || !strings.EqualFold(p.Projects[0].Repo, "Org/Example") {
+	if len(p.Agents) != 5 || len(p.Projects) != 1 || p.Skipped != 1 || len(p.Projects[0].Sessions) != 3 || !strings.EqualFold(p.Projects[0].Repo, "Org/Example") {
 		t.Fatalf("proposal %+v, projects %+v", p, p.Projects)
 	}
 	for _, a := range p.Agents {
-		if !a.InUse || a.Installed != (a.Engine == "claude" || a.Engine == "codex") || (a.LastUsed == nil) != (a.Engine == "opencode") {
+		if a.InUse != (a.Engine != "antigravity") || a.Installed != (a.Engine == "claude" || a.Engine == "codex") || (a.LastUsed == nil) != (a.Engine == "opencode" || a.Engine == "antigravity") {
 			t.Errorf("detection %+v", a)
 		}
 	}
@@ -240,7 +261,7 @@ func TestSessionImportPreviewAndConfirm(t *testing.T) {
 }
 
 func TestSessionImportResume(t *testing.T) {
-	e := newImportEnv(t, "claude", "codex", "opencode", "pi")
+	e := newImportEnv(t, "claude", "codex", "opencode", "pi", "agy")
 	repo := gitRepoWithCommit(t)
 	cwd := filepath.Join(repo, "nested folder")
 	if err := os.Mkdir(cwd, 0700); err != nil {
@@ -253,7 +274,7 @@ func TestSessionImportResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := gitOut(t, repo, "status", "--short")
-	for _, engine := range []string{"claude", "codex", "opencode", "pi"} {
+	for _, engine := range []string{"claude", "codex", "opencode", "pi", "antigravity"} {
 		t.Run(engine, func(t *testing.T) {
 			s, path := e.history(t, engine, cwd)
 			out := e.apply(t, importRequest{Sessions: []selectedSession{s}})
@@ -280,10 +301,11 @@ func TestSessionImportResume(t *testing.T) {
 			req := map[string]any{"task_id": id, "kind": "agent", "resume": true}
 			start := e.request(t, "POST", "sessions", req, 201)
 			want := map[string][]string{
-				"claude":   {"--resume", s.ID},
-				"codex":    {"--no-alt-screen", "resume", s.ID},
-				"opencode": {"-s", s.ID},
-				"pi":       {"--session-dir", canonicalPath(filepath.Dir(path)), "--session", s.ID},
+				"claude":      {"--resume", s.ID},
+				"codex":       {"--no-alt-screen", "resume", s.ID},
+				"opencode":    {"-s", s.ID},
+				"pi":          {"--session-dir", canonicalPath(filepath.Dir(path)), "--session", s.ID},
+				"antigravity": {"--no-server", "--conversation", s.ID},
 			}[engine]
 			want = append([]string{canonicalPath(cwd), cwd, "original change"}, want...)
 			if got := readArgv(t, record); !slices.Equal(got, want) {
@@ -571,7 +593,7 @@ func TestSessionImportBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := os.Environ()
-	e := newImportEnv(t, "claude", "codex", "code")
+	e := newImportEnv(t, "claude", "codex", "agy", "code")
 	t.Setenv("VISUAL", "code")
 	repo := gitRepoWithCommit(t)
 	gitIn(t, repo, "remote", "add", "origin", "git@github.com:example/Atlas.git")

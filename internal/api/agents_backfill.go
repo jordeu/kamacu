@@ -98,27 +98,35 @@ func BackfillCodexAgent(db *sql.DB) error {
 
 // BackfillPiAgent restores the built-in agent if its seed was removed.
 func BackfillPiAgent(db *sql.DB) error {
+	return backfillSystemAgent(db, "Pi", "pi", "pi")
+}
+
+func BackfillAntigravityAgent(db *sql.DB) error {
+	return backfillSystemAgent(db, "Google Antigravity", "agy", "antigravity")
+}
+
+func backfillSystemAgent(db *sql.DB, displayName, command, engine string) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	var exists bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM agents WHERE engine = 'pi' AND is_system = 1)`).Scan(&exists); err != nil {
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM agents WHERE engine = ? AND is_system = 1)`, engine).Scan(&exists); err != nil {
 		return err
 	}
 	if exists {
 		return nil
 	}
 	for n := 0; ; n++ {
-		name := "Pi"
+		name := displayName
 		if n == 1 {
-			name = "Pi (built-in)"
+			name += " (built-in)"
 		} else if n > 1 {
-			name = fmt.Sprintf("Pi (built-in %d)", n-1)
+			name = fmt.Sprintf("%s (built-in %d)", displayName, n-1)
 		}
 		result, err := tx.Exec(`INSERT INTO agents (name, command, engine, is_system, model_argument)
-			VALUES (?, 'pi', 'pi', 1, '--model {{model}}') ON CONFLICT DO NOTHING`, name)
+			VALUES (?, ?, ?, 1, '--model {{model}}') ON CONFLICT DO NOTHING`, name, command, engine)
 		if err != nil {
 			return err
 		}

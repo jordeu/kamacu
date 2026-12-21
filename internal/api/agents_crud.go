@@ -286,6 +286,8 @@ func (h *agentCRUDHandlers) update(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+	if engine == "pi" || engine == "antigravity" {
 		curModelArgument = "--model {{model}}"
 	}
 	modelJSON, err := validateModelConfig(modelList, curModelArgument)

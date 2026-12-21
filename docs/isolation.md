@@ -74,6 +74,8 @@ Choose a model your API account permits. Enable **Agent model** and save project
 | `pi` | Managed Pi release and Node.js | OpenAI Chat Completions | Private session ID and provider configuration |
 | `opencode` | Native OpenCode binary or supported npm native dependency | OpenAI Chat Completions | Open the session picker inside OpenCode |
 
+[Google Antigravity](agent-integration.md#google-antigravity) requires a host session. An isolated task using Antigravity will refuse to launch the agent and keep its isolation policy.
+
 The agent itself runs in the VM. Kamacu copies the selected executable and its dependencies at first boot. Updates require a new disk. It creates a separate home and uses a guest-local model endpoint with a placeholder credential. The host chooses the actual destination, rebuilds request headers and attaches the API key. Model input can leave the task. The guest has no general HTTP proxy.
 
 Host subscription profiles, CLI extra arguments, host-defined model overrides, the task's regular model selection, Kamacu context folders, user plugins, automatic terminal monitoring and credential-bearing MCP integrations are excluded. Sign in to provider websites on the host as usual to manage separate API credentials. Sharing a host CLI home or forwarding the agent executable to the host would defeat the boundary. The pilot has no subscription or remote-agent fallback.

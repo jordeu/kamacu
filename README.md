@@ -8,7 +8,7 @@
 
 ## Install
 
-On **macOS or Linux** (Intel/AMD x86-64 or ARM64), install **Git 2.36 or later** and sign in to a coding CLI. You can use Claude Code, Codex, OpenCode or a custom terminal agent. The current source also supports Pi and keeps agents and plain shells running across [server restarts](docs/operations.md#restart-with-live-sessions). Install `tmux` only if you choose it as your shell.
+On **macOS or Linux** (Intel/AMD x86-64 or ARM64), install **Git 2.36 or later** and sign in to a coding CLI. You can use Claude Code, Codex, OpenCode or a custom terminal agent. The current source also supports Pi and [Google Antigravity](docs/agent-integration.md#google-antigravity) and keeps agents and plain shells running across [server restarts](docs/operations.md#restart-with-live-sessions). Install `tmux` only if you choose it as your shell.
 
 For GitHub integration, install [GitHub CLI](https://cli.github.com/) (**`gh` 2.63.0 or later**) and run `gh auth login`. Ubuntu’s default `apt` packages can be too old for Kamacu. Check `git --version` and, if you use GitHub, `gh --version` on the machine running the server.
 

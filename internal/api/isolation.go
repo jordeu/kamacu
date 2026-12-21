@@ -85,6 +85,9 @@ func (h *sessionHandlers) checkIsolation(req sessionCreateRequest, opts session.
 		}
 	}
 	if enabled {
+		if opts.Kind == session.KindAgent && engine == "antigravity" {
+			return &sessionCreateError{409, "Google Antigravity requires a host session. Choose a supported agent for this isolated task"}
+		}
 		if opts.ProjectFolder || adopted || req.ReattachTmuxName != "" {
 			return &sessionCreateError{409, "SmolVM requires a task Git worktree and plain Bash. Shared folders, imported checkouts and tmux are unavailable"}
 		}

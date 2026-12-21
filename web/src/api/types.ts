@@ -70,7 +70,7 @@ export interface Agent {
   command: string;
   // GET /api/agents omits this when the executable depends on a worktree.
   command_available?: boolean;
-  engine: "claude" | "custom" | "opencode" | "codex" | "pi";
+  engine: "claude" | "custom" | "opencode" | "codex" | "pi" | "antigravity";
   // M001 gate follow-up: claude-engine only. Extra argv flags appended after
   // the fixed claude flags at spawn (e.g. --dangerously-skip-permissions).
   // Relocated from the global agent_extra_params setting. "" = none.

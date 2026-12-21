@@ -11,16 +11,20 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// OpenCode 1.19.6 stores project directories and millisecond timestamps in
-// session, roles in message.data and individual text blocks in part.data.
 // Query the live DB read-only so uncheckpointed WAL entries are visible.
-func (r *Result) openCode(ctx context.Context, path string, since time.Time, selection map[Key]bool) error {
+func openHistoryDB(path string) (*sql.DB, error) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return err
+		return nil, err
 	}
-	db, err := sql.Open("sqlite", "file:"+url.PathEscape(path)+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(500)")
-	if err != nil {
+	return sql.Open("sqlite", "file:"+url.PathEscape(path)+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(500)")
+}
+
+// OpenCode 1.19.6 stores project directories and millisecond timestamps in
+// session, roles in message.data and individual text blocks in part.data.
+func (r *Result) openCode(ctx context.Context, path string, since time.Time, selection map[Key]bool) error {
+	db, err := openHistoryDB(path)
+	if db == nil {
 		return err
 	}
 	defer db.Close()

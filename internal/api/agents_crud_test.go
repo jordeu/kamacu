@@ -15,7 +15,7 @@ func TestAgentListCommandAvailability(t *testing.T) {
 	t.Setenv("PATH", dir)
 	marker := filepath.Join(dir, "launched")
 	script := []byte("#!/bin/sh\n: > '" + marker + "'\n")
-	for _, file := range []string{"codex", "other cli"} {
+	for _, file := range []string{"codex", "agy", "other cli"} {
 		if err := os.WriteFile(filepath.Join(dir, file), script, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -34,13 +34,13 @@ func TestAgentListCommandAvailability(t *testing.T) {
 	check := func(claude bool) {
 		t.Helper()
 		status, agents := doJSONList(t, srv.URL+"/api/agents")
-		if status != http.StatusOK || len(agents) != 8 {
+		if status != http.StatusOK || len(agents) != 9 {
 			t.Fatalf("list: %d %v", status, agents)
 		}
 		for _, agent := range agents {
 			var want any = false
 			switch agent["name"] {
-			case "Codex", "Quoted":
+			case "Codex", "Google Antigravity", "Quoted":
 				want = true
 			case "Claude Code":
 				want = claude
@@ -137,10 +137,10 @@ func TestAgentCreate(t *testing.T) {
 		t.Errorf("command = %v, want \"gemini\"", a["command"])
 	}
 
-	// The list includes four system agents and the new custom agent.
+	// The list includes five system agents and the new custom agent.
 	_, list := doJSONList(t, srv.URL+"/api/agents")
-	if len(list) != 5 {
-		t.Errorf("agents after create = %d, want 5", len(list))
+	if len(list) != 6 {
+		t.Errorf("agents after create = %d, want 6", len(list))
 	}
 }
 
@@ -230,10 +230,10 @@ func TestAgentDeleteUnused(t *testing.T) {
 		t.Errorf("delete unused custom: status=%d, want 204", resp.StatusCode)
 	}
 
-	// Back to the four system seeds.
+	// Back to the five system seeds.
 	_, list := doJSONList(t, srv.URL+"/api/agents")
-	if len(list) != 4 {
-		t.Errorf("agents after delete = %d, want 4 (system seeds only)", len(list))
+	if len(list) != 5 {
+		t.Errorf("agents after delete = %d, want 5 (system seeds only)", len(list))
 	}
 }
 

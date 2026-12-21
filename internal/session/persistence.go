@@ -337,8 +337,7 @@ func (r *remoteSession) disconnect() {
 	}
 }
 
-// MarkConversationCaptured prevents discovery from replacing a saved OpenCode
-// ID with a newer, unrelated conversation in the same folder after restart.
+// MarkConversationCaptured stops discovery from replacing a saved ID on restart.
 func (s *Session) MarkConversationCaptured() {
 	if s.remote != nil {
 		_, _ = s.command(WorkerCommand{Op: "captured"})
@@ -507,6 +506,11 @@ func (s *Session) reconnectWorker() *rpc.Client {
 			if meta.CodexSessionID != "" {
 				s.SetCodexSessionID(meta.CodexSessionID)
 			}
+			if meta.AntigravitySessionID != "" {
+				s.mu.Lock()
+				s.agyID = meta.AntigravitySessionID
+				s.mu.Unlock()
+			}
 			s.finishRemote(meta.Info)
 			if err == nil {
 				_ = os.Remove(exitPath(r.socket))
@@ -537,6 +541,10 @@ func (s *Session) reconnectWorker() *rpc.Client {
 		}
 		s.ring.Reset()
 		s.pasteMode = pasteMode{}
+		s.agyTail = nil
+		if s.agyID == "" {
+			s.agyID = hello.Meta.AntigravitySessionID
+		}
 		s.applyUpdateLocked(hello.Update)
 		s.mu.Unlock()
 		r.client = client

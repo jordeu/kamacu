@@ -68,7 +68,7 @@ func RecoverSessions(db *sql.DB, mgr *session.Manager) error {
 			}
 		}
 		if meta.CaptureID {
-			captureConversation(db, mgr, s, meta.Cwd)
+			captureConversation(db, mgr, s, meta.Cwd, meta.TaskCreatedAt)
 		}
 	})
 }
@@ -94,9 +94,8 @@ func persistLaunchID(db *sql.DB, sess *session.Session, piID string) error {
 	return err
 }
 
-// OpenCode creates its session on the first turn. Codex may only print the
-// resume ID on exit. Resume discovery for these launches after reattachment.
-func captureConversation(db *sql.DB, mgr *session.Manager, sess *session.Session, cwd string) {
+// These CLIs assign their own IDs. Restart discovery after a worker reattaches.
+func captureConversation(db *sql.DB, mgr *session.Manager, sess *session.Session, cwd, taskCreatedAt string) {
 	info := sess.Info()
 	switch info.Engine {
 	case "opencode":
@@ -107,10 +106,15 @@ func captureConversation(db *sql.DB, mgr *session.Manager, sess *session.Session
 			target = globalPersistTarget()
 		}
 		go captureOpencodeSessionAsync(db, mgr, sess, target, cwd)
+	case "antigravity":
+		persist := func(db *sql.DB, id string) error {
+			return saveAntigravityID(db, mgr, info, cwd, taskCreatedAt, id)
+		}
+		go captureTerminalID(db, sess, sess.AntigravitySessionID, terminalPersistTarget{owner: info.ID, persist: persist})
 	case "codex":
 		target := codexTaskPersistTarget(info.TaskID)
 		if info.Assistant {
-			target = codexPersistTarget{owner: "assistant", persist: assistantCapture(info.AssistantID, info.Engine)}
+			target = terminalPersistTarget{owner: "assistant", persist: assistantCapture(info.AssistantID, info.Engine)}
 		} else if info.Global {
 			target = codexGlobalPersistTarget()
 		}
@@ -121,7 +125,16 @@ func captureConversation(db *sql.DB, mgr *session.Manager, sess *session.Session
 			}
 			return
 		}
-		go captureCodexSessionAsync(db, sess.Done(), target, sess)
+		go captureTerminalID(db, sess, func() string {
+			id := sess.CodexSessionID()
+			if id == "" && sess.Info().Status == session.StatusExited {
+				id = session.CodexSessionIDFromFooter(sess.Snapshot())
+				if id != "" {
+					sess.SetCodexSessionID(id)
+				}
+			}
+			return id
+		}, target)
 	}
 }
 
@@ -610,7 +623,7 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 	// in-handler read is the single source of truth at spawn time — a stale
 	// client Resume after a Reset minted a new id simply resumes the NEW id,
 	// which is correct newest-wins behavior).
-	var csid, ocsid, cxid, piID sql.NullString
+	var csid, ocsid, cxid, agyID, piID sql.NullString
 	var piFreshID, piFreshDir, discoveryCommand, piFile string
 	var adoptedRoot sql.NullString
 	var taskModel, modelArgument string
@@ -618,13 +631,13 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 	if req.TaskID > 0 {
 		var path sql.NullString
 		err := h.db.QueryRow(
-			`SELECT p.id, t.created_at, t.working_dir, t.project_folder IS NOT NULL, t.claude_session_id, t.opencode_session_id, t.codex_session_id, t.pi_session_id, COALESCE(t.pi_import_file,''), t.adopted_root, a.engine, a.command, a.extra_params, t.model, a.model_argument, a.model_discovery_command
+			`SELECT p.id, t.created_at, t.working_dir, t.project_folder IS NOT NULL, t.claude_session_id, t.opencode_session_id, t.codex_session_id, t.antigravity_session_id, t.pi_session_id, COALESCE(t.pi_import_file,''), t.adopted_root, a.engine, a.command, a.extra_params, t.model, a.model_argument, a.model_discovery_command
 			 FROM tasks t
 			 JOIN projects p ON p.id = t.project_id
 			 JOIN task_agents ta ON ta.task_id = t.id
 			 JOIN agents a ON a.id = ta.agent_id
 			 WHERE t.id = ?`, req.TaskID,
-		).Scan(&opts.ProjectID, &opts.TaskCreatedAt, &path, &opts.ProjectFolder, &csid, &ocsid, &cxid, &piID, &piFile, &adoptedRoot, &agentEngine, &agentCommand, &agentExtraParams, &taskModel, &modelArgument, &discoveryCommand)
+		).Scan(&opts.ProjectID, &opts.TaskCreatedAt, &path, &opts.ProjectFolder, &csid, &ocsid, &cxid, &agyID, &piID, &piFile, &adoptedRoot, &agentEngine, &agentCommand, &agentExtraParams, &taskModel, &modelArgument, &discoveryCommand)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, &sessionCreateError{http.StatusNotFound, "task not found"}
 		}
@@ -666,10 +679,12 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 			}
 			// A shared checkout can contain several conversations. Never let a
 			// stale imported ID silently resume a different one (Codex --last).
-			if req.Resume && (agentEngine == "codex" || agentEngine == "opencode") {
+			if req.Resume && (agentEngine == "codex" || agentEngine == "opencode" || agentEngine == "antigravity") {
 				key := recent.Key{Engine: agentEngine, ID: cxid.String}
 				if agentEngine == "opencode" {
 					key.ID = ocsid.String
+				} else if agentEngine == "antigravity" {
+					key.ID = agyID.String
 				}
 				scan, err := recent.Scan(ctx, time.Time{}, map[recent.Key]bool{key: true})
 				if err != nil || len(scan.Sessions) != 1 || scan.Sessions[0].CWD != opts.Cwd {
@@ -704,6 +719,8 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 			cxid, req.Resume = native, native.Valid
 		case "opencode":
 			ocsid, req.Resume = native, native.Valid
+		case "antigravity":
+			agyID, req.Resume = native, native.Valid
 		case "pi":
 			piID, req.Resume = native, true
 		}
@@ -721,11 +738,11 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 		// loadGlobalConfig fail-loud posture.
 		var rootPath string
 		err := h.db.QueryRow(
-			`SELECT g.root_path, g.claude_session_id, g.opencode_session_id, g.codex_session_id, g.pi_session_id, a.engine, a.command, a.extra_params
+			`SELECT g.root_path, g.claude_session_id, g.opencode_session_id, g.codex_session_id, g.antigravity_session_id, g.pi_session_id, a.engine, a.command, a.extra_params
 			 FROM global_task g
 			 JOIN agents a ON a.id = g.agent_id
 			 WHERE g.id = 1`,
-		).Scan(&rootPath, &csid, &ocsid, &cxid, &piID, &agentEngine, &agentCommand, &agentExtraParams)
+		).Scan(&rootPath, &csid, &ocsid, &cxid, &agyID, &piID, &agentEngine, &agentCommand, &agentExtraParams)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, &sessionCreateError{http.StatusInternalServerError, "global task row missing"}
 		}
@@ -782,6 +799,8 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 			conversation, column = ocsid.String, "opencode_session_id"
 		case "codex":
 			conversation, column = cxid.String, "codex_session_id"
+		case "antigravity":
+			conversation, column = agyID.String, "antigravity_session_id"
 		case "pi":
 			conversation, column = piID.String, "pi_session_id"
 		}
@@ -819,7 +838,11 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 	// — an empty/stale id is an honest 409 "no session to resume" (mirror claude's
 	// posture, NEVER silently fork a fresh session). The claude path is unchanged
 	// byte-for-byte (csid + the transcript glob that self-heals D-56's resumable).
-	if req.Resume && agentEngine != "pi" {
+	if req.Resume && agentEngine == "antigravity" {
+		if !recent.AntigravityAvailable(agyID.String) {
+			return nil, &sessionCreateError{http.StatusConflict, "the previous Antigravity conversation is unavailable"}
+		}
+	} else if req.Resume && agentEngine != "pi" {
 		if req.Scope == "global" {
 			// GLOBAL resume (Phase 15, D-31): the ids live in the singleton
 			// (the scope branch above scanned csid/ocsid alongside the agent
@@ -925,6 +948,17 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 				}
 				opts.AgentArgs = append(opts.AgentArgs[:1], applyModelArgument(opts.AgentArgs[1:], modelArgument, taskModel, agentEngine)...)
 			}
+		}
+		if agentEngine == "antigravity" {
+			var resumeID string
+			if req.Resume {
+				resumeID = agyID.String
+			}
+			args, problem := antigravityCommand(req.ctx, opts.AgentArgs, resumeID)
+			if problem != nil {
+				return nil, problem
+			}
+			opts.AgentArgs = args
 		}
 	} else if reattach {
 		// Reattach variant (TMUX-05, D-88): reconnect to a surviving tmux row by
@@ -1065,7 +1099,7 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 	opts.PiSessionID = piFreshID
 	if kind == session.KindAgent {
 		switch agentEngine {
-		case "opencode":
+		case "opencode", "antigravity":
 			opts.CaptureID = !req.Resume
 		case "codex":
 			opts.CaptureID = !req.Resume || cxid.String == ""
@@ -1109,7 +1143,7 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 	}
 	h.markStarted(kind, req.TaskID)
 	if opts.CaptureID {
-		captureConversation(h.db, h.mgr, sess, opts.Cwd)
+		captureConversation(h.db, h.mgr, sess, opts.Cwd, opts.TaskCreatedAt)
 	}
 	// GAP-01: restore the survivor's persisted custom label onto the reattached
 	// session. Spawn re-derived a fresh "Bash N" (it has no label param); without
@@ -1658,19 +1692,15 @@ func captureOpencodeSessionAsync(db *sql.DB, mgr *session.Manager, sess *session
 // which is the restart-resume key (the `codex resume <id>` argv reads it).
 // When hooks are unavailable, the normal exit footer supplies a fallback ID.
 
-// codexPersistTarget is the parametrized persist step of the codex capture
-// poller, mirroring opencodePersistTarget: WHERE the captured uuid lands, as
-// a closure over isolated SQL so a wrong-table write is structurally
-// inexpressible.
-type codexPersistTarget struct {
-	owner   string // log label ("task <id>" / "global")
-	persist func(db *sql.DB, codexSessionID string) error
+type terminalPersistTarget struct {
+	owner   string
+	persist func(db *sql.DB, id string) error
 }
 
 // codexTaskPersistTarget writes tasks.codex_session_id for taskID — the
 // restart-resume key of a task-scoped codex agent.
-func codexTaskPersistTarget(taskID int64) codexPersistTarget {
-	return codexPersistTarget{
+func codexTaskPersistTarget(taskID int64) terminalPersistTarget {
+	return terminalPersistTarget{
 		owner: fmt.Sprintf("task %d", taskID),
 		persist: func(db *sql.DB, id string) error {
 			_, err := db.Exec(`UPDATE tasks SET codex_session_id = ? WHERE id = ?`, id, taskID)
@@ -1682,8 +1712,8 @@ func codexTaskPersistTarget(taskID int64) codexPersistTarget {
 // codexGlobalPersistTarget writes global_task.codex_session_id on the
 // singleton row — the restart-resume key of the global (Scratchpad) codex
 // agent.
-func codexGlobalPersistTarget() codexPersistTarget {
-	return codexPersistTarget{
+func codexGlobalPersistTarget() terminalPersistTarget {
+	return terminalPersistTarget{
 		owner: "global",
 		persist: func(db *sql.DB, id string) error {
 			_, err := db.Exec(`UPDATE global_task SET codex_session_id = ? WHERE id = 1`, id)
@@ -1692,27 +1722,22 @@ func codexGlobalPersistTarget() codexPersistTarget {
 	}
 }
 
-// captureCodexSessionAsync persists a captured ID, checking the exit footer
-// after the terminal is drained. Capture is best-effort and never blocks the
-// live session.
-func captureCodexSessionAsync(db *sql.DB, done <-chan struct{}, target codexPersistTarget, sess *session.Session) {
+// Save a CLI-assigned ID as soon as the terminal reveals it. Check once
+// more after draining the PTY, when an exit footer may be the only evidence.
+func captureTerminalID(db *sql.DB, sess *session.Session, read func() string, target terminalPersistTarget) {
 	const pollInterval = 500 * time.Millisecond
+	done := sess.Done()
 	attempt := func() bool {
-		id := sess.CodexSessionID()
-		if id == "" && sess.Info().Status == session.StatusExited {
-			id = session.CodexSessionIDFromFooter(sess.Snapshot())
-			if id != "" {
-				sess.SetCodexSessionID(id)
-			}
-		}
+		id := read()
 		if id == "" {
 			return false // no ID captured yet
 		}
 		if err := target.persist(db, id); err != nil {
-			slog.Warn("persisting codex session id", "owner", target.owner, "error", err)
+			slog.Warn("persisting conversation ID", "owner", target.owner, "error", err)
 			return false
 		}
-		slog.Info("captured codex session id", "owner", target.owner, "codex_session_id", id)
+		sess.MarkConversationCaptured()
+		slog.Info("captured conversation ID", "owner", target.owner, "engine", sess.Info().Engine)
 		return true
 	}
 

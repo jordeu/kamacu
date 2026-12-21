@@ -18,7 +18,14 @@ import (
 	"kamacu/internal/pi"
 )
 
-var engines = []string{"claude", "codex", "opencode", "pi"}
+var engines = []string{"claude", "codex", "opencode", "pi", "antigravity"}
+
+func executable(engine string) string {
+	if engine == "antigravity" {
+		return "agy"
+	}
+	return engine
+}
 
 // SupportsEngine reports whether the integration manager supports the engine.
 func SupportsEngine(engine string) bool {
@@ -155,7 +162,7 @@ func (m *Manager) lock() (func(), error) {
 }
 func (m *Manager) status(ctx context.Context, s *manifest, engine string) Status {
 	out := Status{Engine: engine, Enabled: s.Engines[engine].Enabled, Managed: s.Engines[engine].Enabled || s.Engines[engine].MCPHash != "" || s.Engines[engine].InstructionPath != ""}
-	_, err := m.lookPath(engine)
+	_, err := m.lookPath(executable(engine))
 	out.Available = err == nil
 	if !out.Available {
 		out.MCP = "unavailable"
@@ -216,8 +223,8 @@ func (m *Manager) Enable(ctx context.Context, engine string) (Status, error) {
 	return m.status(ctx, s, engine), nil
 }
 func (m *Manager) enable(ctx context.Context, s *manifest, engine string) error {
-	if _, err := m.lookPath(engine); err != nil {
-		return fmt.Errorf("install %s before enabling its integration", engine)
+	if _, err := m.lookPath(executable(engine)); err != nil {
+		return fmt.Errorf("install %s before enabling its integration", executable(engine))
 	}
 	r, err := m.readRegistration(ctx, engine)
 	if err != nil {
