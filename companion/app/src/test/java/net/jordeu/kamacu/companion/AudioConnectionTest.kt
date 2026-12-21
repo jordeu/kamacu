@@ -238,6 +238,150 @@ class AudioConnectionTest {
         assertNotNull(link.frames.capture)
     }
 
+    private val quiet = ShortArray(FRAME_BYTES / 2)
+    private val cues = LinkedBlockingQueue<Unit>()
+    private fun record(capture: AudioFrames.Capture = link.frames.capture!!) {
+        if (capture.silence == null) capture.silence = AutoMuteSettings(enabled = true).timer { cues.add(Unit) }
+        capture.observe(quiet)
+    }
+    private val streams = """{"type":"state","listening":["voice"],"playing":["voice"]}"""
+
+    private fun openMic(): WebSocket {
+        val ws = connect()
+        voiceReady(ws)
+        link.onMessage(ws, streams)
+        assertEquals(Routes(1, 1), changes.next().routes)
+        record()
+        return ws
+    }
+
+    @Test fun silentPlaybackAllowsAutoMuteButRepliesResetItAndContinueWhileMuted() {
+        val ws = openMic()
+        val first = link.frames.capture!!
+        val reply = ByteArray(FRAME_BYTES) { 4 }
+        now = 19_500
+        link.onMessage(ws, reply.toByteString())
+        assertArrayEquals(reply, link.frames.nextPlayback())
+        now = 39_499
+        record(first)
+        assertEquals(3, backend.requestCount)
+        assertTrue(changes.isEmpty())
+        now++
+        link.onMessage(ws, ByteArray(FRAME_BYTES).toByteString())
+        json("[$running]")
+        record(first)
+        request("GET", "/api/sessions?scope=assistant")
+        assertTrue(changes.next().muted)
+        assertNull(link.frames.capture)
+        assertEquals(Unit, cues.next())
+        assertArrayEquals(ByteArray(FRAME_BYTES), link.frames.nextPlayback())
+        assertTrue(cues.isEmpty())
+        link.onMessage(ws, reply.toByteString())
+        assertArrayEquals(reply, link.frames.nextPlayback())
+        link.toggleMute()
+        assertFalse(changes.next().muted)
+        now += 60_000
+        record(first)
+        record()
+        assertNotSame(first, link.frames.capture)
+        assertTrue(changes.isEmpty())
+        assertEquals(4, backend.requestCount)
+    }
+
+    @Test fun workingAssistantDefersAutoMuteUntilIdleWithoutPollingOnEveryFrame() {
+        val ws = openMic()
+        now = 20_000
+        json("[${JSONObject(running).put("agentStatus", "working")}]")
+        record()
+        request("GET", "/api/sessions?scope=assistant")
+        awaitAssistantCheck()
+        assertTrue(changes.isEmpty())
+        repeat(100) {
+            now += 20
+            record()
+        }
+        assertEquals(4, backend.requestCount)
+        now = 26_000
+        link.onMessage(ws, """{"type":"heartbeat"}""")
+        json("[${JSONObject(running).put("agentStatus", "idle")}]")
+        link.tick()
+        request("GET", "/api/sessions?scope=assistant")
+        assertTrue(changes.next().muted)
+    }
+
+    private fun awaitAssistantCheck() {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (client.dispatcher.runningCalls().any { it.request().url.encodedPath == "/api/sessions" }) {
+            if (System.nanoTime() > deadline) fail("Assistant check did not finish")
+            Thread.sleep(5)
+        }
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test fun replyOrNewCaptureWhileCheckingTheDeadlineCancelsAutoMute() {
+        val ws = openMic()
+        now = 20_000
+        record()
+        request("GET", "/api/sessions?scope=assistant")
+        link.onMessage(ws, ByteArray(FRAME_BYTES) { 3 }.toByteString())
+        json("[$running]")
+        awaitAssistantCheck()
+        assertTrue(changes.isEmpty())
+        assertNotNull(link.frames.nextPlayback())
+        now += 20_000
+        record()
+        request("GET", "/api/sessions?scope=assistant")
+        link.mute(true)
+        assertTrue(changes.next().muted)
+        link.mute(false)
+        assertFalse(changes.next().muted)
+        record()
+        json("[$running]")
+        awaitAssistantCheck()
+        assertTrue(changes.isEmpty())
+        assertTrue(cues.isEmpty())
+    }
+
+    @Test fun lostVoiceRecoversBeforeANewCountdownAndAutoMuteDefersFurtherRestarts() {
+        val ws = openMic()
+        now = 19_000
+        link.onMessage(ws, """{"type":"state"}""")
+        assertEquals(Routes(), changes.next().routes)
+        now = 25_000
+        json("[$running]")
+        link.tick()
+        request("GET", "/api/sessions?scope=assistant")
+        awaitAssistantCheck()
+        assertTrue(changes.isEmpty())
+        now = 29_000
+        link.onMessage(ws, """{"type":"heartbeat"}""")
+        json("""{"prompt_delivery":"submitted"}""")
+        link.tick()
+        assertFalse(JSONObject(request("POST", "/api/assistant/voice/restart").body.readUtf8()).getBoolean("force"))
+        assertEquals(VoiceStatus.RESTARTING, changes.next().voice)
+        link.onMessage(ws, streams)
+        assertEquals(VoiceStatus.READY, changes.next().voice)
+        record()
+        now += 19_999
+        record()
+        assertTrue(changes.isEmpty())
+        now++
+        json("[$running]")
+        record()
+        request("GET", "/api/sessions?scope=assistant")
+        assertTrue(changes.next().muted)
+        link.onMessage(ws, """{"type":"state"}""")
+        assertTrue(changes.next().muted)
+        now += 70_000 // Also past recovery's one-minute cooldown.
+        link.onMessage(ws, """{"type":"heartbeat"}""")
+        json("[$running]")
+        link.tick()
+        request("GET", "/api/sessions?scope=assistant")
+        awaitAssistantCheck()
+        assertTrue(changes.isEmpty())
+        assertEquals(7, backend.requestCount)
+    }
+
     @Test fun oversizedHttpResponseCannotStartSharing() {
         json("""{"available":true,"busy":false}""" + " ".repeat(300_000))
         link.start()

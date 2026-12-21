@@ -102,6 +102,45 @@
             android:text="@string/earphone_help" />
 
         <CheckBox
+            android:id="@+id/autoMute"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:minHeight="48dp"
+            android:text="@string/auto_mute"
+            android:textSize="16sp" />
+
+        <TextView
+            style="@style/Detail"
+            android:text="@string/auto_mute_help" />
+
+        <LinearLayout
+            android:id="@+id/autoMuteTimeout"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center_vertical"
+            android:visibility="gone">
+
+            <TextView
+                style="@style/Label"
+                android:layout_width="0dp"
+                android:layout_weight="1"
+                android:labelFor="@+id/autoMuteSeconds"
+                android:text="@string/auto_mute_seconds" />
+
+            <EditText
+                android:id="@+id/autoMuteSeconds"
+                style="@style/Input"
+                android:layout_width="96dp"
+                android:layout_marginTop="0dp"
+                android:importantForAutofill="no"
+                android:imeOptions="actionDone"
+                android:inputType="number"
+                android:selectAllOnFocus="true" />
+        </LinearLayout>
+
+        <CheckBox
             android:id="@+id/inboxAlerts"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

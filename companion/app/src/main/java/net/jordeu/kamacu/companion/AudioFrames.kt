@@ -16,6 +16,7 @@ class AudioFrames(private val send: (ByteArray) -> Unit) {
     private val lock = ReentrantLock()
     private val recording = lock.newCondition()
     private var closed = false
+    @Volatile internal var observeMic: ((Capture, ShortArray) -> Unit)? = null
     @Volatile
     var capture: Capture? = null
         private set
@@ -27,6 +28,14 @@ class AudioFrames(private val send: (ByteArray) -> Unit) {
     inner class Capture {
         fun submit(frame: ByteArray) = lock.withLock {
             if (this === capture && frame.size == FRAME_BYTES) send(frame)
+        }
+
+        @Volatile internal var silence: SilenceTimer? = null
+
+        // Never call the connection under the frame lock. It takes its own
+        // lock before checking the capture is still current.
+        internal fun observe(samples: ShortArray) {
+            if (silence != null && samples.size == FRAME_BYTES / 2) observeMic?.invoke(this, samples)
         }
     }
 

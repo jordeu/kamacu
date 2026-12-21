@@ -43,6 +43,10 @@
     <string name="next_track">Next track</string>
     <string name="previous_track">Previous track</string>
     <string name="button_off">Off</string>
+    <string name="auto_mute">Auto-mute after silence</string>
+    <string name="auto_mute_help">Mute the mic when neither of you is talking. A double beep lets you know when it mutes.</string>
+    <string name="auto_mute_seconds">Silence (seconds)</string>
+    <string name="invalid_auto_mute_seconds">Enter a number from %1$d to %2$d.</string>
     <string name="save">Save settings</string>
     <string name="audio_channel">Assistant audio</string>
     <string name="invalid_address">Use a private HTTPS address without a path, credentials or query. HTTP is for local tunnels only.</string>

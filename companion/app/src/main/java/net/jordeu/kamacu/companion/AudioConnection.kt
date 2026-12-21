@@ -83,6 +83,7 @@ class AudioConnection(
         pending = null
         voiceCall?.cancel()
         voiceCall = null
+        frames.observeMic = null
         socket?.cancel()
         socket = null
     }
@@ -95,11 +96,26 @@ class AudioConnection(
     @Synchronized
     fun toggleMute() = mute(!state.muted)
 
+    // The recorder already wakes every 20 ms while the mic is open, including
+    // with the screen locked. Check the assistant again at the deadline in
+    // case it started working since the last periodic status check.
+    @Synchronized
+    private fun observeMic(capture: AudioFrames.Capture, samples: ShortArray) {
+        if (stopped || frames.capture !== capture || state.assistantPending || state.voice == VoiceStatus.RESTARTING) return
+        val timer = capture.silence ?: return
+        val time = now()
+        timer.microphone(time, samples)
+        if (pending == null && timer.needsCheck(time, lastCheck)) checkAssistant()
+    }
+
     // The host sends ready before Android requests audio focus and opens
     // the speaker. Only start an assistant after both steps have succeeded.
     @Synchronized
     fun phoneReady() {
-        if (!stopped && state.assistantPending && pending == null) checkAssistant()
+        if (!stopped && state.assistantPending && pending == null) {
+            frames.observeMic = ::observeMic
+            checkAssistant()
+        }
     }
 
     // The server expects the literal text "ping", not a WebSocket control frame.
@@ -126,6 +142,7 @@ class AudioConnection(
     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
         if (stopped || bytes.size != FRAME_BYTES) return
         lastReceived = now()
+        if (state.routes.playing > 0) frames.capture?.silence?.playback(lastReceived, bytes)
         frames.receive(bytes)
     }
 
@@ -190,6 +207,7 @@ class AudioConnection(
 
     private fun update(next: Sharing) {
         if (state == next) return
+        if (next.voice == VoiceStatus.RESTARTING) frames.capture?.silence?.reset()
         state = next
         frames.route(next.routes, next.muted)
         changed(next)
@@ -230,7 +248,17 @@ class AudioConnection(
         if (!session.getBoolean("assistant") || session.getString("status") != "running" ||
             (assistantId != null && assistantId != id)
         ) return fail(Failure.EXITED)
-        if (assistantId != null) return
+        if (assistantId != null) {
+            // A working assistant can be silent while preparing a reply. The
+            // regular health checks will tell us when it's idle again. Speech,
+            // unmute or a new capture during this request invalidates expiry.
+            val timer = frames.capture?.silence
+            if (timer != null && timer.due(lastCheck) && session.optString("agentStatus") != "working") {
+                mute(true)
+                timer.cue()
+            }
+            return
+        }
         assistantId = id
         if (voiceControl != null) recovery = VoiceRecovery()
         lastCheck = now()

@@ -22,15 +22,25 @@ class Settings(context: Context) {
     var inboxAlerts: Boolean
         get() = prefs.getBoolean("inbox_alerts", true)
         set(enabled) { prefs.edit { putBoolean("inbox_alerts", enabled) } }
+    val autoMute get() = AutoMuteSettings(
+        enabled = prefs.getBoolean("auto_mute", false),
+        seconds = prefs.getInt("auto_mute_seconds", AutoMuteSettings.DEFAULT_SECONDS)
+            .takeIf { it in AutoMuteSettings.RANGE } ?: AutoMuteSettings.DEFAULT_SECONDS,
+    )
     val hasToken get() = prefs.contains("token")
 
     // A blank field preserves an existing token only for the exact saved origin.
     // The settings screen never reads the old secret back into an EditText.
-    fun save(origin: String, token: String, forget: Boolean, button: ButtonMapping, alerts: Boolean = inboxAlerts): Boolean {
+    fun save(
+        origin: String, token: String, forget: Boolean, button: ButtonMapping,
+        alerts: Boolean = inboxAlerts, autoMute: AutoMuteSettings = this.autoMute,
+    ): Boolean {
         val changed = origin != address || token.isNotEmpty() || forget
         prefs.edit {
             if (changed) putLong("server_version", serverVersion + 1)
             putBoolean("inbox_alerts", alerts)
+            putBoolean("auto_mute", autoMute.enabled)
+            putInt("auto_mute_seconds", autoMute.seconds)
             putString("origin", origin)
             putString("mapping", button.name)
             if (token.isNotEmpty()) {

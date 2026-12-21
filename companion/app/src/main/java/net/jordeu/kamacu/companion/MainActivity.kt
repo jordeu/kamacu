@@ -60,6 +60,9 @@ class MainActivity : ComponentActivity() {
         ).apply { setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
         ui.preferences.address.doAfterTextChanged { tokenHint() }
         ui.preferences.token.doAfterTextChanged { tokenHint() }
+        ui.preferences.autoMute.setOnCheckedChangeListener { _, enabled ->
+            ui.preferences.autoMuteTimeout.isVisible = enabled
+        }
         ui.mic.setOnClickListener {
             val current = calls.sharing ?: return@setOnClickListener
             control(if (current.muted) AudioService.UNMUTE else AudioService.MUTE)
@@ -99,6 +102,9 @@ class MainActivity : ComponentActivity() {
                 address.setText(saved.address)
                 earphone.setSelection(saved.button.ordinal)
                 inboxAlerts.isChecked = saved.inboxAlerts
+                val mute = saved.autoMute
+                autoMute.isChecked = mute.enabled
+                autoMuteSeconds.setText("%d".format(mute.seconds))
                 forget.isChecked = false
                 tokenHint()
                 root.scrollTo(0, 0)
@@ -107,6 +113,7 @@ class MainActivity : ComponentActivity() {
                 token.text.clear()
                 address.error = null
                 token.error = null
+                autoMuteSeconds.error = null
             }
             root.isVisible = visible
         }
@@ -124,16 +131,22 @@ class MainActivity : ComponentActivity() {
     private fun saveSettings() = with(ui.preferences) {
         val origin = Server.parse(address.text.toString())?.origin
         val entered = token.text.toString().trim()
+        val seconds = autoMuteSeconds.text.toString().toIntOrNull()?.takeIf { it in AutoMuteSettings.RANGE }
         if (origin == null) {
             address.error = getString(R.string.invalid_address)
             address.requestFocus()
         } else if (Server.parse(origin, entered) == null) {
             token.error = getString(R.string.invalid_token)
             token.requestFocus()
+        } else if (autoMute.isChecked && seconds == null) {
+            val range = AutoMuteSettings.RANGE
+            autoMuteSeconds.error = getString(R.string.invalid_auto_mute_seconds, range.first, range.last)
+            autoMuteSeconds.requestFocus()
         } else {
             try {
                 val mapping = ButtonMapping.entries[earphone.selectedItemPosition]
-                val newServer = saved.save(origin, entered, forget.isChecked, mapping, inboxAlerts.isChecked)
+                val mute = AutoMuteSettings(autoMute.isChecked, seconds ?: saved.autoMute.seconds)
+                val newServer = saved.save(origin, entered, forget.isChecked, mapping, inboxAlerts.isChecked, mute)
                 showSettings(false)
                 render(CallState())
                 if (saved.inboxAlerts && Build.VERSION.SDK_INT >= 33 && !allowed(Manifest.permission.POST_NOTIFICATIONS)) {
