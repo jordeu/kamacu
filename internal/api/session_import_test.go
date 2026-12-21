@@ -269,6 +269,9 @@ func TestSessionImportResume(t *testing.T) {
 				t.Fatalf("status %+v", a)
 			}
 			diff := e.request(t, "GET", "tasks/"+itoa(id)+"/diff", nil, 200)
+			if diff["worktreePath"] != canonicalPath(repo) {
+				t.Fatalf("diff root = %v, want checkout %q", diff["worktreePath"], repo)
+			}
 			if files := diff["files"].([]any); len(files) != 2 || files[1].(map[string]any)["path"] != "nested folder/dirty.txt" {
 				t.Fatalf("diff is not relative to the original checkout: %+v", files)
 			}
@@ -568,7 +571,8 @@ func TestSessionImportBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := os.Environ()
-	e := newImportEnv(t, "claude", "codex")
+	e := newImportEnv(t, "claude", "codex", "code")
+	t.Setenv("VISUAL", "code")
 	repo := gitRepoWithCommit(t)
 	gitIn(t, repo, "remote", "add", "origin", "git@github.com:example/Atlas.git")
 	_, codex := e.history(t, "codex", repo)

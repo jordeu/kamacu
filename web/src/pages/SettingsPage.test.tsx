@@ -12,7 +12,12 @@ const github = vi.hoisted(() => ({
   status: vi.fn(() => ({ data: { gh_available: true, version: "", warning: "" } })),
 }));
 vi.mock("@/api/settings", () => ({
-  useSettings: () => ({ data: { github_integration: { value: github.enabled } } }),
+  useSettings: () => ({ data: {
+    github_integration: { value: github.enabled },
+    ide_editor: { value: "custom" },
+    ide_ssh_host: { value: "" },
+    ide_url_template: { value: "editor://file{file}" },
+  } }),
   useSaveSetting: () => ({}),
 }));
 vi.mock("@/api/queries", () => ({ useGithubStatus: github.status, useProjects: () => ({data: []}), useWorkspaces: () => ({data: []}) }));
@@ -56,7 +61,7 @@ describe("settings categories", () => {
   it("keeps each control in its expected category with labelled panels", () => {
     const html = render();
     const expected = {
-      workspace: ["Worktree base directory", "Shell", "Branch name template", "Browser notifications", "Telegram inbox"],
+      workspace: ["Worktree base directory", "Shell", "Branch name template", "Open in IDE", "Preferred editor", "SSH host (optional)", "Editor URL template", "Browser notifications", "Telegram inbox"],
       agents: ["Agent controls", "Import recent sessions", "Integration controls", "Profile controls", "Scratchpad controls", "Monitor controls", "Notification model controls", "Notification rules controls", "Inbox agent controls"],
       isolation: ["Task isolation"],
       context: ["Always included", "Edit rules for"],

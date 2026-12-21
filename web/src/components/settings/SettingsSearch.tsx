@@ -29,6 +29,12 @@ const destinations = [
     keywords: "git slug title id",
   },
   {
+    title: "Open in IDE",
+    section: "workspace",
+    target: "open-in-ide",
+    keywords: "diff editor worktree detect automatic vs code vscode cursor windsurf intellij idea jetbrains toolbox goland pycharm webstorm phpstorm rubymine clion rider rustrover datagrip dataspell zed ssh host remote url template",
+  },
+  {
     title: "Browser notifications",
     section: "workspace",
     target: "delivery",

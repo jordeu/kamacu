@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"kamacu/internal/ide"
 	"kamacu/internal/session"
 )
 
@@ -50,6 +51,9 @@ export const hasTile = (id: string) => tileCache.has(tileKey(id));
 	task := createTask(t, srv, pid, "Cache map tiles offline")
 	id := taskID(t, task)
 	wt := task["worktree_path"].(string)
+	// Simulate a published task branch without ever fetching or pushing.
+	gitC(t, wt, "remote", "add", "upstream", "git@github.com:maps/offline.git")
+	gitC(t, wt, "update-ref", "refs/remotes/upstream/"+gitC(t, wt, "branch", "--show-current"), "HEAD")
 	putGuidance(t, filepath.Join(wt, "src/cache.ts"), strings.Replace(original,
 		"  return download(key, false);",
 		"  return download(key, true);\n", 1))
@@ -87,12 +91,32 @@ export const hasTile = (id: string) => tileCache.has(tileKey(id));
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "../../web/dist/index.html") })
 	ui := httptest.NewServer(mux)
 	defer ui.Close()
-	cmd := exec.Command("node", "../../scripts/diff-review-browser-check.cjs", fmt.Sprintf("%s/projects/%d/tasks/%d", ui.URL, pid, id), wt)
+	cmd := exec.Command("node", "../../scripts/diff-review-browser-check.cjs", fmt.Sprintf("%s/projects/%d/tasks/%d", ui.URL, pid, id), wt, task["branch"].(string), gitC(t, wt, "rev-parse", "HEAD"))
+	cmd.Env = os.Environ()
+	// Exercise the real automatic desktop route with a recorder. Never
+	// open an application on the machine running the browser test.
+	bin := t.TempDir()
+	launcher := filepath.Join(bin, "code")
+	log := filepath.Join(bin, "opened")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$IDE_TEST_LOG\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("IDE_TEST_LOG", log)
+	t.Setenv("DISPLAY", ":test")
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("VISUAL", "code")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if apps := ide.Detect(); len(apps) == 0 || apps[0].Launcher != launcher {
+		t.Fatal("expected the test launcher to be selected")
+	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if s.Observation().Input != 1 {
 		t.Fatalf("want exactly one prompt, got %d", s.Observation().Input)
+	}
+	if got, err := os.ReadFile(log); err != nil || string(got) != wt+"\n" {
+		t.Fatalf("opened %q (%v), want just the task worktree %q", got, err, wt)
 	}
 }

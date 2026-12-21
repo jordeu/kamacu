@@ -72,6 +72,8 @@ Check the version printed above. If you [built from source](operations.md#develo
 
 On a fresh install, **Welcome to Kamacu** opens a two-step setup wizard. Choose **Skip setup** to [start from scratch](#start-a-project-from-scratch) or [add a repository](#add-a-repository). You can also bring your existing conversations onto the board.
 
+The wizard shows which desktop editor **Diff → Open in IDE** will use. Kamacu detects installed editors automatically, even if you skip setup. If you connect from a different computer, see [Open in IDE](settings.md#open-in-ide) to set an SSH host.
+
 1. **Choose a default coding agent.** Kamacu looks for Claude Code, Codex, OpenCode and Pi on the server’s PATH and checks their local history. **Last used** shows the last activity found, even for an older session. **History** defaults to seven days. Kamacu suggests the installed agent with the most conversations in the selected period.
 
    ![Kamacu detects three installed CLIs and suggests Codex based on 12 recent sessions](images/setup-agents.png)

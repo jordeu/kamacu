@@ -19,6 +19,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { rangeQuote } from "@/lib/diff-lines";
+import { GitHubAction } from "./GitHubAction";
 import {
   agentAvailable,
   currentNote,
@@ -59,11 +60,13 @@ export function ReviewDialogContent(props: ComponentProps<typeof DialogContent>)
 
 export function NoteEditor({
   taskId,
+  diff,
   state,
   save,
   close,
 }: {
   taskId: number;
+  diff: DiffResponse;
   state: EditorState;
   save: (note: Draft) => void;
   close: () => void;
@@ -137,6 +140,9 @@ export function NoteEditor({
                   onChange={(event) => setEnd(Number(event.target.value))}
                 />
               </label>
+              {typeof quote === "string" && (
+                <GitHubAction diff={diff} file={file} side={draft.side} start={start} end={end} />
+              )}
             </div>
             {quote === null ? (
               <p role="alert" className="mt-2 text-sm text-amber-200">

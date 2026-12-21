@@ -28,6 +28,7 @@ func DiffRoutes(mux *http.ServeMux, db *sql.DB, wt *worktree.Service, mgr *sessi
 	mux.HandleFunc("GET /api/tasks/{id}/diff/content", h.getContent)
 	mux.HandleFunc("PUT /api/tasks/{id}/diff/viewed", h.setViewed)
 	mux.HandleFunc("POST /api/tasks/{id}/diff/feedback", h.sendFeedback)
+	mux.HandleFunc("POST /api/tasks/{id}/open-ide", h.openIDE)
 }
 
 type diffHandlers struct {
@@ -137,7 +138,8 @@ func (h *diffHandlers) get(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, struct {
 		*diff.Diff
 		Feedback *diffFeedback `json:"feedback,omitempty"`
-	}{d, feedback})
+		GitHub   *diffGitHub   `json:"github,omitempty"`
+	}{d, feedback, h.githubForDiff(r.Context(), id, d)})
 }
 
 // diffTaskScope is the task grounding BOTH diff endpoints share: the path id,

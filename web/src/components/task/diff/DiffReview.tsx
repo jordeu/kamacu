@@ -4,6 +4,7 @@ import {
   ArrowUp,
   ChevronDown,
   Columns2,
+  ExternalLink,
   History,
   Maximize,
   MessageSquare,
@@ -35,7 +36,9 @@ import {
 import { DiffFileSection } from "../DiffFileSection";
 import { FileTree } from "../FileTree";
 import { FilterBar } from "./FilterBar";
+import { GitHubAction } from "./GitHubAction";
 import { NoteEditor, PreviousFeedback, ReviewPreview } from "./ReviewDialogs";
+import { useOpenIDE } from "./useOpenIDE";
 import { useReviewNotes } from "./use-review-notes";
 import "./review.css";
 
@@ -76,6 +79,7 @@ export default function DiffReview({
   const [jump, setJump] = useState<{ path: string }>();
   const lastJump = useRef<typeof jump>(undefined);
   const [history, setHistory] = useState(false);
+  const ide = useOpenIDE(taskId, diff.worktreePath);
   const notes = useReviewNotes(taskId, diff, session, refresh);
   const { feedback, updated, removed, baseChanged } = useMemo(
     () => changesSinceFeedback(diff),
@@ -388,6 +392,19 @@ export default function DiffReview({
           )}
           <button
             type="button"
+            className="open-ide"
+            title="Open worktree in IDE"
+            aria-label="Open in IDE"
+            data-local-only=""
+            disabled={ide.disabled}
+            onClick={ide.openRoot}
+          >
+            <ExternalLink />
+            <span>Open in IDE</span>
+          </button>
+          <GitHubAction diff={diff} />
+          <button
+            type="button"
             title="Refresh diff"
             aria-label="Refresh diff"
             disabled={refreshing}
@@ -408,6 +425,7 @@ export default function DiffReview({
             {fullscreen ? <Minimize /> : <Maximize />}
           </button>
         </div>
+        {ide.notice}
         {showStatus && (
           <div className="review-status">
             {feedback && (
@@ -544,6 +562,7 @@ export default function DiffReview({
                 key={diff.mergeBase + ":" + fileKey(file)}
                 taskId={taskId}
                 comparison={diff}
+                ide={ide}
                 open={open}
                 setOpen={(v) => {
                   if (!v && selected) closeFind();
@@ -571,6 +590,7 @@ export default function DiffReview({
       {active && notes.editor && (
         <NoteEditor
           taskId={taskId}
+          diff={diff}
           state={notes.editor}
           save={notes.save}
           close={notes.closeEditor}

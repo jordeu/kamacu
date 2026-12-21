@@ -305,6 +305,7 @@ func TestCatalogCoversAPI(t *testing.T) {
 		}
 	}
 	for route, reason := range map[string]string{
+		"POST /api/tasks/{id}/open-ide":     "requires an interactive local browser on the server desktop",
 		"POST /api/assistant/voice/restart": "reserved for the companion holding the live audio connection",
 		"POST /api/presence/heartbeat":      "browser activity must never be impersonated",
 		"GET /api/frontends/ws":             "only browser tabs register for commands",

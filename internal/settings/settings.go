@@ -15,6 +15,9 @@ import (
 const (
 	KeyBrowserNotifications    = "browser_notifications"
 	KeyWorktreeBase            = "worktree_base"
+	KeyIDEEditor               = "ide_editor"
+	KeyIDESSHHost              = "ide_ssh_host"
+	KeyIDEURLTemplate          = "ide_url_template"
 	KeyShell                   = "shell"
 	KeyBranchTemplate          = "branch_template"
 	KeyDoneSessionTTL          = "done_session_ttl"
@@ -26,7 +29,10 @@ const (
 
 // Defaults maps each setting key to its code default. Absent row = default.
 var Defaults = map[string]string{
-	KeyCustomPrompts: "[]",
+	KeyCustomPrompts:  "[]",
+	KeyIDEEditor:      "auto",
+	KeyIDESSHHost:     "",
+	KeyIDEURLTemplate: "",
 	// Automatic notification processing is opt-in.
 	KeyNotificationAutoProcess: "off",
 	KeyWorktreeBase:            "~/.kamacu/worktrees/", // WT-01; stored raw, expanded at use

@@ -2,6 +2,8 @@ import { useState } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, FolderGit2, GitBranch, Loader2, RefreshCw, Search } from "lucide-react";
 import { useNavigate } from "react-router";
 import { useWorkspaces } from "@/api/queries";
+import { useSettings } from "@/api/settings";
+import { editorLabels, selectedEditor } from "@/lib/ide";
 import {
   useImportSessions, useRecentSessions, useSetupStatus,
   type Engine, type ImportProposal, type ProposedProject, type RecentSession,
@@ -240,6 +242,8 @@ function Wizard({ firstRun, initialWorkspace }: { firstRun: boolean; initialWork
   const { data: workspaces } = useWorkspaces();
   const { setActiveWorkspaceId } = useActiveWorkspace();
   const scan = useRecentSessions(days);
+  const settings = useSettings();
+  const editor = selectedEditor(settings.data?.ide_editor);
   const proposal = scan.data;
   const save = useImportSessions();
   const navigate = useNavigate();
@@ -300,7 +304,12 @@ function Wizard({ firstRun, initialWorkspace }: { firstRun: boolean; initialWork
           </header>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <SessionRange days={days} change={(n) => { setDays(n); setSelected(new Set()); save.reset(); }} />
-            <Button variant="ghost" size="sm" onClick={() => { save.reset(); setSelected(new Set()); void scan.refetch(); }} disabled={scan.isFetching || save.isPending}>
+            <Button variant="ghost" size="sm" onClick={() => {
+              save.reset();
+              setSelected(new Set());
+              void scan.refetch();
+              if (firstRun) void settings.refetch();
+            }} disabled={scan.isFetching || save.isPending}>
               <RefreshCw className={cn(scan.isFetching && "animate-spin")} /> Rescan
             </Button>
           </div>
@@ -309,6 +318,16 @@ function Wizard({ firstRun, initialWorkspace }: { firstRun: boolean; initialWork
           {proposal?.warnings?.map((message) => <p role="status" key={message} className="text-amber-400">{message}</p>)}
           {proposal && !review && (
             <AgentOptions proposal={proposal} choice={choice} choose={setEngine} firstRun={firstRun} />
+          )}
+          {firstRun && !review && settings.data?.ide_editor && (
+            <div className="rounded-xl border bg-card/60 p-4 text-sm">
+              <h2 className="font-semibold">Open in IDE</h2>
+              <p className="mt-1 text-muted-foreground">
+                {editor && editor !== "none"
+                  ? `Diff will use ${editorLabels[editor]}. You can change this in Settings → Workspace.`
+                  : "No editor selected. Install one and rescan, or choose one later in Settings → Workspace."}
+              </p>
+            </div>
           )}
           {proposal && review && (
             <>

@@ -31,10 +31,14 @@ import (
 // Diff is the response shape GET /api/tasks/{id}/diff returns — the EXACT
 // contract the 05-04 frontend renders against (05-RESEARCH.md Pattern 4).
 type Diff struct {
-	Base      string `json:"base"`
-	MergeBase string `json:"mergeBase"`
-	Totals    Totals `json:"totals"`
-	Files     []File `json:"files"`
+	// Paths in Files are relative to the checkout root, even for an
+	// imported task whose terminal starts in a subdirectory.
+	WorktreePath string `json:"worktreePath"`
+	Branch       string `json:"-"` // actual checkout, empty for a detached HEAD
+	Base         string `json:"base"`
+	MergeBase    string `json:"mergeBase"`
+	Totals       Totals `json:"totals"`
+	Files        []File `json:"files"`
 }
 
 // Totals is the "N files changed, +A −B" header data. Uncommitted/Unpushed

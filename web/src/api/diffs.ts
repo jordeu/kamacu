@@ -7,6 +7,15 @@ import type { ApiError } from "./client";
  * Line.text includes the unified patch marker.
  */
 export interface DiffResponse {
+  worktreePath: string;
+  github?: {
+    repository: string;
+    branch?: string;
+    defaultBranch?: string;
+    prNumber?: number;
+    prFiles?: Record<string, string>;
+    missing?: Record<string, boolean>;
+  };
   base: string;
   mergeBase: string;
   feedback?: DiffFeedback;

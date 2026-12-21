@@ -78,6 +78,34 @@ Under **Prompts → Add prompt**, give a frequent instruction a short name such 
 
 ![Two saved prompts with controls for editing, deleting and creating prompts](images/prompts.png)
 
+## Open in IDE
+
+Select **Open in IDE** in a task’s [Diff tab](tour.md#review-the-patch) to open the worktree. **Automatic** is the default. Kamacu checks the server’s PATH, JetBrains Toolbox scripts and apps, Snap and Flatpak launchers, standalone installs under `/opt` and `~/.local`, and macOS application bundles. It doesn’t run editors during detection.
+
+If several editors are installed, Kamacu prefers a recognized launcher in `VISUAL`, then `EDITOR`, then IntelliJ IDEA, VS Code and the remaining presets in menu order. Go to **Settings → Workspace → Open in IDE** and select **Detect** to rescan after installing an editor. A manual selection stays in effect until you switch back to **Automatic**. The choice and SSH host apply to all projects and devices.
+
+### Local or remote
+
+- **Same desktop.** Leave **SSH host** empty. With a direct localhost connection and a graphical session, Kamacu starts the detected launcher for the selected editor. This can open a new project in standalone IntelliJ IDEA without Toolbox. If the launcher fails to start, use **Try editor link**.
+- **Different machines.** Detection sees the Kamacu server. If only your laptop has the editor, choose it from the full list. Enter an SSH alias such as `home-box` or `dev@home-box` that works from the laptop. For a nonstandard port, configure an alias in `~/.ssh/config`. Set the host even when you reach Kamacu through a localhost tunnel. Kamacu cannot infer the SSH destination from a proxy or a tunnel.
+
+Remote connections use the browser’s registered editor URL handler. The browser may ask for permission to open it. Install [Remote – SSH](https://code.visualstudio.com/docs/remote/ssh) for VS Code, the matching SSH support for Cursor or Windsurf, or use Zed’s built-in SSH support. For JetBrains editors, [Toolbox SSH links](https://www.jetbrains.com/help/toolbox-app/gettings-started-with-ssh.html) open the project only and require compatible remote development support. Local JetBrains **browser links** look up the worktree folder name among open or recent projects. Open the folder once in the IDE first if you use those links.
+
+### Custom links
+
+For another desktop handler, choose **Custom URL template**. Try `vscode-insiders://file{file}:{line}` or `vscode-insiders://vscode-remote/ssh-remote+{host}{file}:{line}`. Use a trusted desktop scheme with `://`. Web URLs, scripts, shell commands and unknown placeholders are rejected. Keep passwords and tokens out of these global settings.
+
+| Placeholder | Substitution |
+| --- | --- |
+| `{path}` | Absolute worktree root |
+| `{file}` | Absolute target file, or the worktree root for the toolbar action |
+| `{line}` | One-based file line. For the worktree it is empty, and a `:{line}` suffix is removed. |
+| `{host}` | SSH host. Include this placeholder exactly when the SSH host setting is filled. |
+
+Kamacu URL-encodes values and keeps path separators. Include `{file}` for file actions or use `{path}` alone for project-only links.
+
+The same settings are available through [MCP](mcp.md#common-workflows) and `GET /api/settings`. The `ide_editor` entry lists `options` and, when available, `detected` IDs in preference order. To override one setting, send a JSON body such as `{"value":"vscode"}` to `PUT /api/settings/ide_editor`. The other keys are `ide_ssh_host` and `ide_url_template`. Reset a key by saving its `default`.
+
 ## GitHub
 
 1. Install the GitHub CLI on the Kamacu host and run `gh auth login`. Check the account with `gh auth status`.

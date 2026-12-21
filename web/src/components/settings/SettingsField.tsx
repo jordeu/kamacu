@@ -22,6 +22,7 @@ interface SettingsFieldProps {
   help: ReactNode;
   mono?: boolean;
   control?: "input" | "select" | "textarea";
+  optionLabels?: Record<string, string>;
 }
 
 /**
@@ -44,6 +45,7 @@ export function SettingsField({
   help,
   mono = false,
   control = "input",
+  optionLabels,
 }: SettingsFieldProps) {
   const id = useId();
   const save = useSaveSetting(settingKey);
@@ -150,7 +152,7 @@ export function SettingsField({
           <SelectContent>
             {entry.options?.map((option) => (
               <SelectItem key={option} value={option}>
-                {option}
+                {optionLabels?.[option] ?? option}
               </SelectItem>
             ))}
           </SelectContent>

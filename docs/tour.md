@@ -95,6 +95,12 @@ Open **Diff** to compare the worktree with the task base. Choose **Code** to rea
 
 For more room to read the code, select **Full screen diff** next to **Refresh diff**. Press **Esc** or select **Exit full screen** to return to the task. Your filters and draft notes stay in place.
 
+Select **Open in IDE** to open the worktree in your [automatically detected editor](settings.md#open-in-ide). The arrow in a text file’s header opens the first visible line on the new side, or the first change if collapsed. To pick an exact line, open the full file, choose **New**, enter the line, press **Go**, then choose **Open line … in IDE**. Deleted files, binary files and project-only editor links have no IDE file action.
+
+**Open on GitHub** opens a new tab when the project has a GitHub remote or a linked repository. Kamacu looks for the task branch in the checkout’s remote-tracking refs. If it can’t find a pushed branch, it opens the task’s pull request or the default branch. Hover over the action to see which destination it will use. After a push, refresh the diff to pick up the new ref.
+
+Use the GitHub icon on a file, in the full-file reader, or beside a review note’s line range. Old lines and deleted files open at the merge base. For a pull request, the link opens the corresponding side in **Files changed**. Local edits may shift line numbers. Newly added files without a published copy become available after you push them.
+
 Open **Customize** to show only certain extensions or hide them. For example, choose **Code**, **Only** and `.go` to skip Go tests. You can enter several extensions separated by commas, including a suffix like `.test.ts`. If XML describes screens in your project, move `.xml` from Config to Code for this task. **Reset** clears the filters and restores the default file types.
 
 Filter paths in the file tree or open **Find in patch** to search the visible files, including collapsed ones. Reveal lines above or below a change, open the full file at your reading position, or switch to **Split** when there’s room. Mark a file **Viewed** when you finish and use the down arrow to jump to the next unviewed file. On a phone, use the file picker and look for the review filters under the funnel.

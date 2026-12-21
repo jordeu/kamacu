@@ -1,12 +1,14 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ChevronDown, ChevronUp } from "lucide-react";
-import { useTaskDiffContent, type Comparison, type DiffFile } from "@/api/diffs";
+import { ArrowLeft, ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
+import { useTaskDiffContent, type DiffResponse, type DiffFile } from "@/api/diffs";
 import { fileLines, lineAnchor, numberHunk, type Side } from "@/lib/diff-lines";
 import type { Anchor } from "@/lib/diff-review";
 import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { ReviewDialogContent } from "./ReviewDialogs";
 import { Button } from "@/components/ui/button";
+import type { IDEActions } from "./useOpenIDE";
 import { CodeText } from "./CodeText";
+import { GitHubAction } from "./GitHubAction";
 
 export type SourcePosition = { side: Side; line: number };
 const pageSize = 300;
@@ -17,13 +19,15 @@ export function FullFileDialog({
   file,
   taskId,
   comparison,
+  ide,
   initial,
   onClose,
   annotate,
 }: {
   file: DiffFile;
   taskId: number;
-  comparison: Comparison;
+  comparison: DiffResponse;
+  ide: IDEActions;
   initial: SourcePosition;
   onClose: () => void;
   annotate: (anchor: Anchor) => void;
@@ -119,8 +123,21 @@ export function FullFileDialog({
               </form>
             )}
             <span className="text-muted-foreground">Select a number to add a note</span>
+            {ide.openFile && side === "new" && current > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                data-local-only=""
+                disabled={ide.disabled}
+                onClick={() => ide.openFile?.(file.path, current)}
+              >
+                <ExternalLink /> Open line {current} in IDE
+              </Button>
+            )}
+            <GitHubAction diff={comparison} file={file} side={side} start={current} />
           </div>
         )}
+        {ide.notice}
         <div className="diff-full-source min-h-0 flex-1 overflow-auto">
           {error && (
             <div className="flex flex-wrap items-center gap-3 p-4 text-sm">

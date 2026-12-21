@@ -87,7 +87,7 @@ func outputSchema(name string) fields {
 	case "clean_eligible_worktrees":
 		return shape(fields{"total": number, "completed": number, "removed": number, "skipped": number, "done": flag}, "removed", "skipped", "done")
 	case "get_task_diff":
-		return shape(fields{"base": text, "mergeBase": text, "files": records, "totals": record, "feedback": record}, "base", "mergeBase", "files")
+		return shape(fields{"worktreePath": text, "base": text, "mergeBase": text, "files": records, "totals": record, "feedback": record, "github": record}, "base", "mergeBase", "files")
 	case "get_diff_content":
 		return shape(fields{"status": text, "reviewHash": text, "mergeBase": text, "oldText": nullableText, "newText": nullableText}, "reviewHash", "oldText", "newText")
 	case "send_diff_feedback":
@@ -189,9 +189,9 @@ func outputSchema(name string) fields {
 	case "get_inbox_agent_usage", "get_notification_usage":
 		return fields{"type": "object", "description": "Usage by model profile ID."}
 	case "get_settings":
-		return fields{"type": "object", "additionalProperties": shape(fields{"value": text, "default": text})}
+		return fields{"type": "object", "additionalProperties": shape(fields{"value": text, "default": text, "options": array(text, 0), "detected": array(text, 0), "local_launch": flag})}
 	case "set_setting":
-		return shape(fields{"value": text, "default": text})
+		return shape(fields{"value": text, "default": text, "options": array(text, 0), "detected": array(text, 0), "local_launch": flag})
 	case "get_assistant", "update_assistant":
 		return shape(fields{"agent": record, "prompts": record, "command_available": flag}, "agent", "prompts")
 	case "get_assistant_context", "update_assistant_context":

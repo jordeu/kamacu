@@ -514,6 +514,14 @@ func TestMCPInboxAndRules(t *testing.T) {
 
 func TestMCPConfiguration(t *testing.T) {
 	app := newTestApp(t)
+	app.call(t, "set_setting", fields{"key": "ide_editor", "value": "vscode"})
+	app.call(t, "set_setting", fields{"key": "ide_ssh_host", "value": "home"})
+	cfg := app.call(t, "get_settings", nil)
+	editor := cfg["ide_editor"].(fields)
+	if editor["value"] != "vscode" || editor["default"] != "auto" || editor["options"] == nil ||
+		cfg["ide_ssh_host"].(fields)["value"] != "home" || cfg["ide_url_template"].(fields)["value"] != "" {
+		t.Fatal(cfg)
+	}
 	app.call(t, "set_setting", fields{"key": "github_integration", "value": "off"})
 	if cfg := app.call(t, "get_settings", nil); cfg["github_integration"].(fields)["value"] != "off" {
 		t.Fatal(cfg)
