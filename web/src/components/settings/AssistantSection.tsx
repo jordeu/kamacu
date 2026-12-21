@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Link } from "react-router";
-import { AudioLines, BookOpen, ChevronDown, Monitor } from "lucide-react";
+import { AudioLines, BookOpen, ChevronDown, Download, ExternalLink, Monitor, Smartphone } from "lucide-react";
 import {
   useAssistantConfig, useAssistantContext, useSaveAssistant, useSaveAssistantContext,
   type AssistantConfig, type AssistantContext,
@@ -8,6 +8,7 @@ import {
 import { useIntegrations } from "@/api/integrations";
 import { useAgents } from "@/api/queries";
 import type { Agent } from "@/api/types";
+import { androidApkURL, latestReleaseURL } from "@/api/update";
 import { ContextChoices } from "@/components/ContextChoices";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -15,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useFrontend, type ControlMode } from "@/frontends/context";
+import { UpdateContext } from "@/lib/updateContext";
 
 const selectStyle = "min-h-10 w-full rounded-lg border border-input bg-background px-2 text-sm";
 const cardStyle = "grid min-w-0 content-start gap-4 rounded-xl border bg-card/60 p-4";
@@ -31,6 +33,7 @@ export function AssistantSection({ active }: { active: boolean }) {
       ) : (
         <p role="status" className="text-sm text-muted-foreground">Loading assistant…</p>
       )}
+      <AndroidCompanion />
       <AssistantContextSettings active={active} />
       <BrowserSettings />
     </div>
@@ -177,6 +180,44 @@ function AssistantContextSettings({ active }: { active: boolean }) {
         </div>
       </form>}
     </details>
+  );
+}
+
+function AndroidCompanion() {
+  const version = useContext(UpdateContext)?.status?.current;
+  const apk = androidApkURL(version);
+  return (
+    <section
+      id="android-companion"
+      tabIndex={-1}
+      aria-labelledby="android-companion-heading"
+      className={`${cardStyle} @container scroll-mt-28 scroll-mb-4 focus-visible:outline-2 focus-visible:outline-ring`}
+    >
+      <div className="space-y-2">
+        <h3 id="android-companion-heading" className="flex items-center gap-2 font-semibold">
+          <Smartphone className="size-4" aria-hidden /> Android companion app
+        </h3>
+        <p>Talk to the Kamacu assistant by voice from your Android phone, even with the screen locked.</p>
+      </div>
+      <div className="flex flex-col gap-2 @md:flex-row">
+        {apk && (
+          <Button asChild variant="outline">
+            <a href={apk} target="_blank" rel="noopener noreferrer">
+              <Download aria-hidden /> Download APK v{version}
+            </a>
+          </Button>
+        )}
+        <Button asChild variant={apk ? "link" : "outline"}>
+          <a href={latestReleaseURL} target="_blank" rel="noopener noreferrer">
+            Latest release on GitHub <ExternalLink aria-hidden />
+          </a>
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {!apk && "Download the .apk file under Assets. "}
+        On Android 12 or later, open the APK and select “Allow from this source” if prompted.
+      </p>
+    </section>
   );
 }
 

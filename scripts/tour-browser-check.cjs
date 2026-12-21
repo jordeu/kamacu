@@ -327,6 +327,9 @@ async function run() {
         workspaces: [{ id: 1, name: "Personal", is_default: true, usage_panels: [] }],
         pending: { state: "idle" },
         agents,
+        assistant: { agent: agents[1], prompts: { 2: "/voice" } },
+        "assistant/context": { items: [], selected: [], use_defaults: true, instructions: "" },
+        update: { current: "1.25.0", automatic_checks: true, stage: "idle" },
         "agents/status": empty ? [] : statuses,
         settings,
         "github/status": { gh_available: true },
@@ -762,6 +765,15 @@ async function run() {
     await finder.fill("mcp");
     await finder.press("Enter");
     await page.getByRole("heading", { name: "Kamacu integrations" }).waitFor();
+    await finder.fill("android apk");
+    await finder.press("Enter");
+    const companion = page.getByRole("region", { name: "Android companion app" });
+    await page.locator("#android-companion:focus").waitFor();
+    const latest = companion.getByRole("link", { name: "Latest release on GitHub" });
+    assert.equal(await latest.getAttribute("href"), "https://github.com/jordeu/kamacu/releases/latest");
+    assert.equal(await latest.getAttribute("target"), "_blank");
+    await companion.getByRole("link", { name: "Download APK v1.25.0" }).waitFor();
+    await shot("android-companion-settings");
     await finder.fill("branch");
     await finder.press("Enter");
     await page.getByLabel("Branch name template").waitFor();
@@ -793,6 +805,11 @@ async function run() {
     await finder.fill("telegram");
     await finder.press("Enter");
     await page.getByLabel("Bot token").waitFor();
+    await finder.fill("companion");
+    await finder.press("Enter");
+    await companion.waitFor();
+    assert.ok(await companion.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await shot("mobile-android-companion-settings");
     await page.goto(base + "/projects/1");
     await page.getByText(tasks[0].title, { exact: true }).waitFor();
     await shot("mobile");
