@@ -130,6 +130,15 @@ record monitoring and notification LLM interactions for troubleshooting.
 Server logs are always written to `~/.kamacu/kamacu.log`, rotating at 10 MiB
 with five numbered backups (`.1` is newest).
 
+For Inbox pages, Catch-up and message history, the `inbox read` debug entry
+records the view and sort direction. `lock_wait_us` measures time waiting for
+the Inbox lock and `pool_wait_us` measures time acquiring the database
+connection. `reconcile_us` covers session and snooze reconciliation.
+`sql_us` covers the result queries and row scans, including the pending count
+or history anchor check. Stored JSON decoding and HTTP encoding happen after
+the connection is released. `response_bytes` counts the bytes written by the
+handler. These entries omit message IDs, contents and raw query strings.
+
 Use these directories to inspect debug transcripts.
 
 ```text
