@@ -124,6 +124,12 @@ Use each of `claude`, `openai` and `gemini` at most once. Pass `[]` to hide all 
 
 Read `get_task` before editing the model. Pass the current overrides in `expected_agent_id` and `expected_model`. An explicit `agent_id: null` restores inheritance. Before creating a task, [discover the project’s context mode](#choose-task-context).
 
+**Discover Google Antigravity models.** With the user’s approval, run the installed [Antigravity CLI](agent-integration.md#google-antigravity) model catalog command. Save the desired IDs with `update_agent`.
+
+```json
+{"name":"discover_agent_models","arguments":{"engine":"antigravity","command":"agy"}}
+```
+
 **Work in a terminal.** List sessions by `task_id` or use `scope: "global"` for Scratchpad or `scope: "assistant"` for the assistant. With `include_orphaned: true`, surviving tmux rows can be reattached using `start_shell` with their original scope and `reattach_tmux_name`. A message pastes and submits once. Keys send the exact UTF-8 input without an extra Enter. Both can run commands. Use `encoding: "utf-8"` for readable output or the default base64 for arbitrary terminal bytes.
 
 ```json

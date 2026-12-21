@@ -70,9 +70,9 @@ type importReader interface {
 // task ID denotes the Scratchpad, which cannot become a board task.
 func sessionOwners(ctx context.Context, db importReader) (map[recent.Key]sessionOwner, error) {
 	rows, err := db.QueryContext(ctx, `SELECT t.id, t.project_id, p.workspace_id,
-		t.claude_session_id,t.codex_session_id,t.opencode_session_id,t.pi_session_id
+		t.claude_session_id,t.codex_session_id,t.opencode_session_id,t.pi_session_id,t.antigravity_session_id
 		FROM tasks t JOIN projects p ON p.id=t.project_id
-		UNION ALL SELECT 0,0,0,claude_session_id,codex_session_id,opencode_session_id,pi_session_id FROM global_task`)
+		UNION ALL SELECT 0,0,0,claude_session_id,codex_session_id,opencode_session_id,pi_session_id,antigravity_session_id FROM global_task`)
 	if err != nil {
 		return nil, err
 	}
@@ -80,11 +80,11 @@ func sessionOwners(ctx context.Context, db importReader) (map[recent.Key]session
 	owners := map[recent.Key]sessionOwner{}
 	for rows.Next() {
 		var owner sessionOwner
-		var ids [4]sql.NullString
-		if err := rows.Scan(&owner.TaskID, &owner.ProjectID, &owner.WorkspaceID, &ids[0], &ids[1], &ids[2], &ids[3]); err != nil {
+		var ids [5]sql.NullString
+		if err := rows.Scan(&owner.TaskID, &owner.ProjectID, &owner.WorkspaceID, &ids[0], &ids[1], &ids[2], &ids[3], &ids[4]); err != nil {
 			return nil, err
 		}
-		for i, engine := range []string{"claude", "codex", "opencode", "pi"} {
+		for i, engine := range []string{"claude", "codex", "opencode", "pi", "antigravity"} {
 			if ids[i].String != "" {
 				owners[recent.Key{Engine: engine, ID: ids[i].String}] = owner
 			}
@@ -189,7 +189,7 @@ func preferredAgent(a, b detectedAgent) bool {
 	return a.Default && !b.Default
 }
 
-// All four built-ins are enabled by migrations and startup backfills. Read
+// All built-ins are enabled by migrations and startup backfills. Read
 // their actual commands, including overrides, using the Agents page's probe.
 func (h *taskHandlers) detectAgents(ctx context.Context, result recent.Result, proposal *importProposal) error {
 	rows, err := h.db.QueryContext(ctx, `SELECT `+agentColumns+` FROM agents WHERE is_system=1 ORDER BY id`)

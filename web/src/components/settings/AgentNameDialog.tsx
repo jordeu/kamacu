@@ -125,6 +125,11 @@ function AgentNameForm({
                 Kamacu launches Claude Code using <code>claude</code> on the server’s PATH or the
                 server’s <code>--claude-bin</code> option. This field is for model discovery.
               </p>
+            ) : agent?.engine === "antigravity" ? (
+              <p className="text-xs text-muted-foreground">
+                Use <code>agy</code> 1.6.0 or later and sign in with <code>agy login</code> on the
+                Kamacu host. Kamacu starts an interactive session and manages conversation IDs.
+              </p>
             ) : (
               <p className="text-xs text-muted-foreground">
                 Runs in the task worktree. Use <code>{"{{worktree}}"}</code> or{" "}

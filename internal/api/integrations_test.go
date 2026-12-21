@@ -18,6 +18,7 @@ func TestIntegrationRoutes(t *testing.T) {
 	}{
 		{"claude", ".claude.json", ".claude/CLAUDE.md"},
 		{"pi", ".pi/agent/mcp.json", ".pi/agent/AGENTS.md"},
+		{"antigravity", ".gemini/config/mcp_config.json", ".gemini/config/AGENTS.md"},
 	} {
 		t.Run(tc.engine, func(t *testing.T) {
 			testIntegrationRoutes(t, tc.engine, tc.config, tc.instructions)
@@ -29,7 +30,11 @@ func testIntegrationRoutes(t *testing.T, engine, config, instructions string) {
 	t.Helper()
 	home := t.TempDir()
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, engine), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+	executable := engine
+	if engine == "antigravity" {
+		executable = "agy"
+	}
+	if err := os.WriteFile(filepath.Join(bin, executable), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)

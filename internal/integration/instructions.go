@@ -41,6 +41,8 @@ func optionalFile(path string) ([]byte, error) {
 func (m *Manager) instructionPath(engine string) (string, error) {
 	claude := filepath.Join(m.claudeHome, "CLAUDE.md")
 	switch engine {
+	case "antigravity":
+		return filepath.Join(m.home, ".gemini", "config", "AGENTS.md"), nil
 	case "pi":
 		// Pi picks the first readable regular file, including an empty override.
 		for _, name := range []string{"AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"} {

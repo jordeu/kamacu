@@ -74,7 +74,7 @@ On a fresh install, **Welcome to Kamacu** opens a two-step setup wizard. Choose 
 
 The wizard shows which desktop editor **Diff → Open in IDE** will use. Kamacu detects installed editors automatically, even if you skip setup. If you connect from a different computer, see [Open in IDE](settings.md#open-in-ide) to set an SSH host.
 
-1. **Choose a default coding agent.** Kamacu looks for Claude Code, Codex, OpenCode and Pi on the server’s PATH and checks their local history. **Last used** shows the last activity found, even for an older session. **History** defaults to seven days. Kamacu suggests the installed agent with the most conversations in the selected period.
+1. **Choose a default coding agent.** Kamacu looks for Claude Code, Codex, OpenCode, Pi and [Google Antigravity](agent-integration.md#google-antigravity) (`agy`) on the server’s PATH and checks their local history. **Last used** shows the last activity found, even for an older session. **History** defaults to seven days. Kamacu suggests the installed agent with the most conversations in the selected period.
 
    ![Kamacu detects three installed CLIs and suggests Codex based on 12 recent sessions](images/setup-agents.png)
 
@@ -88,7 +88,7 @@ If a command is missing, install it on the machine running Kamacu. Restart the s
 
 To import after setup, open **Settings → Agents → Coding agents** and select **Import recent sessions** below the agent list. In the importer, select **Agents** to review the detected CLIs.
 
-Kamacu skips conversations already linked to a task or the Scratchpad. It also skips folders that are missing or outside a Git checkout. For Claude, Codex and Pi the history window uses transcript modification times. For OpenCode it uses the local database’s session update time.
+Kamacu skips conversations already linked to a task or the Scratchpad. It also skips folders that are missing or outside a Git checkout. For Claude, Codex and Pi the history window uses transcript modification times. For OpenCode and Antigravity it uses the local database’s session update time.
 
 Kamacu groups sessions by GitHub origin when present and by local Git repository otherwise. Linked worktrees share a project. An existing project stays in its workspace. A new project uses the local checkout, so import needs no clone or GitHub login.
 

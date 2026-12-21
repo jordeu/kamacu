@@ -29,9 +29,12 @@ if [[ $1 == --session-dir && $3 == --session-id ]]; then
   printf '{"type":"session","cwd":"%s","id":"%s"}\n' "$PWD" "$4" > "$2/test_$4.jsonl"
 fi
 printf 'argv: %s\n' "$*"
+if [[ $1 == --no-server && $2 == --settings ]]; then
+  printf '\033]2;Antigravity %s\007' "$AGY_TEST_ID"
+fi
 exec cat
 `
-	for _, name := range []string{"claude", "codex", "pi", "opencode", "custom"} {
+	for _, name := range []string{"claude", "codex", "pi", "opencode", "agy", "custom"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -68,8 +71,10 @@ exec cat
 		return nil, ""
 	}
 	codexID := uuid.NewString()
+	agyID := uuid.NewString()
+	t.Setenv("AGY_TEST_ID", agyID)
 	keys := map[string]string{}
-	engines := []string{"claude", "codex", "custom", "opencode", "pi"}
+	engines := []string{"claude", "codex", "custom", "opencode", "pi", "antigravity"}
 	for _, engine := range engines {
 		s, args := start(engine)
 		key := s.Info().AssistantID
@@ -93,6 +98,11 @@ exec cat
 			if !strings.HasSuffix(args, " --session-id "+key) {
 				t.Fatal(args)
 			}
+		case "antigravity":
+			if !strings.HasPrefix(args, "--no-server --settings ") {
+				t.Fatal(args)
+			}
+			putGuidance(t, filepath.Join(os.Getenv("HOME"), ".gemini", "antigravity-cli", "conversations", agyID+".db"), "native")
 		}
 		s.Stop()
 	}
@@ -100,7 +110,8 @@ exec cat
 		s, args := start(engine)
 		key := keys[engine]
 		want := map[string]string{
-			"claude": "--resume " + key, "codex": "resume " + codexID, "custom": key, "opencode": "-s ses_demo", "pi": "--session " + key,
+			"antigravity": "--conversation " + agyID,
+			"claude":      "--resume " + key, "codex": "resume " + codexID, "custom": key, "opencode": "-s ses_demo", "pi": "--session " + key,
 		}
 		if s.Info().AssistantID != key || !strings.HasSuffix(args, want[engine]) {
 			t.Fatalf("%s got %s %q, want %s %q", engine, s.Info().AssistantID, args, key, want[engine])
@@ -108,7 +119,7 @@ exec cat
 		s.Stop()
 	}
 	var untouched bool
-	if err := db.QueryRow(`SELECT claude_session_id IS NULL AND codex_session_id IS NULL AND opencode_session_id IS NULL AND pi_session_id IS NULL FROM global_task`).Scan(&untouched); err != nil || !untouched {
+	if err := db.QueryRow(`SELECT claude_session_id IS NULL AND codex_session_id IS NULL AND opencode_session_id IS NULL AND pi_session_id IS NULL AND antigravity_session_id IS NULL FROM global_task`).Scan(&untouched); err != nil || !untouched {
 		t.Fatal("assistant overwrote Scratchpad", err)
 	}
 }

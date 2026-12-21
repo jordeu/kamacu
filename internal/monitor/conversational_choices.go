@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"kamacu/internal/antigravity"
 )
 
 var errConversationalChoices = errors.New("visible conversational choices were dropped or misclassified")
@@ -16,7 +18,7 @@ func normalizedChoice(text string) string {
 
 // conversationalChoices recognizes a deliberately narrow ready-input profile,
 // not arbitrary numbered text. The model must already identify an unanswered
-// question. Its exact question must precede the choices, followed by Claude's
+// question. Its exact question must precede the choices, followed by the
 // empty conversational prompt and status footer. This only validates a model
 // result; it never manufactures options or terminal keystrokes.
 func conversationalChoices(screen, question string) []string {
@@ -27,7 +29,7 @@ func conversationalChoices(screen, question string) []string {
 	lines := strings.Split(screen, "\n")
 	prompt := -1
 	for i, line := range lines {
-		if strings.TrimSpace(line) == "❯" {
+		if marker := strings.TrimSpace(line); marker == "❯" || marker == ">" && antigravity.EmptyEditor(screen) {
 			prompt = i
 		}
 	}

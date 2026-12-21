@@ -73,8 +73,8 @@ exec /bin/cat
 	taskID := taskID(t, task)
 	cwd := task["worktree_path"].(string)
 	mgr.SetAgentConfig(session.AgentConfig{
-		Token:        "test-token",
-		PiMCPEnabled: func() (bool, error) { return true, nil },
+		Token:      "test-token",
+		MCPEnabled: func(string) (bool, error) { return true, nil },
 		ProjectContext: func(id int64, engine string) (string, error) {
 			if id != taskID || engine != "pi" {
 				t.Errorf("context resolved for task %d, engine %q", id, engine)
@@ -148,8 +148,8 @@ exec /bin/cat
 	// A standalone Pi launch still gets task identity. Integration credentials
 	// and project context are available only to opted-in sessions.
 	mgr.SetAgentConfig(session.AgentConfig{
-		Token:        "configured-token",
-		PiMCPEnabled: func() (bool, error) { return false, nil },
+		Token:      "configured-token",
+		MCPEnabled: func(string) (bool, error) { return false, nil },
 	})
 	status, body = doJSON(t, "PATCH", srv.URL+"/api/tasks/"+itoa(taskID), map[string]string{"model": ""})
 	if status != http.StatusOK {

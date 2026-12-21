@@ -187,10 +187,10 @@ func assistantCapture(id, engine string) func(*sql.DB, string) error {
 func (h *sessionHandlers) assistantConversation(ctx context.Context, agent globalAgent) (assistantConversation, error) {
 	var c assistantConversation
 	// Claude and Pi take a caller-supplied UUID. Custom templates receive
-	// the same {{session_id}} each time. Codex and OpenCode choose their own.
+	// the same {{session_id}} each time. Other CLIs assign their own.
 	id := uuid.NewString()
 	native := id
-	if agent.Engine == "codex" || agent.Engine == "opencode" {
+	if agent.Engine == "codex" || agent.Engine == "opencode" || agent.Engine == "antigravity" {
 		native = ""
 	}
 	result, err := h.db.ExecContext(ctx, `INSERT INTO assistant_conversations(id,agent_id,engine,conversation_id,created_at)
@@ -212,6 +212,13 @@ func (h *sessionHandlers) assistantConversation(ctx context.Context, agent globa
 	// terminal and private directory before considering an empty conversation.
 	var found string
 	switch agent.Engine {
+	case "antigravity":
+		for _, info := range h.mgr.ListAssistant() {
+			if s, ok := h.mgr.Get(info.ID); ok && info.AssistantID == c.id {
+				found = s.AntigravitySessionID()
+				break
+			}
+		}
 	case "codex":
 		for _, info := range h.mgr.ListAssistant() {
 			if s, ok := h.mgr.Get(info.ID); ok && info.AssistantID == c.id {

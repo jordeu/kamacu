@@ -31,7 +31,7 @@ func (k Key) Valid() bool {
 	switch k.Engine {
 	case "opencode":
 		return openCodeID.MatchString(k.ID)
-	case "claude", "codex", "pi":
+	case "claude", "codex", "pi", "antigravity":
 		u, err := uuid.Parse(k.ID)
 		return err == nil && u.String() == k.ID
 	}
@@ -97,14 +97,16 @@ func Scan(ctx context.Context, since time.Time, selection map[Key]bool) (Result,
 	codexDir := envPath("CODEX_HOME", filepath.Join(home, ".codex"))
 	claude := ClaudeProjects(home)
 	piSessions := filepath.Join(piDir, "sessions")
+	agy := filepath.Join(home, ".gemini", "antigravity-cli")
 	config := envPath("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	data := envPath("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	openCodeDB := filepath.Join(data, "opencode", "opencode.db")
 	r := Result{Usage: map[string]*Usage{
-		"claude":   {InUse: directory(claude)},
-		"codex":    {InUse: directory(codexDir)},
-		"pi":       {InUse: directory(piSessions)},
-		"opencode": {InUse: directory(filepath.Join(config, "opencode")) || directory(filepath.Dir(openCodeDB))},
+		"claude":      {InUse: directory(claude)},
+		"codex":       {InUse: directory(codexDir)},
+		"pi":          {InUse: directory(piSessions)},
+		"opencode":    {InUse: directory(filepath.Join(config, "opencode")) || directory(filepath.Dir(openCodeDB))},
+		"antigravity": {InUse: directory(agy)},
 	}}
 	wanted := map[string]bool{}
 	for key := range selection {
@@ -112,15 +114,18 @@ func Scan(ctx context.Context, since time.Time, selection map[Key]bool) (Result,
 	}
 	for _, source := range []struct{ engine, path string }{
 		{"claude", claude}, {"codex", filepath.Join(codexDir, "sessions")},
-		{"opencode", openCodeDB}, {"pi", piSessions},
+		{"opencode", openCodeDB}, {"pi", piSessions}, {"antigravity", agy},
 	} {
 		if selection != nil && !wanted[source.engine] {
 			continue
 		}
 		var err error
-		if source.engine == "opencode" {
+		switch source.engine {
+		case "opencode":
 			err = r.openCode(ctx, source.path, since, selection)
-		} else {
+		case "antigravity":
+			err = r.antigravity(ctx, source.path, since, selection)
+		default:
 			err = r.files(ctx, source.engine, source.path, since, selection)
 		}
 		if ctx.Err() != nil {

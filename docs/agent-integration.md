@@ -12,7 +12,7 @@ Agents ask questions and show completion reports normally in the terminal.
 ## Enable
 
 Open **Settings → Agents → Kamacu integrations** and choose **Enable**
-for Claude Code, Codex, OpenCode, or Pi. This creates a user-level `kamacu mcp serve`
+for Claude Code, Codex, OpenCode, Pi or Google Antigravity. This creates a user-level `kamacu mcp serve`
 registration and adds a project context instruction to the agent’s global guidance. The client must be installed on the host and available on Kamacu's
 PATH. Integration is opt-in.
 
@@ -23,6 +23,7 @@ kamacu integration enable claude
 kamacu integration enable codex
 kamacu integration enable opencode
 kamacu integration enable pi
+kamacu integration enable antigravity
 kamacu integration status
 ```
 
@@ -42,6 +43,7 @@ can use a manual MCP registration; see [MCP setup](install-mcp.md).
 | Codex | Codex's `mcp add` command edits its user configuration |
 | OpenCode | `~/.config/opencode/opencode.json` or existing `opencode.jsonc` |
 | Pi | `~/.pi/agent/mcp.json` |
+| Google Antigravity | `~/.gemini/config/mcp_config.json` |
 
 `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `XDG_CONFIG_HOME`, and `PI_CODING_AGENT_DIR` are respected for the
 corresponding client configurations. The installer preserves unrelated settings
@@ -53,6 +55,20 @@ to a different Kamacu server.
 Task identity and connection credentials remain in the runtime environment.
 Kamacu forwards the variables to Codex and uses environment references in Pi's
 MCP registration.
+
+## Google Antigravity
+
+1. Install [Antigravity CLI](https://antigravity.google/docs/cli/) **1.6.0 or later** on the Kamacu host. Make sure `agy` is on the server’s PATH. Run `agy login` as the same user, or `agy login --no-browser` over SSH. Check with `agy login --status`.
+2. Select **Google Antigravity** for a project or task. To choose a model, open **Settings → Agents → Coding agents → Configure → Discover models**. Kamacu reads `agy models` and passes the saved model ID with `--model`. **Agent default** uses the CLI’s own selection. The [Google Gemini usage panel](operations.md#provider-usage) already reads the Gemini quota from `agy usage --json`.
+3. Start the task. Review any folder trust or tool permissions in the terminal. If a trust screen prevented automatic delivery, trust the folder only if appropriate, then use **Agent actions → Send description** once the empty prompt appears.
+
+Kamacu runs [interactive `agy`](https://antigravity.google/docs/cli/reference/) in the worktree with `--no-server`, so each terminal and its MCP children use that task’s environment. The CLI also offers `-i` for an initial interactive prompt and `-p` for headless use. Kamacu submits the description through the terminal when the editor is ready. This keeps prompts out of process arguments. Configure [terminal monitoring](inbox.md) separately to receive conversational questions and completion reports.
+
+On a fresh launch Kamacu sets a [session-only terminal title](https://antigravity.google/docs/cli/title/) to capture the first conversation ID. The CLI’s exit message provides a fallback. **Resume** uses `--conversation <id>` for that specific conversation, even in a shared folder. Use Kamacu’s reset action to track a new conversation. Switching conversations inside `agy` leaves the original link in place.
+
+**Import recent sessions** reads `~/.gemini/antigravity-cli/conversation_summaries.db` and checks for `conversations/<id>.db`. It uses the first workspace directory and skips subagents. If available, the preview extracts the first explicit user request from `brain/<id>/.system_generated/logs/transcript.jsonl`. Keep the native conversation files in place for resume.
+
+For optional MCP tools and selected task context, enable the integration above. Check `/mcp` inside a new session. Kamacu adds its guidance to `~/.gemini/config/AGENTS.md`. Antigravity also reads [workspace rules](https://antigravity.google/docs/rules/?tab=cli) in `AGENTS.md` and `GEMINI.md` and discovers [project skills](https://antigravity.google/docs/customization-discovery/?tab=cli) in `.agents/skills/`. Kamacu passes the selected memories and skills through `KAMACU_PROJECT_CONTEXT` without creating files in the checkout.
 
 ## Pi sessions and models
 
@@ -196,7 +212,7 @@ usable descriptions remain available through `KAMACU_PROJECT_CONTEXT` only.
 The plugin contains no memories or hooks. Kamacu removes the temporary links
 when the session exits and writes nothing to the worktree.
 
-Codex, OpenCode and Pi continue to discover skills through the project context
+Codex, OpenCode, Pi and Google Antigravity discover skills through the project context
 instructions.
 
 ### Bundled skills and upgrades
@@ -229,7 +245,7 @@ available to running agents. If both files exist, startup reports the conflict
 and keeps both. The task catalog uses `memory.md`.
 
 The integration installs its block in Claude’s user `CLAUDE.md`, Codex’s
-`AGENTS.md` (or active `AGENTS.override.md`), OpenCode’s global `AGENTS.md`,
+`AGENTS.md` (or active `AGENTS.override.md`), OpenCode’s or Antigravity’s global `AGENTS.md`,
 or the active global context file in Pi’s agent directory. For a fresh Pi
 profile, it creates `AGENTS.md`. Pi’s `--no-context-files` flag skips the
 managed block along with other context files.

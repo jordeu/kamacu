@@ -561,12 +561,28 @@ func TestMCPAgentAdministration(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\necho fixture-model\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
+	agy := `#!/bin/sh
+case "$1" in
+--version) echo 1.6.1 ;;
+models) printf 'gemini-helium-low\tGemini Helium (Low)\n' ;;
+*) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "agy"), []byte(agy), 0700); err != nil {
+		t.Fatal(err)
+	}
 	app.call(t, "list_integrations", nil)
-	for _, action := range []string{"enable", "repair", "remove"} {
-		result := app.call(t, "manage_integration", fields{"engine": "claude", "action": action})
-		if result["enabled"] != (action != "remove") {
-			t.Fatal(action, result)
+	for _, engine := range []string{"claude", "antigravity"} {
+		for _, action := range []string{"enable", "repair", "remove"} {
+			result := app.call(t, "manage_integration", fields{"engine": engine, "action": action})
+			if result["enabled"] != (action != "remove") {
+				t.Fatal(action, result)
+			}
 		}
+	}
+	google := app.call(t, "discover_agent_models", fields{"engine": "antigravity", "command": "agy"})["models"].([]any)
+	if len(google) != 1 || google[0] != "gemini-helium-low" {
+		t.Fatal(google)
 	}
 	models := app.call(t, "discover_agent_models", fields{"engine": "custom", "model_discovery_command": "claude"})["models"].([]any)
 	if len(models) != 1 || models[0] != "fixture-model" {

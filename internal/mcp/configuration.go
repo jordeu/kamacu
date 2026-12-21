@@ -24,7 +24,7 @@ func registerConfigurationTools(s *mcp.Server, b *bridge) {
 		host.endpoint("PUT /api/global"))
 	b.tool(s, "list_integrations", readOnly, "Inspect the managed agent integrations on the server host.", object(nil), b.endpoint("GET /api/integrations"))
 	b.tool(s, "manage_integration", destructive|openWorld, "Enable, repair or remove Kamacu's managed MCP and instruction entries in the selected client's user configuration. Confirm host changes first.",
-		object(fields{"engine": enum("claude", "codex", "opencode", "pi"), "action": enum("enable", "repair", "remove")}, "engine", "action"),
+		object(fields{"engine": enum("claude", "codex", "opencode", "pi", "antigravity"), "action": enum("enable", "repair", "remove")}, "engine", "action"),
 		host.endpoint("POST /api/integrations/{engine}/{action}"))
 	b.tool(s, "get_usage", readOnly|openWorld, "Read one provider's quota and usage on this host. Defaults to Claude. Check state for availability.",
 		object(fields{"provider": enum(quota.ProviderIDs()...), "refresh": boolean("Request fresh usage.")}), host.endpoint("GET /api/usage"))
@@ -48,7 +48,7 @@ func registerConfigurationTools(s *mcp.Server, b *bridge) {
 func registerAgentTools(s *mcp.Server, b *bridge) {
 	agentID := integer(1, "Agent ID from list_agents.")
 	agent := object(fields{"agent_id": agentID}, "agent_id")
-	engine := enum("claude", "codex", "opencode", "pi", "custom")
+	engine := enum("claude", "codex", "opencode", "pi", "antigravity", "custom")
 	models := array(nonempty("Model ID."), 0)
 	models["maxItems"] = 200
 	config := fields{

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"kamacu/internal/antigravity"
 	"kamacu/internal/observation"
 	"kamacu/internal/pi"
 )
@@ -140,6 +141,8 @@ func (s *Session) StopForInbox(ctx context.Context, input uint64) error {
 
 func inboxInputPrompt(engine, screen string) bool {
 	switch engine {
+	case "antigravity":
+		return antigravity.EmptyEditor(screen)
 	case "codex":
 		return codexScreenStatus(screen) == "idle"
 	case "pi":

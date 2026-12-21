@@ -9,6 +9,7 @@ import (
 
 	"github.com/hinshun/vt10x"
 
+	"kamacu/internal/antigravity"
 	"kamacu/internal/observation"
 )
 
@@ -67,6 +68,9 @@ func (s *Session) submitFirstPrompt(ctx context.Context, body, submit []byte, he
 	for {
 		info, obs := s.Info(), s.Observation()
 		if info.Kind != KindAgent || info.Status != StatusRunning || info.StopRequested || obs.Input != 0 {
+			return time.Time{}, ErrObservedChanged
+		}
+		if info.Engine == "antigravity" && antigravity.TrustDialog(obs.Screen) {
 			return time.Time{}, ErrObservedChanged
 		}
 		starting, busy := firstPromptActivity(info.Engine, obs.Screen)

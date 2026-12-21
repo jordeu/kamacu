@@ -71,7 +71,7 @@ export function AgentModelsEditor({ engine, command, models, onModelsChange, mod
       <details className="rounded-md border px-3 py-2">
         <summary className="cursor-pointer text-sm font-medium">Advanced model settings</summary>
         <div className="mt-3 space-y-3">
-          {engine !== "pi" && <div className="flex flex-col gap-1.5">
+          {engine !== "pi" && engine !== "antigravity" && <div className="flex flex-col gap-1.5">
             <label htmlFor="agent-model-argument" className="text-xs font-medium">Model argument</label>
             <Input id="agent-model-argument" value={modelArgument} onChange={(event) => onModelArgumentChange(event.target.value)} className="font-mono text-xs" placeholder="--model {{model}}" />
             <p className="text-xs text-muted-foreground">{"Use {{model}} for the selected model, for example --model {{model}} or --model={{model}}. Leave empty if this agent cannot select a model."}</p>

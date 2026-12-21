@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"kamacu/internal/pi"
+	"kamacu/internal/recent"
 	"kamacu/internal/session"
 )
 
@@ -72,7 +73,7 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 	// engine + ocsid/cxid (M002/S03 + codex) drive the engine-branched
 	// resumable gate: opencode and codex key off their persisted *_session_id
 	// alone (NO transcript glob — neither has kamacu-side transcript files);
-	// Claude and Pi also require a transcript.
+	// Claude, Pi and Antigravity also require local conversation files.
 	type taskMeta struct {
 		id, projectID int64
 		shared        bool
@@ -80,6 +81,7 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 		csid          sql.NullString
 		ocsid         sql.NullString
 		cxid          sql.NullString
+		agyID         sql.NullString
 		piID          sql.NullString
 		piFile        sql.NullString
 		wtp           sql.NullString
@@ -90,11 +92,11 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 	}
 
 	const taskFields = `tasks.id, tasks.project_id, tasks.adopted_root IS NOT NULL OR tasks.project_folder IS NOT NULL, agents.engine,
-		tasks.claude_session_id, tasks.opencode_session_id, tasks.codex_session_id, tasks.pi_session_id,
+		tasks.claude_session_id, tasks.opencode_session_id, tasks.codex_session_id, tasks.antigravity_session_id, tasks.pi_session_id,
 		tasks.pi_import_file, tasks.working_dir, tasks.pr_number, tasks.source, tasks.title, projects.name`
 	scanMeta := func(rows *sql.Rows) (taskMeta, error) {
 		var m taskMeta
-		err := rows.Scan(&m.id, &m.projectID, &m.shared, &m.engine, &m.csid, &m.ocsid, &m.cxid, &m.piID, &m.piFile, &m.wtp, &m.prNumber, &m.source, &m.title, &m.projectName)
+		err := rows.Scan(&m.id, &m.projectID, &m.shared, &m.engine, &m.csid, &m.ocsid, &m.cxid, &m.agyID, &m.piID, &m.piFile, &m.wtp, &m.prNumber, &m.source, &m.title, &m.projectName)
 		return m, err
 	}
 	var piRoot string
@@ -106,6 +108,8 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 		case "codex":
 			// In a shared checkout, --last may be somebody else's conversation.
 			return !m.shared || m.cxid.String != ""
+		case "antigravity":
+			return recent.AntigravityAvailable(m.agyID.String)
 		case "pi":
 			if !piRootLoaded {
 				piRoot, _ = pi.SessionRoot(a.db)
@@ -250,7 +254,7 @@ func (a *agentHandlers) status(w http.ResponseWriter, r *http.Request) {
 		JOIN projects ON projects.id = tasks.project_id
 		JOIN task_agents ta ON ta.task_id = tasks.id
 		JOIN agents ON agents.id = ta.agent_id
-		WHERE (tasks.claude_session_id IS NOT NULL OR tasks.opencode_session_id IS NOT NULL OR tasks.codex_session_id IS NOT NULL OR tasks.pi_session_id IS NOT NULL OR agents.engine = 'codex') AND tasks.working_dir IS NOT NULL`)
+		WHERE (tasks.claude_session_id IS NOT NULL OR tasks.opencode_session_id IS NOT NULL OR tasks.codex_session_id IS NOT NULL OR tasks.pi_session_id IS NOT NULL OR tasks.antigravity_session_id IS NOT NULL OR agents.engine = 'codex') AND tasks.working_dir IS NOT NULL`)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -333,6 +337,7 @@ type globalResumeState struct {
 	csid     sql.NullString
 	ocsid    sql.NullString
 	cxid     sql.NullString
+	agyID    sql.NullString
 	piID     sql.NullString
 	piRoot   string
 }
@@ -344,10 +349,10 @@ type globalResumeState struct {
 func (a *agentHandlers) loadGlobalResumeState() (globalResumeState, error) {
 	var g globalResumeState
 	err := a.db.QueryRow(
-		`SELECT g.root_path, g.claude_session_id, g.opencode_session_id, g.codex_session_id, g.pi_session_id, a.engine
+		`SELECT g.root_path, g.claude_session_id, g.opencode_session_id, g.codex_session_id, g.antigravity_session_id, g.pi_session_id, a.engine
 		 FROM global_task g JOIN agents a ON a.id = g.agent_id
 		 WHERE g.id = 1`,
-	).Scan(&g.rootPath, &g.csid, &g.ocsid, &g.cxid, &g.piID, &g.engine)
+	).Scan(&g.rootPath, &g.csid, &g.ocsid, &g.cxid, &g.agyID, &g.piID, &g.engine)
 	if errors.Is(err, sql.ErrNoRows) {
 		return g, errors.New("global task row missing")
 	}
@@ -373,6 +378,8 @@ func (g globalResumeState) resumable(globRoot string, lookup ...func(string) boo
 		return g.ocsid.Valid
 	case "codex":
 		return true
+	case "antigravity":
+		return recent.AntigravityAvailable(g.agyID.String)
 	case "pi":
 		return pi.CanResume(g.piRoot, 0, g.piID.String, g.rootPath, "")
 	}

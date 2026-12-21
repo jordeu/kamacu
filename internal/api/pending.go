@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"kamacu/internal/pi"
+	"kamacu/internal/recent"
 	"kamacu/internal/session"
 )
 
@@ -109,7 +110,7 @@ type pendingCandidate struct {
 func (h *sessionHandlers) pendingCandidates(f pendingFilter, taskID int64) ([]pendingCandidate, error) {
 	piRoot, _ := pi.SessionRoot(h.db)
 	rows, err := h.db.Query(`SELECT t.id, t.project_id, t.title, p.name, t.status, t.working_dir, a.engine, COALESCE(t.pi_import_file,''),
- CASE a.engine WHEN 'claude' THEN COALESCE(t.claude_session_id,'') WHEN 'codex' THEN COALESCE(t.codex_session_id,'') WHEN 'opencode' THEN COALESCE(t.opencode_session_id,'') WHEN 'pi' THEN COALESCE(t.pi_session_id,'') ELSE '' END,
+ CASE a.engine WHEN 'claude' THEN COALESCE(t.claude_session_id,'') WHEN 'codex' THEN COALESCE(t.codex_session_id,'') WHEN 'opencode' THEN COALESCE(t.opencode_session_id,'') WHEN 'antigravity' THEN COALESCE(t.antigravity_session_id,'') WHEN 'pi' THEN COALESCE(t.pi_session_id,'') ELSE '' END,
  EXISTS(SELECT 1 FROM inbox_questions q WHERE q.task_id=t.id AND q.publishing=0 AND q.status='pending')
  FROM tasks t JOIN projects p ON p.id=t.project_id JOIN task_agents ta ON ta.task_id=t.id JOIN agents a ON a.id=ta.agent_id
  WHERE t.source='manual' AND t.snoozed_until IS NULL AND t.status IN ('in_review','in_progress')
@@ -182,6 +183,7 @@ func (c pendingCandidate) reason(f pendingFilter, transcript func(string) bool) 
 		return "No previous conversation to resume"
 	}
 	if c.engine == "claude" && !transcript(c.conversation) ||
+		c.engine == "antigravity" && !recent.AntigravityAvailable(c.conversation) ||
 		c.engine == "pi" && !pi.CanResume(c.piRoot, c.TaskID, c.conversation, c.worktree.String, c.piFile) {
 		return "Previous conversation is unavailable"
 	}

@@ -31,11 +31,12 @@ Use **Default for new projects → Save default** to change what Kamacu assigns 
 
 To bring existing conversations into Kamacu after setup, select [**Import recent sessions**](getting-started.md#import-recent-sessions) below the coding agent list.
 
-![Coding agent settings with Import recent sessions below the four built-in CLIs](images/agents.png)
+![Coding agent settings with Import recent sessions below the built-in CLIs](images/agents.png)
 
 - Use **Check commands** to check executables on the server. **Command found** tells you that the server can locate the executable. Launch the CLI separately to sign in. Worktree-dependent commands are checked when the agent starts.
 - Choose **Configure** to edit a launch command. For Claude Code, the server uses `claude` on its PATH or the `--claude-bin` override. The executable field in this dialog controls model discovery. Expand **Advanced launch settings** for extra Claude arguments.
 - To show choices in **New task → Model**, enter a model ID or use **Discover models**. Add the suggestions you want and **Save**. Discovery leaves the saved list unchanged until you do so.
+- [Google Antigravity](agent-integration.md#google-antigravity) uses `agy` 1.6.0 or later. Sign in with `agy login` and select **Google Gemini** in workspace usage panels to see Gemini quota.
 - To use a different CLI, choose **New agent**, supply a name and a launch command, and test it on a small task. In **Advanced model settings**, set a model argument such as `--model {{model}}` if the CLI supports it. A discovery command can print a JSON array or one ID per line. Commands run directly without shell evaluation.
 - **Agents → Scratchpad** controls the root folder and agent for work outside project tasks. Choose an existing local folder with or without Git, or clone a GitHub repository when GitHub integration is enabled.
 

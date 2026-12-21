@@ -57,21 +57,41 @@ func TestNativeHistories(t *testing.T) {
 	fixture(t, pi, "pi.jsonl")
 	fixture(t, filepath.Join(home, "data/opencode/opencode.db"), "opencode.sql")
 	now := time.UnixMilli(1797582292559)
+	agy := filepath.Join(home, ".gemini", "antigravity-cli")
+	index := filepath.Join(agy, "conversation_summaries.db")
+	fixture(t, index, "antigravity.sql")
+	db, err := sql.Open("sqlite", index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const agyID = "00000000-0000-4000-8000-000000000004"
+	if _, err := db.Exec(`INSERT INTO conversation_summaries(conversation_id,title,workspace_uris,last_modified_time)
+		VALUES (?,'Inspect the project','["file:///sample"]',?)`, agyID, now.UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(agy, "conversations"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agy, "conversations", agyID+".db"), []byte("native"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	for _, path := range []string{claude, codex, pi} {
 		if err := os.Chtimes(path, now, now); err != nil {
 			t.Fatal(err)
 		}
 	}
 	r, err := Scan(t.Context(), now.Add(-time.Hour), nil)
-	if err != nil || len(r.Sessions) != 4 || len(r.Warnings) != 0 {
+	if err != nil || len(r.Sessions) != 5 || len(r.Warnings) != 0 {
 		t.Fatalf("Scan = %+v, %v", r, err)
 	}
 	for _, s := range r.Sessions {
 		want := map[string][3]string{
-			"claude":   {"Repair the search box", "Search box fix", "topic"},
-			"codex":    {"Fix the wizard", "Wizard ready", "topic"},
-			"pi":       {"Check the pipeline", "Fixed the build", ""},
-			"opencode": {"Test the database", "Verify session storage", ""},
+			"claude":      {"Repair the search box", "Search box fix", "topic"},
+			"codex":       {"Fix the wizard", "Wizard ready", "topic"},
+			"pi":          {"Check the pipeline", "Fixed the build", ""},
+			"opencode":    {"Test the database", "Verify session storage", ""},
+			"antigravity": {"", "Inspect the project", ""},
 		}[s.Engine]
 		u := r.Usage[s.Engine]
 		if !u.InUse || u.Count != 1 || u.LastUsed == nil || !u.LastUsed.Equal(now) {

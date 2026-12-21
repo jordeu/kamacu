@@ -21,7 +21,7 @@ const (
 type AgentConfig struct {
 	ALSAConfig      string                                            // Optional private ALSA config shared by managed agents, including their call helpers.
 	ProjectContext  func(taskID int64, engine string) (string, error) // taskID 0 only for the assistant
-	PiMCPEnabled    func() (bool, error)
+	MCPEnabled      func(engine string) (bool, error)
 	CodexMCPEnvArgs func(bin, dir string) ([]string, error) // per-launch MCP environment allowlist
 	BaseURL         string                                  // hook receiver origin, e.g. "http://127.0.0.1:7333"
 	Token           string                                  // per-instance X-Kamacu-Token value
