@@ -30,9 +30,18 @@ export interface Progress {
 
 const endpoint = "/api/update";
 const updateKey = ["update"];
+const releasesURL = "https://github.com/jordeu/kamacu/releases";
+export const latestReleaseURL = `${releasesURL}/latest`;
 
 export function releaseURL(version: string) {
-  return `https://github.com/jordeu/kamacu/releases/tag/v${version}`;
+  return `${releasesURL}/tag/v${version}`;
+}
+
+export function androidApkURL(version?: string) {
+  // Signed APKs first shipped in v1.22.0. Snapshots can look like prereleases.
+  const stable = version?.match(/^([1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
+  if (!stable || (stable[1] === "1" && Number(stable[2]) < 22)) return;
+  return `${releasesURL}/download/v${version}/kamacu_${version}_android.apk`;
 }
 
 function status(signal?: AbortSignal) {

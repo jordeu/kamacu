@@ -25,6 +25,13 @@ Open **Settings → Isolation** to try [one SmolVM per Git task](isolation.md) o
 
 Open **Agents → Assistant** to choose a CLI and save its startup prompt. Expand **Skills and context** to give the assistant instructions and select skills and memories from the task library. Each built-in agent resumes its own conversation. The bottom-left robot opens the [assistant controls](assistant.md). Set the browser name and MCP permission separately on each device. The assistant can run without a terminal monitoring model.
 
+To talk from your phone, search Settings for `Android` or `APK`. Under **Android companion app**, choose **Download APK** for your server version. If that link is missing, open **Latest release on GitHub** and download the `.apk` file under **Assets**. [Install and connect Kamacu Companion](android-companion.md#install-a-release) on Android 12 or later.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="images/mobile-android-companion-settings.png">
+  <img src="images/android-companion-settings.png" alt="Android companion app below Voice session in Assistant settings, with links to the matching APK and latest GitHub release">
+</picture>
+
 ## Coding agents
 
 Use **Default for new projects → Save default** to change what Kamacu assigns when you add a project. Existing projects keep their assignments. To change one project, open its sidebar **⋯ → Project settings**. You can also follow the workspace default. Change workspace defaults via the workspace name and **Manage workspaces**.

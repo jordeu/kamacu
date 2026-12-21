@@ -20,12 +20,16 @@ vi.mock("@/api/settings", () => ({
   } }),
   useSaveSetting: () => ({}),
 }));
-vi.mock("@/api/queries", () => ({ useGithubStatus: github.status, useProjects: () => ({data: []}), useWorkspaces: () => ({data: []}) }));
+vi.mock("@/api/queries", () => ({
+  useGithubStatus: github.status,
+  useAgents: () => ({ data: [] }),
+  useProjects: () => ({ data: [] }),
+  useWorkspaces: () => ({ data: [] }),
+}));
 vi.mock("@/components/settings/SettingsField", () => ({ SettingsField: ({ label }: { label: string }) => <div>{label}</div> }));
 vi.mock("@/components/settings/AgentsSection", () => ({ AgentsSection: () => <div>Agent controls</div> }));
 vi.mock("@/components/settings/AgentIntegrations", () => ({ AgentIntegrations: () => <div>Integration controls</div> }));
 vi.mock("@/components/settings/ScratchpadSection", () => ({ ScratchpadSection: () => <div>Scratchpad controls</div> }));
-vi.mock("@/components/settings/AssistantSection", () => ({ AssistantSection: () => <div>Assistant controls</div> }));
 vi.mock("@/components/settings/MonitoringSection", () => ({ MonitoringSection: ({ view }: { view: string }) => <div>{view === "profiles" ? "Profile controls" : "Monitor controls"}</div> }));
 vi.mock("@/components/settings/InboxAgentSection", () => ({ InboxAgentSection: () => <div>Inbox agent controls</div> }));
 vi.mock("@/components/settings/NotificationModel", () => ({ NotificationModel: () => <div>Notification model controls</div> }));
@@ -62,7 +66,7 @@ describe("settings categories", () => {
     const html = render();
     const expected = {
       workspace: ["Worktree base directory", "Shell", "Branch name template", "Open in IDE", "Preferred editor", "SSH host (optional)", "Editor URL template", "Browser notifications", "Telegram inbox"],
-      agents: ["Agent controls", "Import recent sessions", "Integration controls", "Profile controls", "Scratchpad controls", "Monitor controls", "Notification model controls", "Notification rules controls", "Inbox agent controls"],
+      agents: ["Agent controls", "Import recent sessions", "Integration controls", "Android companion app", "Profile controls", "Scratchpad controls", "Monitor controls", "Notification model controls", "Notification rules controls", "Inbox agent controls"],
       isolation: ["Task isolation"],
       context: ["Always included", "Edit rules for"],
       prompts: ["Custom prompts", "Add prompt"],
@@ -126,6 +130,24 @@ describe("settings categories", () => {
 
   it("falls back to workspace for an unknown category", () => {
     expect(panel(render("?section=missing"), "workspace")).toContain('data-state="active"');
+  });
+});
+
+describe("Android companion app", () => {
+  const assistant = "?section=agents&agent=assistant";
+
+  it.each(["1.22.0", "1.25.0", "2.0.0"])("offers the APK for server %s even when a newer release exists", version => {
+    const html = render(assistant, { ...current, current: version, latest_version: "2.1.0" });
+    expect(html).toContain(`href="https://github.com/jordeu/kamacu/releases/download/v${version}/kamacu_${version}_android.apk"`);
+    expect(html).toContain('href="https://github.com/jordeu/kamacu/releases/latest"');
+    expect(html).toContain("Allow from this source");
+  });
+
+  it.each(["dev", "1.21.9", "1.26.0-rc.1", ""])("keeps the release link without guessing an APK for %s", version => {
+    const html = render(assistant, { ...current, current: version, latest_version: "1.25.0" });
+    expect(html).toContain('href="https://github.com/jordeu/kamacu/releases/latest"');
+    expect(html).toContain("Download the .apk file under Assets");
+    expect(html).not.toContain("_android.apk");
   });
 });
 
