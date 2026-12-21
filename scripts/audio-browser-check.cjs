@@ -126,13 +126,13 @@ async function run() {
     assert.equal(await page.evaluate(() => window.tracks.length), 0);
     assert.equal(await button(screen, bar).getAttribute("aria-pressed"), "false");
     await page.evaluate(() => window.deny = true);
-    await button(share, bar).click();
+    await button("Share audio", bar).click();
     await keepOn.check();
     await button("Share audio").click();
     await page.getByText(/Microphone access was denied/).waitFor();
     await page.getByRole("dialog").getByRole("button",{name:"Close",exact:true}).last().click();
     await page.evaluate(() => { window.deny = false; window.pending = true; });
-    await button(share, bar).click();
+    await button("Share audio", bar).click();
     await button("Share audio").click();
     await page.waitForFunction(() => window.grantPermission);
     await button("Cancel audio sharing", toolbar).click();
@@ -208,7 +208,7 @@ async function run() {
     await second.goto(base + "/terminal");
     assert(await button(screen, second).isDisabled(), "A saved preference cannot enable an unsupported browser");
     assert.match(await button(screen, second).getAttribute("title"), /doesn’t support/);
-    await button(share, second).click();
+    await button("Share audio", second).click();
     await second.getByText(/Another tab or device is sharing audio/).waitFor();
     assert.equal(await second.evaluate(() => window.tracks.length), 0);
     await second.close();

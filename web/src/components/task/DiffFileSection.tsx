@@ -111,7 +111,7 @@ export function DiffFileSection({
           <button
             type="button"
             title="Review draft notes"
-            aria-label="Review draft notes"
+            aria-label={`Review draft notes for ${filename} — ${drafts.length}`}
             className="file-action text-blue-300"
             onClick={showNotes}
           >

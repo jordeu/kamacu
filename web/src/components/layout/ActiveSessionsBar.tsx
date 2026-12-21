@@ -138,18 +138,15 @@ export function ActiveSessionsBar() {
     ? `Open the Scratchpad — global agent ${globalLive.status}`
     : "Open the Scratchpad — global session";
 
-  // --- Collapsed-bar aria-label describing current counts (mirror ReviewColumn /
-  // ProjectSidebar pluralized count aria). ---
+  // Compact counts name the button directly, even when only the digits fit.
   const attention = waiting + errors;
   const sessionLabel = total === 1 ? "session" : "sessions";
   const attentionLabel = attention === 1 ? "needs input" : "need input";
   const Chevron = collapsed ? ChevronUp : ChevronDown;
   const details = `${working} working, ${waiting} waiting, ${idle} idle, ${errors} ${errors === 1 ? "needs" : "need"} attention`;
-  const counts = loading ? "Loading" : total === 0 ? "No active sessions" :
-    compact ? `${total} ${sessionLabel}` + (attention ? `, ${attention} ${attentionLabel}` : "") : details;
-  const barAriaLabel = `Active agent sessions: ${counts} — ${
-    collapsed ? "expand" : "collapse"
-  }`;
+  const action = collapsed ? "expand" : "collapse";
+  const counts = loading ? "Loading" : total === 0 ? "No active sessions" : details;
+  const barAriaLabel = compact && !loading ? undefined : `Active agent sessions: ${counts} — ${action}`;
 
   return (
     <div role="region" aria-label="Agent sessions" ref={barRef} className="fixed inset-x-0 bottom-0 z-30 flex flex-col">
@@ -243,12 +240,17 @@ export function ActiveSessionsBar() {
             <Skeleton className="h-3 w-24" />
           ) : compact ? (
             <span className="flex flex-col items-start gap-x-3 whitespace-nowrap text-xs font-medium text-muted-foreground tabular-nums @min-[12rem]:flex-row">
-              <span>{total}<span className="@max-[5rem]:hidden"> {sessionLabel}</span></span>
+              <span className="sr-only">Active agent sessions: </span>
+              <span>
+                {total}<span className="@max-[5rem]:sr-only"> {sessionLabel}</span>
+              </span>{" "}
               {attention > 0 && (
                 <span className="text-amber-400">
-                  {attention}<span className="@max-[7rem]:hidden"> {attentionLabel}</span><span className="@min-[7rem]:hidden">!</span>
+                  {attention}<span className="@max-[7rem]:sr-only"> {attentionLabel}</span>
+                  <span aria-hidden="true" className="@min-[7rem]:hidden">!</span>
                 </span>
               )}
+              <span className="sr-only"> — {action}</span>
             </span>
           ) : total === 0 ? (
             <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">

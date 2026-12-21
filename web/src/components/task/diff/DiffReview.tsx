@@ -106,6 +106,11 @@ export default function DiffReview({
   const hit = matches[index];
   const stale = notes.drafts.filter((note) => !currentNote(note, diff)).length;
   const filtered = files.length !== diff.files.length;
+  const fileCount = filtered
+    ? `${files.length} of ${diff.files.length} files`
+    : `${files.length} ${files.length === 1 ? "file" : "files"}`;
+  const progress = `${stats.viewed}/${diff.files.length} viewed`;
+  const draftLabel = notes.drafts.length === 1 ? "draft" : "drafts";
   const showStatus = !!(feedback || baseChanged || stale);
   const annotated = new Set(notes.drafts.map((n) => n.path));
 
@@ -292,17 +297,13 @@ export default function DiffReview({
                 type="button"
                 className="clear-file-filters"
                 title="Show all files"
-                aria-label="Show all files"
+                aria-label={`Show all files — ${fileCount}`}
                 onClick={showAll}
               >
-                {files.length} of {diff.files.length} files <X />
+                {fileCount} <X />
               </button>
             ) : (
-              <strong>
-                {filtered
-                  ? `${files.length} of ${diff.files.length} files`
-                  : `${files.length} ${files.length === 1 ? "file" : "files"}`}
-              </strong>
+              <strong>{fileCount}</strong>
             )}
             <span className="diff-counts">
               <span>+{stats.additions}</span>
@@ -320,14 +321,12 @@ export default function DiffReview({
             type="button"
             disabled={!next}
             title="Next unviewed file"
-            aria-label="Next unviewed file"
+            aria-label={`Next unviewed file — ${progress}`}
             onClick={() => {
               if (next) navigate(next.path, true);
             }}
           >
-            <span className="view-progress">
-              {stats.viewed}/{diff.files.length} viewed
-            </span>
+            <span className="view-progress">{progress}</span>
             <ArrowDown />
           </button>
           <button
@@ -381,13 +380,13 @@ export default function DiffReview({
             <button
               type="button"
               className={stale ? "draft-btn stale" : "draft-btn"}
-              aria-label={`Review ${notes.drafts.length} draft ${notes.drafts.length === 1 ? "note" : "notes"}`}
+              aria-label={`Review ${notes.drafts.length} ${draftLabel}`}
               title="Preview feedback"
               onClick={notes.showPreview}
             >
               <MessageSquare />
-              {notes.drafts.length}
-              <span>draft{notes.drafts.length === 1 ? "" : "s"}</span>
+              {notes.drafts.length}{" "}
+              <span>{draftLabel}</span>
             </button>
           )}
           <button

@@ -32,7 +32,7 @@ it("shows live progress with the dialog minimized", () => {
 
 it("explains when all cards became ineligible before starting instead of hiding the run", () => {
   const html = minimized({ id: "empty", state: "completed", items: [] });
-  expect(html).toContain("No matching cards");
+  expect(html).toContain('aria-label="What&#x27;s pending? Finished · 0/0 · No matching cards · Open details"');
   expect(html).toContain("width:100%");
   expect(html).not.toContain("NaN");
 });
