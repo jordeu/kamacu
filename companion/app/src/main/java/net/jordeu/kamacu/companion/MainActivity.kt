@@ -62,7 +62,11 @@ class MainActivity : ComponentActivity() {
         ui.preferences.token.doAfterTextChanged { tokenHint() }
         ui.mic.setOnClickListener {
             val current = calls.sharing ?: return@setOnClickListener
-            control(if (current.muted) AudioService.UNMUTE else AudioService.MUTE)
+            when (current.buttonAction) {
+                ButtonAction.RECONNECT -> control(AudioService.RECONNECT)
+                ButtonAction.TOGGLE_MUTE -> control(if (current.muted) AudioService.UNMUTE else AudioService.MUTE)
+                ButtonAction.IGNORE -> Unit
+            }
         }
         ui.restartVoice.setOnClickListener { control(AudioService.RESTART_VOICE) }
         ui.connect.setOnClickListener {
@@ -176,6 +180,8 @@ class MainActivity : ComponentActivity() {
         val share = current.sharing
         val active = share != null
         val muted = share?.muted == true
+        val retry = share?.buttonAction == ButtonAction.RECONNECT
+        val actionable = active && share.buttonAction != ButtonAction.IGNORE
         val setup = saved.address.isEmpty()
         volumeControlStream = if (active) AudioManager.STREAM_VOICE_CALL else AudioManager.USE_DEFAULT_STREAM_TYPE
         settings.isVisible = !active
@@ -192,34 +198,43 @@ class MainActivity : ComponentActivity() {
         }
         detail.isVisible = active
         detail.text = saved.address
-        restartVoice.isVisible = share != null && share.voice != VoiceStatus.UNAVAILABLE
+        restartVoice.isVisible = share != null && share.voice != VoiceStatus.UNAVAILABLE &&
+            share.reconnect != Reconnect.RECONNECTING
         restartVoice.isEnabled = share != null && !share.routes.paused && share.voice != VoiceStatus.RESTARTING
         restartVoice.alpha = if (restartVoice.isEnabled) 1f else 0.5f
         privacy.isVisible = !setup && !active
         connect.setText(when {
             setup -> R.string.add_server
             !active -> R.string.connect
-            share.ready -> R.string.disconnect
+            share.ready || share.reconnect != Reconnect.NONE -> R.string.disconnect
             else -> R.string.cancel
         })
         connect.backgroundTintList = tint(if (active) R.color.surface else R.color.accent)
         connect.setTextColor(getColor(if (active) R.color.text else R.color.background))
         val color = when {
-            !active -> R.color.surface
-            muted -> R.color.accent
+            !actionable -> R.color.surface
+            muted || retry -> R.color.accent
             else -> R.color.live
         }
         halo.backgroundTintList = tint(color)
         halo.background.alpha = if (active) 30 else 100
         mic.backgroundTintList = tint(color)
-        mic.isEnabled = active
-        mic.isFocusable = active
-        mic.importantForAccessibility = if (active) View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        mic.contentDescription = getString(if (muted) R.string.unmute else R.string.mute)
-        micIcon.setImageResource(if (muted) R.drawable.ic_mic_off else R.drawable.ic_mic)
-        micIcon.imageTintList = tint(if (active) R.color.background else R.color.accent)
-        tap.isVisible = active
-        tap.setText(if (muted) R.string.unmute_hint else R.string.mute_hint)
+        mic.isEnabled = actionable
+        mic.isFocusable = actionable
+        mic.importantForAccessibility = if (actionable) View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        mic.contentDescription = getString(when {
+            retry -> R.string.reconnect
+            muted -> R.string.unmute
+            else -> R.string.mute
+        })
+        micIcon.setImageResource(if (retry) R.drawable.ic_restart else share?.micIcon ?: R.drawable.ic_mic)
+        micIcon.imageTintList = tint(if (actionable) R.color.background else R.color.accent)
+        tap.isVisible = actionable
+        tap.setText(when {
+            retry -> R.string.reconnect_hint
+            muted -> R.string.unmute_hint
+            else -> R.string.mute_hint
+        })
         problem.isVisible = false
         current.failure?.let { showProblem(it.explanation()) }
         updatePermissionHint(active)
@@ -259,6 +274,7 @@ class MainActivity : ComponentActivity() {
         Failure.TIMEOUT -> R.string.error_timeout
         Failure.ASSISTANT -> R.string.error_assistant
         Failure.EXITED -> R.string.error_exited
+        Failure.VOICE -> R.string.voice_check
         Failure.MICROPHONE -> R.string.error_mic
         Failure.SPEAKER -> R.string.error_speaker
         Failure.AUDIO_FOCUS -> R.string.error_focus

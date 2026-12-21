@@ -2,6 +2,7 @@ package net.jordeu.kamacu.companion
 
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -23,27 +24,37 @@ data class Sharing(
     val assistantPending: Boolean = false,
     val checkTerminal: Boolean = false,
     val voice: VoiceStatus = VoiceStatus.UNAVAILABLE,
+    val reconnect: Reconnect = Reconnect.NONE,
 )
 
+enum class Reconnect { NONE, DISCONNECTED, RECONNECTING, FAILED }
+
 enum class Failure {
-    NETWORK, CERTIFICATE, ACCESS, BUSY, UNAVAILABLE, INVALID, TIMEOUT, ASSISTANT, EXITED,
+    NETWORK, CERTIFICATE, ACCESS, BUSY, UNAVAILABLE, INVALID, TIMEOUT, ASSISTANT, EXITED, VOICE,
     MICROPHONE, SPEAKER, AUDIO_FOCUS, SETTINGS, START,
 }
 
-// One instance per explicit Connect. Callbacks post snapshots to the service's
+// One instance per connection attempt. Callbacks post snapshots to the service's
 // main thread. Cancel, mute, HTTP and WebSocket events are serialized here.
 class AudioConnection(
     private val server: Server,
     private val now: () -> Long,
     private val changed: (Sharing) -> Unit,
     private val failed: (Failure) -> Unit,
-    private val client: OkHttpClient = Server.client,
+    client: OkHttpClient = Server.client,
+    val frames: AudioFrames = AudioFrames(),
+    reconnecting: Boolean = false,
 ) : WebSocketListener() {
+    // Pooled HTTP connections can survive an airplane-mode cycle but still
+    // point at the old network. Keep the TLS and one-shot request policy.
+    private val client = if (reconnecting) client.newBuilder().connectionPool(ConnectionPool()).build() else client
     private var stopped = false
     private var opened = false
     private var pending: Call? = null
-    private var lastReceived = now()
-    private var state = Sharing()
+    private val started = now()
+    private var lastReceived = started
+    private var waitingForOwner = false
+    private var state = Sharing(reconnect = if (reconnecting) Reconnect.RECONNECTING else Reconnect.NONE)
     private var assistantId: String? = null
     private var lastCheck = 0L
     private var voiceControl: String? = null
@@ -51,21 +62,37 @@ class AudioConnection(
     private var voiceCall: Call? = null
     private var listeners = emptySet<String>()
     private var players = emptySet<String>()
+    private var receivedRoutes = false
+    private var voiceRequested = false
+    private var listenerDeadline: Long? = null
 
     @Volatile private var socket: WebSocket? = null
-    val frames = AudioFrames { frame ->
+    @Volatile private var lastMicFrame = -1L
+
+    private fun send(frame: ByteArray) {
         val ws = socket
-        if (ws != null && ws.queueSize() < 3 * FRAME_BYTES) ws.send(frame.toByteString())
+        if (ws != null && ws.queueSize() < 3 * FRAME_BYTES && ws.send(frame.toByteString())) {
+            lastMicFrame = now()
+        }
     }
 
     @Synchronized
     fun start() {
         if (stopped || pending != null || socket != null) return
+        waitingForOwner = false
         http(server.request("/api/audio").build()) { _, body ->
             val capabilities = JSONObject(body)
             when {
                 !capabilities.getBoolean("available") -> fail(Failure.UNAVAILABLE)
-                capabilities.getBoolean("busy") -> fail(Failure.BUSY)
+                // A network drop can leave our old socket on the host until
+                // its nine-second heartbeat timeout. Only repeat this GET.
+                capabilities.getBoolean("busy") -> {
+                    if (state.reconnect != Reconnect.RECONNECTING || now() - started >= 10_000) {
+                        return@http fail(Failure.BUSY)
+                    }
+                    waitingForOwner = true
+                    lastReceived = now()
+                }
                 else -> {
                     lastReceived = now()
                     socket = client.newWebSocket(server.request("/api/audio/ws").build(), this)
@@ -78,7 +105,7 @@ class AudioConnection(
     fun stop() {
         if (stopped) return
         stopped = true
-        frames.close()
+        frames.detach()
         pending?.cancel()
         pending = null
         voiceCall?.cancel()
@@ -89,7 +116,7 @@ class AudioConnection(
 
     @Synchronized
     fun mute(muted: Boolean) {
-        if (!stopped) update(state.copy(muted = muted))
+        if (!stopped && state.reconnect == Reconnect.NONE) update(state.copy(muted = muted))
     }
 
     @Synchronized
@@ -102,17 +129,35 @@ class AudioConnection(
         if (!stopped && state.assistantPending && pending == null) checkAssistant()
     }
 
+    // A listener permits opening the mic. Confirm the reconnect only after
+    // Android started recording for this exact capture.
+    @Synchronized
+    fun micReady(capture: AudioFrames.Capture) {
+        if (stopped || capture !== frames.capture) return
+        lastMicFrame = now()
+        if (state.reconnect == Reconnect.RECONNECTING) {
+            update(state.copy(reconnect = Reconnect.NONE))
+        }
+    }
+
     // The server expects the literal text "ping", not a WebSocket control frame.
     @Synchronized
     fun tick() {
         if (stopped) return
-        if (now() - lastReceived > 9_000) return fail(Failure.TIMEOUT)
+        // Even silence produces frames while recording. A wedged microphone
+        // or a full send queue can coexist with incoming heartbeats.
+        val sent = lastMicFrame
+        if (now() - lastReceived > TIMEOUT_MS || (sent >= 0 && now() - sent > TIMEOUT_MS)) {
+            return fail(Failure.TIMEOUT)
+        }
+        if (waitingForOwner) return start()
+        if (state.reconnect == Reconnect.RECONNECTING && now() - started >= 55_000) return fail(Failure.TIMEOUT)
         if (opened && socket?.send("ping") != true) return fail(Failure.NETWORK)
         if (assistantId != null && pending == null && now() - lastCheck >= 5_000) checkAssistant()
         recovery?.let {
             if (it.due(now(), state.muted)) restartVoice(force = false)
-            update(state.copy(voice = it.status))
         }
+        updateVoice(state)
     }
 
     @Synchronized
@@ -145,12 +190,13 @@ class AudioConnection(
                     if (!state.ready) return fail(Failure.INVALID)
                     listeners = message.streams("listening")
                     players = message.streams("playing")
+                    receivedRoutes = true
                     val routes = Routes(
                         listening = listeners.size,
                         playing = players.size,
                         paused = message.optString("warning").isNotEmpty(),
                     )
-                    update(state.copy(routes = routes, voice = observeVoice(routes)))
+                    updateVoice(state.copy(routes = routes))
                 }
                 "heartbeat" -> Unit
                 else -> fail(Failure.INVALID)
@@ -184,14 +230,23 @@ class AudioConnection(
     }
 
     @Synchronized
+    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        fail(Failure.NETWORK)
+    }
+
+    @Synchronized
     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
         fail(error(response?.code, t))
     }
 
     private fun update(next: Sharing) {
+        // The listener's identity can change without changing route counts.
+        val allowCapture = next.reconnect == Reconnect.NONE ||
+            (next.reconnect == Reconnect.RECONNECTING && assistantId in listeners)
+        frames.route(next.routes, next.muted || !allowCapture, ::send)
+        if (frames.capture == null) lastMicFrame = -1
         if (state == next) return
         state = next
-        frames.route(next.routes, next.muted)
         changed(next)
     }
 
@@ -218,6 +273,7 @@ class AudioConnection(
     }
 
     private fun launchAssistant() {
+        voiceRequested = true
         val body = """{"scope":"assistant","kind":"agent","headless":true}"""
         http(server.post("/api/sessions", body).build()) { code, result ->
             // Another screen may have raced us. A 409 can also be a configuration error.
@@ -234,18 +290,47 @@ class AudioConnection(
         assistantId = id
         if (voiceControl != null) recovery = VoiceRecovery()
         lastCheck = now()
-        update(state.copy(
+        listenerDeadline = lastCheck + 20_000
+        updateVoice(state.copy(
             assistantPending = false,
             checkTerminal = session.optString("prompt_delivery") in listOf("not_ready", "uncertain"),
-            voice = observeVoice(state.routes),
         ))
     }
 
-    private fun observeVoice(routes: Routes): VoiceStatus {
-        val voice = recovery ?: return VoiceStatus.UNAVAILABLE
-        val id = assistantId ?: return VoiceStatus.UNAVAILABLE
-        voice.routes(now(), id in listeners, id in players, routes.paused)
-        return voice.status
+    // Neither 'ready', a submitted prompt nor another agent listening means
+    // the assistant can hear us. The session lookup and first state can race.
+    private fun updateVoice(next: Sharing) {
+        val id = assistantId ?: return update(next)
+        val listening = id in listeners
+        recovery?.routes(now(), listening, id in players, next.routes.paused)
+        val current = next.copy(voice = recovery?.status ?: VoiceStatus.UNAVAILABLE)
+        if (current.routes.paused) return update(current)
+        if (listening) {
+            listenerDeadline = null
+            return update(if (current.reconnect == Reconnect.DISCONNECTED) {
+                current.copy(reconnect = Reconnect.NONE)
+            } else current)
+        }
+        if (current.voice == VoiceStatus.RESTARTING) return update(current)
+        // A reply can temporarily own just the playback stream. Don't turn
+        // a normal mute press into a restart mid-reply, or wait indefinitely
+        // on a stuck player.
+        val deadline = listenerDeadline ?: (now() + if (id in players) 10_000 else 0)
+        listenerDeadline = deadline
+        val missing = now() >= deadline || current.checkTerminal ||
+            current.voice == VoiceStatus.CHECK_TERMINAL || current.voice == VoiceStatus.NOT_CONFIGURED
+        if (current.reconnect == Reconnect.RECONNECTING) {
+            if (missing) return fail(Failure.VOICE)
+            update(current)
+            // A new assistant already received its startup prompt. Only a
+            // running assistant with a confirmed missing listener needs one.
+            if (!voiceRequested && receivedRoutes && current.voice == VoiceStatus.READY) {
+                voiceRequested = true
+                restartVoice()
+            }
+            return
+        }
+        update(if (missing) current.copy(reconnect = Reconnect.DISCONNECTED) else current)
     }
 
     // This action has its own one-shot request. A refusal or a lost response
@@ -278,7 +363,7 @@ class AudioConnection(
                     if (stopped) return
                     voiceCall = null
                     voice.result(now(), force, delivery)
-                    update(state.copy(voice = observeVoice(state.routes)))
+                    updateVoice(state)
                 }
             }
         })
@@ -331,6 +416,7 @@ class AudioConnection(
 
     companion object {
         const val HEARTBEAT_MS = 2_000L
+        private const val TIMEOUT_MS = 9_000L
         private const val MAX_JSON_BYTES = 256 * 1024
     }
 }

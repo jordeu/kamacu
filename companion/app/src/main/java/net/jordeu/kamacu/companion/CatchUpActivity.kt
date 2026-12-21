@@ -62,7 +62,7 @@ class CatchUpActivity : ComponentActivity() {
             startService(AudioService.control(this, call.id, action))
         }
         AudioService.calls.observe(this) { call ->
-            ui.mic.isVisible = call.sharing != null
+            ui.mic.isVisible = call.sharing?.buttonAction == ButtonAction.TOGGLE_MUTE
             volumeControlStream = if (ui.mic.isVisible) AudioManager.STREAM_VOICE_CALL else AudioManager.USE_DEFAULT_STREAM_TYPE
             val muted = call.sharing?.muted == true
             ui.mic.contentDescription = getString(if (muted) R.string.unmute else R.string.mute)

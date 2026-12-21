@@ -12,7 +12,7 @@ import java.util.concurrent.TimeUnit
 
 // Requests and their Origin header always have the same authority. The optional
 // credential is a reverse proxy token, never the Kamacu MCP instance token.
-class Server private constructor(val origin: String, private val token: String) {
+class Server private constructor(val origin: String, private val token: String, val loopback: Boolean) {
     fun request(path: String): Request.Builder {
         require(path.startsWith("/api/"))
         return Request.Builder().url(origin + path).header("Origin", origin).apply {
@@ -61,7 +61,7 @@ class Server private constructor(val origin: String, private val token: String) 
             if (scheme != "https" && !(scheme == "http" && loopback)) return null
             if (token.any { it !in '!'..'~' } || token.isNotEmpty() && scheme != "https") return null
             val url = uri.toString().toHttpUrlOrNull() ?: return null
-            return Server(url.toString().removeSuffix("/"), token)
+            return Server(url.toString().removeSuffix("/"), token, loopback)
         }
     }
 }

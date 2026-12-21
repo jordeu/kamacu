@@ -172,7 +172,7 @@ class InboxDeviceTest {
     }
 
     @Test fun backgroundCallChimesOnlyForNewIdsAndCoalescesRapidArrivals() {
-        val frames = AudioFrames { fail("Inbox audio must stay on the phone") }
+        val frames = AudioFrames()
         settings.inboxAlerts = true
         instrumentation.runOnMainSync { InboxAlerts.call(context, frames) }
         try {
@@ -187,6 +187,7 @@ class InboxDeviceTest {
             assertTrue(frames.nextPlayback()!!.any { it != 0.toByte() })
             repeat(11) { assertNotNull(frames.nextPlayback()) }
             assertNull(frames.nextPlayback())
+            assertNull(frames.capture)
             updates.offer(snapshot(5, listOf("a", "c", "d", "e")))
             await("another arrival in the same burst") { InboxAlerts.pending.value == 4 }
             instrumentation.waitForIdleSync()

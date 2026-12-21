@@ -26,8 +26,10 @@ class AudioConnectionTest {
     @Volatile private var now = 0L
     private var client = Server.client
     private var token = ""
+    private var reconnecting = false
     private val link by lazy {
-        AudioConnection(Server.parse(origin, token)!!, { now }, changes::add, errors::add, client)
+        AudioConnection(Server.parse(origin, token)!!, { now }, changes::add, errors::add, client,
+            reconnecting = reconnecting)
     }
     private val running = """{"assistant":true,"id":"voice","status":"running"}"""
 
@@ -134,12 +136,161 @@ class AudioConnectionTest {
         assertEquals(VoiceStatus.READY, changes.next().voice)
     }
 
+    @Test fun reconnectWaitsForAssistantIdentityEvenIfAStreamOpensFirst() {
+        reconnecting = true
+        val ws = connect()
+        link.onMessage(ws, """{"type":"ready","voiceControl":"current"}""")
+        assertEquals(Reconnect.RECONNECTING, changes.next().reconnect)
+        link.onMessage(ws, """{"type":"state","listening":["voice"]}""")
+        assertEquals(ButtonAction.IGNORE, changes.next().buttonAction)
+        link.toggleMute()
+        assertNull(link.frames.capture)
+        json("[$running]")
+        link.phoneReady()
+        request("GET", "/api/sessions?scope=assistant")
+        assertEquals(Reconnect.RECONNECTING, changes.next().reconnect)
+        link.micReady(link.frames.capture!!)
+        val live = changes.next()
+        assertEquals(Reconnect.NONE, live.reconnect)
+        assertFalse(live.muted)
+        assertEquals(ButtonAction.TOGGLE_MUTE, live.buttonAction)
+        assertNotNull(link.frames.capture)
+        assertEquals(3, backend.requestCount)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test fun reconnectRestartsOnlyAfterTheFirstRouteAndRequiresTheAssistantToListen() {
+        reconnecting = true
+        val ws = connect()
+        voiceReady(ws)
+        assertEquals(3, backend.requestCount)
+        json("""{"prompt_delivery":"submitted"}""")
+        val other = """{"type":"state","listening":["other"]}"""
+        link.onMessage(ws, other)
+        assertEquals(Reconnect.RECONNECTING, changes.next().reconnect)
+        assertEquals(VoiceStatus.RESTARTING, changes.next().voice)
+        val body = JSONObject(request("POST", "/api/assistant/voice/restart").body.readUtf8())
+        assertTrue(body.getBoolean("force"))
+        assertEquals("current", body.getString("connection"))
+        assertEquals("voice", body.getString("session_id"))
+        link.onMessage(ws, other)
+        link.tick()
+        assertTrue(changes.isEmpty())
+        assertNull(link.frames.capture)
+        link.onMessage(ws, """{"type":"state","listening":["voice"]}""")
+        assertEquals(Reconnect.RECONNECTING, changes.next().reconnect)
+        link.micReady(link.frames.capture!!)
+        val live = changes.next()
+        assertEquals(Reconnect.NONE, live.reconnect)
+        assertFalse(live.muted)
+        assertNotNull(link.frames.capture)
+        assertEquals(4, backend.requestCount)
+    }
+
+    @Test fun staleRecorderCannotConfirmAReconnectAfterAPause() {
+        reconnecting = true
+        val ws = connect()
+        voiceReady(ws)
+        val route = """{"type":"state","listening":["voice"]}"""
+        link.onMessage(ws, route)
+        val first = link.frames.capture!!
+        assertEquals(Reconnect.RECONNECTING, changes.next().reconnect)
+        link.onMessage(ws, """{"type":"state","listening":["voice"],"warning":"unknown"}""")
+        assertTrue(changes.next().routes.paused)
+        assertNull(link.frames.capture)
+        link.onMessage(ws, route)
+        assertEquals(Reconnect.RECONNECTING, changes.next().reconnect)
+        link.micReady(first)
+        assertTrue(changes.isEmpty())
+        link.micReady(link.frames.capture!!)
+        assertEquals(Reconnect.NONE, changes.next().reconnect)
+    }
+
+    @Test fun refusedReconnectFailsWithoutReplayingOrOpeningTheMic() {
+        reconnecting = true
+        val ws = connect()
+        voiceReady(ws)
+        json("""{"prompt_delivery":"not_ready"}""")
+        link.onMessage(ws, """{"type":"state"}""")
+        assertEquals(Failure.VOICE, errors.next())
+        link.onMessage(ws, """{"type":"state","listening":["voice"]}""")
+        link.tick()
+        assertNull(link.frames.capture)
+        assertEquals(4, backend.requestCount)
+    }
+
+    @Test fun reconnectDoesNotReplayStartupAndTimesOutWithoutAListenerEvenWithHeartbeats() {
+        reconnecting = true
+        val ws = connect()
+        link.onMessage(ws, """{"type":"ready","voiceControl":"current"}""")
+        changes.next()
+        link.onMessage(ws, """{"type":"state"}""")
+        json("[]")
+        json(running, 201)
+        link.phoneReady()
+        request("GET", "/api/sessions?scope=assistant")
+        request("POST", "/api/sessions")
+        assertEquals(Reconnect.RECONNECTING, changes.next().reconnect)
+        now = 20_000
+        link.onMessage(ws, """{"type":"heartbeat"}""")
+        json("[$running]")
+        link.tick()
+        assertEquals(Failure.VOICE, errors.next())
+        assertNull(link.frames.capture)
+        assertTrue(backend.takeRequest(100, TimeUnit.MILLISECONDS)?.method != "POST")
+    }
+
+    @Test fun lostListenerWithStuckPlaybackCannotBeMaskedByOtherAgentsOrHeartbeats() {
+        val ws = connect()
+        voiceReady(ws)
+        link.onMessage(ws, """{"type":"state","listening":["voice"],"playing":["voice"]}""")
+        changes.next()
+        link.onMessage(ws, """{"type":"state","listening":["other"],"playing":["voice"]}""")
+        assertTrue(changes.isEmpty())
+        now = 10_000
+        link.onMessage(ws, """{"type":"heartbeat"}""")
+        json("[$running]")
+        link.tick()
+        val dropped = changes.next()
+        assertEquals(Reconnect.DISCONNECTED, dropped.reconnect)
+        assertEquals(ButtonAction.RECONNECT, dropped.buttonAction)
+        assertNull(link.frames.capture)
+        request("GET", "/api/sessions?scope=assistant")
+        assertEquals(4, backend.requestCount)
+    }
+
+    @Test fun heartbeatsCannotMaskAStalledRecorderButMuteStopsTheWatchdog() {
+        val ws = connect()
+        voiceReady(ws)
+        link.onMessage(ws, """{"type":"state","listening":["voice"]}""")
+        changes.next()
+        link.micReady(link.frames.capture!!)
+        link.mute(true)
+        now = 15_000
+        link.onMessage(ws, """{"type":"heartbeat"}""")
+        json("[$running]")
+        link.tick()
+        request("GET", "/api/sessions?scope=assistant")
+        assertTrue(errors.isEmpty())
+        link.mute(false)
+        link.micReady(link.frames.capture!!)
+        now += 10_000
+        link.onMessage(ws, """{"type":"heartbeat"}""")
+        link.tick()
+        assertEquals(Failure.TIMEOUT, errors.next())
+        assertNull(link.frames.capture)
+    }
+
     @Test fun automaticRestartTargetsTheAssistantEvenWhenOtherAgentsKeepListening() {
         val ws = connect()
         voiceReady(ws)
         link.onMessage(ws, """{"type":"state","listening":["voice"],"playing":["voice"]}""")
         assertEquals(Routes(1, 1), changes.next().routes)
         link.onMessage(ws, """{"type":"state","listening":["other"],"playing":["other"]}""")
+        val dropped = changes.next()
+        assertEquals(Reconnect.DISCONNECTED, dropped.reconnect)
+        assertEquals(ButtonAction.RECONNECT, dropped.buttonAction)
+        assertNull(link.frames.capture)
         now = 6_000
         json("[$running]")
         link.tick()
@@ -337,6 +488,31 @@ class AudioConnectionTest {
         link.start()
         assertEquals(Failure.BUSY, errors.next())
         assertEquals(1, backend.requestCount)
+    }
+
+    @Test fun reconnectUsesAFreshNetworkConnectionAndWaitsForTheOldAudioOwner() {
+        reconnecting = true
+        json("{}")
+        client.newCall(Server.parse(origin)!!.request("/api/audio").build()).execute().use { it.body!!.string() }
+        request("GET", "/api/audio")
+        json("""{"available":true,"busy":true}""")
+        json("""{"available":true,"busy":false}""")
+        backend.enqueue(MockResponse().setResponseCode(503))
+        link.start()
+        assertEquals(0, request("GET", "/api/audio").sequenceNumber)
+        // The socket on the previous network may still own audio until its
+        // heartbeat expires. Only poll the read-only availability endpoint.
+        now = 2_000
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (backend.requestCount < 3 && System.nanoTime() < deadline) {
+            link.tick()
+            Thread.sleep(10)
+        }
+        request("GET", "/api/audio")
+        request("GET", "/api/audio/ws")
+        assertEquals(Failure.UNAVAILABLE, errors.next())
+        assertNull(link.frames.capture)
+        assertEquals(4, backend.requestCount)
     }
 
     @Test fun redirectsAreNeverFollowed() {

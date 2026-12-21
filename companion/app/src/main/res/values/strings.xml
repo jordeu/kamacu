@@ -6,6 +6,12 @@
     <string name="connect">Connect</string>
     <string name="cancel">Cancel</string>
     <string name="disconnect">Disconnect</string>
+    <string name="reconnect">Reconnect</string>
+    <string name="reconnect_hint">Tap to reconnect</string>
+    <string name="reconnect_detail">Reconnecting turns your mic on.</string>
+    <string name="call_interrupted">Call interrupted</string>
+    <string name="reconnecting">Reconnecting…</string>
+    <string name="reconnect_failed">Couldn’t reconnect</string>
     <string name="restart_voice">Restart voice call</string>
     <string name="restarting_voice">Restarting voice call…</string>
     <string name="voice_check">Voice restart unconfirmed. Check the assistant terminal or try again.</string>
@@ -38,7 +44,7 @@
     <string name="token_saved">Saved for this server</string>
     <string name="forget_token">Remove saved token</string>
     <string name="earphone">Earphone button</string>
-    <string name="earphone_help">Choose which button on your wired or Bluetooth headset mutes and unmutes the mic.</string>
+    <string name="earphone_help">Choose a button to mute and unmute. After a drop, press it to reconnect with the mic on.</string>
     <string name="play_pause">Play/pause</string>
     <string name="next_track">Next track</string>
     <string name="previous_track">Previous track</string>
@@ -50,13 +56,13 @@
     <string name="allow_mic">Allow microphone access to connect. You can change this in Android settings.</string>
     <string name="allow_notifications">Enable notifications for lock screen controls</string>
     <string name="open_permissions">Open app settings</string>
-    <string name="error_network">Audio disconnected. Check the server address and network, then reconnect.</string>
+    <string name="error_network">Check your network and the server address.</string>
     <string name="error_tls">Android could not verify the server’s HTTPS certificate.</string>
     <string name="error_access">Access denied. Check the proxy token and allowed host. Browser sign-in redirects are unsupported.</string>
     <string name="error_busy">Another device is sharing audio. Stop sharing there before connecting here.</string>
     <string name="error_unavailable">Server audio is unavailable. Check PipeWire and WirePlumber on the Kamacu host.</string>
     <string name="error_invalid">Unexpected reply. Check the Kamacu server address and version.</string>
-    <string name="error_timeout">Kamacu stopped responding. Reconnect to share audio again.</string>
+    <string name="error_timeout">Audio stopped responding. Try again.</string>
     <string name="error_assistant">Could not start the assistant. Check the agent and voice settings on your computer.</string>
     <string name="error_exited">The assistant stopped. Audio sharing has ended.</string>
     <string name="error_mic">The microphone is unavailable. Check Android microphone access and try again.</string>

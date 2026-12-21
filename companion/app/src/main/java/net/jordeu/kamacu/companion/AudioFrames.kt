@@ -12,7 +12,7 @@ data class Routes(val listening: Int = 0, val playing: Int = 0, val paused: Bool
 
 // Only a current capture can submit a frame. A mute/unmute pair or a route
 // change during a blocking AudioRecord.read must discard even partial input.
-class AudioFrames(private val send: (ByteArray) -> Unit) {
+class AudioFrames {
     private val lock = ReentrantLock()
     private val recording = lock.newCondition()
     private var closed = false
@@ -22,9 +22,9 @@ class AudioFrames(private val send: (ByteArray) -> Unit) {
     private var playing = false
     private val speakers = ArrayBlockingQueue<ByteString>(5)
     private var nextAlertAt = 0L
-    @Volatile private var chime: InboxChime? = null
+    private val chimes = ArrayBlockingQueue<Chime>(4)
 
-    inner class Capture {
+    inner class Capture(private val send: (ByteArray) -> Unit) {
         fun submit(frame: ByteArray) = lock.withLock {
             if (this === capture && frame.size == FRAME_BYTES) send(frame)
         }
@@ -36,24 +36,30 @@ class AudioFrames(private val send: (ByteArray) -> Unit) {
         capture
     }
 
-    fun route(routes: Routes, muted: Boolean) = lock.withLock {
+    fun route(routes: Routes, muted: Boolean, send: (ByteArray) -> Unit) = lock.withLock {
         if (closed) return
         if (muted || routes.paused || routes.listening == 0) {
             capture = null
         } else if (capture == null) {
-            capture = Capture()
+            capture = Capture(send)
             recording.signal()
         }
         playing = !routes.paused && routes.playing > 0
         if (!playing) speakers.clear()
     }
 
-    fun close() = lock.withLock {
-        closed = true
+    // Drop both directions of the old socket. The recorder sleeps and the
+    // local playback route remains available for media keys and status cues.
+    fun detach() = lock.withLock {
         capture = null
         playing = false
-        chime = null
         speakers.clear()
+    }
+
+    fun close() = lock.withLock {
+        closed = true
+        detach()
+        chimes.clear()
         recording.signalAll()
     }
 
@@ -65,11 +71,14 @@ class AudioFrames(private val send: (ByteArray) -> Unit) {
         }
     }
 
-    // Signal the first arrival immediately. Both the chime and vibration
-    // share this per-call limit. Nothing queues up to play later.
+    // Keep a fast result from cutting off the reconnecting note. Call cues
+    // are independent of the Inbox burst limit.
+    internal fun cue(cue: Cue) = lock.withLock {
+        if (!closed) chimes.offer(Chime(cue))
+    }
+
     fun startInboxChime(now: Long): Boolean = lock.withLock {
-        if (closed || chime != null || now < nextAlertAt) return false
-        chime = InboxChime()
+        if (closed || now < nextAlertAt || !chimes.offer(Chime(Cue.INBOX))) return false
         nextAlertAt = now + 3_000
         true
     }
@@ -78,10 +87,10 @@ class AudioFrames(private val send: (ByteArray) -> Unit) {
     // starts on the next 20 ms frame, including between replies and on mute.
     fun nextPlayback(): ByteArray? {
         val reply = speakers.poll()?.toByteArray()
-        val current = chime ?: return reply
+        val current = chimes.peek() ?: return reply
         val frame = reply ?: ByteArray(FRAME_BYTES)
         current.mixInto(frame)
-        if (current.finished) chime = null
+        if (current.finished) chimes.poll()
         return frame
     }
 }
