@@ -110,6 +110,34 @@ func inboxDecode(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	return true
 }
+
+type inboxResponseWriter struct {
+	http.ResponseWriter
+	bytes int
+}
+
+func (w *inboxResponseWriter) Write(p []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(p)
+	w.bytes += n
+	return n, err
+}
+
+// Only pass validated view names. Count actual writes to the JSON endpoints
+// without buffering responses or logging URLs, question IDs or content.
+func measureInboxRead(ctx context.Context, w http.ResponseWriter, view string, oldestFirst bool) (context.Context, http.ResponseWriter, func()) {
+	if !slog.Default().Enabled(ctx, slog.LevelDebug) {
+		return ctx, w, func() {}
+	}
+	var stats inbox.ReadStats
+	response := &inboxResponseWriter{ResponseWriter: w}
+	return inbox.WithReadStats(ctx, &stats), response, func() {
+		slog.DebugContext(ctx, "inbox read", "view", view, "oldest_first", oldestFirst,
+			"lock_wait_us", stats.LockWait.Microseconds(), "pool_wait_us", stats.PoolWait.Microseconds(),
+			"reconcile_us", stats.Reconcile.Microseconds(), "sql_us", stats.SQL.Microseconds(),
+			"response_bytes", response.bytes)
+	}
+}
+
 func (h *inboxHandlers) list(w http.ResponseWriter, r *http.Request) {
 	order := r.URL.Query().Get("order")
 	if order != "" && order != "newest" && order != "oldest" {
@@ -131,12 +159,17 @@ func (h *inboxHandlers) list(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	oldestFirst := order == "oldest" || (order == "" && view != "archived")
+	if view == "" {
+		view = "pending"
+	}
+	ctx, w, finish := measureInboxRead(r.Context(), w, view, oldestFirst)
+	defer finish()
 	var page inbox.Page
 	var err error
 	if view == "snoozed" {
-		page, err = h.service.ListSnoozed(r.Context(), offset, oldestFirst)
+		page, err = h.service.ListSnoozed(ctx, offset, oldestFirst)
 	} else {
-		page, err = h.service.ListWithOrder(r.Context(), nil, view == "archived", offset, oldestFirst)
+		page, err = h.service.ListWithOrder(ctx, nil, view == "archived", offset, oldestFirst)
 	}
 	if err != nil {
 		inboxError(w, err)
@@ -394,12 +427,18 @@ func (h *inboxHandlers) pendingCompletions(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *inboxHandlers) catchUp(w http.ResponseWriter, r *http.Request) {
-	items, err := h.service.CatchUp(r.Context())
+	limit, offset, ok := pageBounds(w, r.URL.Query())
+	if !ok {
+		return
+	}
+	ctx, w, finish := measureInboxRead(r.Context(), w, "catch-up", true)
+	defer finish()
+	items, err := h.service.CatchUpPage(ctx, limit, offset)
 	if err != nil {
 		inboxError(w, err)
 		return
 	}
-	writeArrayPage(w, r, items)
+	writeJSON(w, http.StatusOK, items)
 }
 func (h *inboxHandlers) history(w http.ResponseWriter, r *http.Request) {
 	offset := 0
@@ -411,7 +450,9 @@ func (h *inboxHandlers) history(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	page, err := h.service.History(r.Context(), r.PathValue("id"), offset)
+	ctx, w, finish := measureInboxRead(r.Context(), w, "history", false)
+	defer finish()
+	page, err := h.service.History(ctx, r.PathValue("id"), offset)
 	if err != nil {
 		inboxError(w, err)
 		return

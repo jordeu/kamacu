@@ -208,27 +208,102 @@ func (s *Service) validSession(who Identity, answering bool) error {
 	return nil
 }
 
-const selectQuestion = `SELECT q.id,COALESCE(q.task_id,0),COALESCE(t.project_id,0),COALESCE(t.title,'Scratchpad'),COALESCE(p.name,''),q.session_id,q.summary,q.context,q.explanation,q.question,q.options,q.status,q.reason,q.answer,q.answer_source,q.answer_session_id,q.revision,q.created_at,q.updated_at,q.heartbeat_at,q.acknowledged_at,q.kind,q.abstract,q.origin,q.hidden,q.delivery_mode,q.delivery_status,q.evidence_revision,q.input_generation,q.completion_task_status,COALESCE(q.notification_id,0),q.source_name,q.source_url,q.execution_result,COALESCE((SELECT json_group_array(json_object('task_id',lt.id,'project_id',lt.project_id,'title',lt.title,'status',lt.status,'role',link.role,'source',link.source,'evidence',link.evidence)) FROM notification_task_links link JOIN tasks lt ON lt.id=link.task_id WHERE link.question_id=q.id),'[]'),COALESCE((SELECT r.id FROM notification_runs r WHERE r.attention_question_id=q.id),''),q.automation,q.snoozed_until,q.snooze_archive_reason,COALESCE((SELECT json_extract(d.decision,'$.reason') FROM inbox_agent_decisions d WHERE d.question_id=q.id AND d.question_revision=q.revision AND d.outcome='skip'),''),COALESCE(board.id,0),COALESCE(board.automation_board_key,'') FROM inbox_questions q LEFT JOIN tasks t ON t.id=q.task_id LEFT JOIN projects p ON p.id=t.project_id LEFT JOIN projects board ON board.id=(SELECT CASE WHEN min(b.project_id)=max(b.project_id) THEN min(b.project_id) END FROM automation_message_boards b WHERE b.question_id=q.id) `
+const questionColumns = `SELECT q.id,COALESCE(q.task_id,0),COALESCE(t.project_id,0),
+ COALESCE(t.title,'Scratchpad'),COALESCE(p.name,''),q.session_id,q.summary,q.context,
+ q.explanation,q.question,q.options,q.status,q.reason,q.answer,q.answer_source,q.answer_session_id,
+ q.revision,q.created_at,q.updated_at,q.heartbeat_at,q.acknowledged_at,q.kind,q.abstract,q.origin,
+ q.hidden,q.delivery_mode,q.delivery_status,q.evidence_revision,q.input_generation,q.completion_task_status,
+ COALESCE(q.notification_id,0),q.source_name,q.source_url,q.execution_result,
+ COALESCE((SELECT json_group_array(json_object('task_id',lt.id,'project_id',lt.project_id,
+   'title',lt.title,'status',lt.status,'role',link.role,'source',link.source,'evidence',link.evidence))
+   FROM notification_task_links link JOIN tasks lt ON lt.id=link.task_id WHERE link.question_id=q.id),'[]'),
+ COALESCE((SELECT r.id FROM notification_runs r WHERE r.attention_question_id=q.id AND r.attention_question_id!=''),''),
+ q.automation,q.snoozed_until,q.snooze_archive_reason,
+ COALESCE((SELECT json_extract(d.decision,'$.reason') FROM inbox_agent_decisions d
+   WHERE d.question_id=q.id AND d.question_revision=q.revision AND d.outcome='skip'),''),
+ COALESCE(board.id,0),COALESCE(board.automation_board_key,'')`
+
+// Match automation_message_boards (migration 63), but constrain each branch
+// to this message. SQLite otherwise builds a board map for the entire Inbox.
+// An unknown repository contributes 0, so a linked task cannot assign a
+// board when any participating source is unknown or disagrees.
+const questionJoins = `
+ LEFT JOIN tasks t ON t.id=q.task_id
+ LEFT JOIN projects p ON p.id=t.project_id
+ LEFT JOIN projects board ON board.id=(
+   SELECT CASE WHEN min(project_id)=max(project_id) THEN min(project_id) END FROM (
+     SELECT t.project_id AS project_id
+     UNION ALL
+     SELECT lt.project_id FROM notification_task_links link JOIN tasks lt ON lt.id=link.task_id
+       WHERE link.question_id=q.id
+     UNION ALL
+     SELECT COALESCE(repo.id,0) FROM notification_events e
+       LEFT JOIN projects repo ON lower(repo.github_repo)=lower(json_extract(e.payload,'$.repository'))
+       WHERE e.id IN (
+         SELECT event_id FROM notification_question_events WHERE question_id=q.id
+         UNION ALL
+         SELECT q.notification_id WHERE q.notification_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM notification_question_events WHERE question_id=q.id)
+       )
+   )
+ ) `
+
+const selectQuestion = questionColumns + ` FROM inbox_questions q` + questionJoins
+
+// Limit the sort to rowids and ordering keys. Join the full messages, tasks
+// and boards only after pagination. Repeat the order across the join.
+func questionPage(where, key, tie string, ascending bool) string {
+	order := " ORDER BY sort_key DESC,tie_breaker DESC"
+	if ascending {
+		order = " ORDER BY sort_key,tie_breaker"
+	}
+	return questionColumns + ` FROM (
+		SELECT q.rowid AS rid, ` + key + ` AS sort_key, ` + tie + ` AS tie_breaker
+		FROM inbox_questions q WHERE ` + where + order + ` LIMIT ? OFFSET ?
+	) page JOIN inbox_questions q ON q.rowid=page.rid` + questionJoins + order
+}
+
+type questionJSON struct {
+	options, links, automation string
+}
+
+func (data *questionJSON) scan(row interface{ Scan(...any) error }, q *Question) error {
+	err := row.Scan(&q.ID, &q.TaskID, &q.ProjectID, &q.TaskTitle, &q.ProjectName, &q.SessionID,
+		&q.Summary, &q.Context, &q.Explanation, &q.Question, &data.options, &q.Status, &q.Reason,
+		&q.Answer, &q.AnswerSource, &q.AnswerSessionID, &q.Revision, &q.CreatedAt, &q.UpdatedAt,
+		&q.HeartbeatAt, &q.AcknowledgedAt, &q.Kind, &q.Abstract, &q.Origin, &q.Hidden,
+		&q.DeliveryMode, &q.DeliveryStatus, &q.EvidenceRevision, &q.InputGeneration, &q.CompletionTaskStatus,
+		&q.NotificationID, &q.SourceName, &q.SourceURL, &q.ExecutionResult, &data.links,
+		&q.AttentionSourceID, &data.automation, &q.SnoozedUntil, &q.SnoozeArchiveReason,
+		&q.AssessmentReason, &q.AutomationProjectID, &q.AutomationBoardKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return err
+}
+
+func (data questionJSON) decode(q *Question) error {
+	if data.automation != "{}" {
+		if err := json.Unmarshal([]byte(data.automation), &q.Automation); err != nil {
+			return err
+		}
+	}
+	if err := json.Unmarshal([]byte(data.links), &q.LinkedTasks); err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(data.options), &q.Options)
+}
 
 func scan(row interface{ Scan(...any) error }) (Question, error) {
 	var q Question
-	var opts, links, automation string
-	err := row.Scan(&q.ID, &q.TaskID, &q.ProjectID, &q.TaskTitle, &q.ProjectName, &q.SessionID, &q.Summary, &q.Context, &q.Explanation, &q.Question, &opts, &q.Status, &q.Reason, &q.Answer, &q.AnswerSource, &q.AnswerSessionID, &q.Revision, &q.CreatedAt, &q.UpdatedAt, &q.HeartbeatAt, &q.AcknowledgedAt, &q.Kind, &q.Abstract, &q.Origin, &q.Hidden, &q.DeliveryMode, &q.DeliveryStatus, &q.EvidenceRevision, &q.InputGeneration, &q.CompletionTaskStatus, &q.NotificationID, &q.SourceName, &q.SourceURL, &q.ExecutionResult, &links, &q.AttentionSourceID, &automation, &q.SnoozedUntil, &q.SnoozeArchiveReason, &q.AssessmentReason, &q.AutomationProjectID, &q.AutomationBoardKey)
-	if err == nil && automation != "{}" {
-		err = json.Unmarshal([]byte(automation), &q.Automation)
+	var data questionJSON
+	err := data.scan(row, &q)
+	if err == nil {
+		err = data.decode(&q)
 	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return q, ErrNotFound
-	}
-	if err != nil {
-		return q, err
-	}
-	if err = json.Unmarshal([]byte(links), &q.LinkedTasks); err != nil {
-		return q, err
-	}
-	err = json.Unmarshal([]byte(opts), &q.Options)
 	return q, err
 }
+
 func (s *Service) get(ctx context.Context, id string) (Question, error) {
 	q, err := scan(s.db.QueryRowContext(ctx, selectQuestion+`WHERE q.id=?`, id))
 	q.ReviewingSnooze = s.snoozeDue(q)
@@ -247,7 +322,11 @@ func (s *Service) transition(ctx context.Context, id, kind, session string, quer
 	return s.transitionWith(ctx, nil, id, kind, session, query, args...)
 }
 func (s *Service) transitionWith(ctx context.Context, before func(*sql.Tx) error, id, kind, session string, query string, args ...any) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	return s.transitionOn(ctx, s.db, before, id, kind, session, query, args...)
+}
+
+func (s *Service) transitionOn(ctx context.Context, db reconcileDB, before func(*sql.Tx) error, id, kind, session string, query string, args ...any) error {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -277,7 +356,11 @@ func (s *Service) transitionWith(ctx context.Context, before func(*sql.Tx) error
 	return err
 }
 func (s *Service) reconcile(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,session_id,heartbeat_at FROM inbox_questions WHERE status='pending' AND origin!='notification' AND COALESCE(json_extract(automation,'$.status'),'')!='failed'`)
+	return s.reconcileOn(ctx, s.db)
+}
+
+func (s *Service) reconcileOn(ctx context.Context, db reconcileDB) error {
+	rows, err := db.QueryContext(ctx, `SELECT id,session_id,heartbeat_at FROM inbox_questions WHERE status='pending' AND origin!='notification' AND COALESCE(json_extract(automation,'$.status'),'')!='failed'`)
 	if err != nil {
 		return err
 	}
@@ -304,12 +387,12 @@ func (s *Service) reconcile(ctx context.Context) error {
 		return err
 	}
 	for _, q := range expired {
-		if err = s.transition(ctx, q.id, q.reason, q.session, `UPDATE inbox_questions SET status='unanswered',reason=?,updated_at=? WHERE id=?`, q.reason, s.now().UnixMilli(), q.id); err != nil {
+		if err = s.transitionOn(ctx, db, nil, q.id, q.reason, q.session, `UPDATE inbox_questions SET status='unanswered',reason=?,updated_at=? WHERE id=?`, q.reason, s.now().UnixMilli(), q.id); err != nil {
 			return err
 		}
 	}
 	if s.reviewSnooze == nil {
-		result, err := s.db.ExecContext(ctx, `UPDATE inbox_questions SET snoozed_until=NULL WHERE snoozed_until<=?`, s.now().UnixMilli())
+		result, err := db.ExecContext(ctx, `UPDATE inbox_questions SET snoozed_until=NULL WHERE snoozed_until<=?`, s.now().UnixMilli())
 		if err != nil {
 			return err
 		}
@@ -888,7 +971,7 @@ func (s *Service) ListSnoozed(ctx context.Context, offset int, oldestFirst bool)
 }
 
 func (s *Service) list(ctx context.Context, who *Identity, view string, offset int, oldestFirst bool) (Page, error) {
-	s.mu.Lock()
+	s.lockRead(ctx)
 	defer s.mu.Unlock()
 	page := Page{Items: []Question{}}
 	if who != nil {
@@ -896,62 +979,55 @@ func (s *Service) list(ctx context.Context, who *Identity, view string, offset i
 			return page, err
 		}
 	}
-	if err := s.reconcile(ctx); err != nil {
+	conn, err := s.beginRead(ctx, true)
+	if err != nil {
 		return page, err
 	}
-	where := "WHERE " + visiblePending
+	defer conn.finish()
+	where := visiblePending
 	args := []any{}
 	switch view {
 	case "snoozed":
-		where = "WHERE q.publishing=0 AND q.status='pending' AND q.snoozed_until IS NOT NULL"
+		where = "q.publishing=0 AND q.status='pending' AND q.snoozed_until IS NOT NULL"
 	case "archived":
-		where = "WHERE q.publishing=0 AND q.status!='pending'"
+		where = "q.publishing=0 AND q.status!='pending'"
 	}
 	if who != nil {
-		where = "WHERE q.publishing=0 AND q.task_id IS NULLIF(?,0)"
+		where = "q.publishing=0 AND q.task_id IS NULLIF(?,0)"
 		args = append(args, who.TaskID)
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM inbox_questions q WHERE `+visiblePending).Scan(&page.PendingCount); err != nil {
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM inbox_questions q WHERE `+visiblePending).Scan(&page.PendingCount); err != nil {
 		return page, err
+	}
+	if who == nil && view == "pending" && offset >= page.PendingCount {
+		return page, nil
 	}
 	pageSize := 50
 	if who != nil {
 		pageSize = 10
 	}
 	args = append(args, pageSize+1, offset)
-	order := `q.updated_at DESC,q.id DESC`
+	key, tie := "q.updated_at", "q.id"
 	if oldestFirst {
 		// rowid preserves insertion order for messages created in the same millisecond.
-		order = `q.created_at ASC,q.rowid ASC`
+		key, tie = "q.created_at", "q.rowid"
 		if view == "pending" {
-			order = `q.queue_position ASC,q.rowid ASC`
+			key = "q.queue_position"
 		}
 	}
 	if view == "snoozed" {
-		order = "q.snoozed_until ASC,q.rowid ASC"
-		if !oldestFirst {
-			order = "q.snoozed_until DESC,q.rowid DESC"
-		}
+		key, tie = "q.snoozed_until", "q.rowid"
 	}
-	rows, err := s.db.QueryContext(ctx, selectQuestion+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, args...)
+	page.Items, err = conn.questions(ctx, questionPage(where, key, tie, oldestFirst), args...)
 	if err != nil {
-		return page, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		q, err := scan(rows)
-		if err != nil {
-			return page, err
-		}
-		q.ReviewingSnooze = s.snoozeDue(q)
-		page.Items = append(page.Items, q)
-	}
-	if err = rows.Err(); err != nil {
 		return page, err
 	}
 	if len(page.Items) > pageSize {
 		page.Items = page.Items[:pageSize]
 		page.HasMore = true
+	}
+	for i := range page.Items {
+		page.Items[i].ReviewingSnooze = s.snoozeDue(page.Items[i])
 	}
 	return page, nil
 }

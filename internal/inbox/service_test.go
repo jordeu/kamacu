@@ -14,7 +14,7 @@ import (
 	"kamacu/internal/store"
 )
 
-func fixture(t *testing.T) (*Service, Identity) {
+func fixture(t testing.TB) (*Service, Identity) {
 	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "inbox.db"))
 	if err != nil {
