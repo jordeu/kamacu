@@ -73,7 +73,8 @@ export function PendingDialog() {
   const progressState = job.data?.state === "cancelling" ? "Cancelling"
     : job.data?.state === "running" ? "Checking"
     : job.data?.state === "cancelled" ? "Cancelled" : "Finished";
-  const progressLabel = showProgress && !running && items.length === 0 ? "No matching cards" : `${progressState} · ${finished}/${items.length}`;
+  const progress = `${progressState} · ${finished}/${items.length}`;
+  const progressLabel = showProgress && !running && items.length === 0 ? `${progress} · No matching cards` : progress;
   const progressTitle = job.isError ? "Could not refresh check progress. Open details to retry."
     : showProgress ? `${progressLabel} · Open details` : "What's pending?";
   const error = start.error ?? cancel.error ?? job.error ?? preview.error;

@@ -250,20 +250,29 @@ export function AudioButton({ compact = false, announceStatus = true }: {
   const label = pending ? "Cancel audio sharing" : active ? "Stop sharing microphone and audio" : "Share microphone and audio";
   const count = routes.listening.length;
   const status = routes.warning ? "Paused" : audio.muted ? "Muted" : count ? count + " listening" : routes.playing.length ? "Playing" : "Ready";
+  // The phone still shows the stream count while microphone input is muted.
+  const detailsLabel = count && (audio.muted || routes.warning)
+    ? `Audio details · ${status} · ${count} microphone ${count === 1 ? "stream" : "streams"}`
+    : `Audio details · ${status}`;
   return (
     <div data-slot="audio-controls" data-local-only="" className="flex shrink-0 items-center gap-0.5">
       <Button
-        type="button" variant="ghost" size="sm" title={label} aria-label={label} aria-pressed={active}
+        type="button" variant="ghost" size="sm" title={label} aria-label={compact ? label : undefined} aria-pressed={active}
         onClick={audio.toggle}
         className={cn("px-1.5 text-xs text-muted-foreground", active && "bg-destructive/10 text-destructive hover:bg-destructive/15 hover:text-destructive")}
       >
         {pending ? <LoaderCircle className="animate-spin" /> : active && !audio.muted ? <Mic /> : <MicOff />}
-        {!compact && <span className="hidden sm:inline">{pending ? "Cancel" : active ? "Stop sharing" : "Share audio"}</span>}
+        {!compact && (
+          <>
+            <span className="hidden sm:inline">{pending ? "Cancel" : active ? "Stop sharing" : "Share audio"}</span>
+            <span className="sr-only sm:hidden">{label}</span>
+          </>
+        )}
       </Button>
       <ScreenButton wakeLock={wakeLock} />
       {active && (
-        <Button type="button" variant="ghost" size="xs" title={"Audio details · " + status}
-          aria-label={"Audio details · " + status} onClick={audio.details} className="gap-1 px-1 text-muted-foreground">
+        <Button type="button" variant="ghost" size="xs" title={detailsLabel}
+          aria-label={detailsLabel} onClick={audio.details} className="gap-1 px-1 text-muted-foreground">
           {routes.warning ? <CircleAlert className="text-amber-500" /> : <AudioLines />}
           <span
             aria-live={announceStatus ? "polite" : undefined}

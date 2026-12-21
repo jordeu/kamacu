@@ -132,16 +132,20 @@ export function FilterBar({
     Number(suffixes.length > 0) +
     ruleList.length +
     (compact ? Number(filters.unviewed) + Number(filters.updated) : 0);
+  const customizeLabel = badgeCount
+    ? `Customize ${badgeCount} active ${badgeCount === 1 ? "filter" : "filters"}`
+    : "Customize filters";
   const joined = suffixes.join(", ");
   function ruleButton([suffix, kind]: [string, FileKind]) {
+    const rule = `${suffix} → ${typeLabels[kind]}`;
     return (
       <button
         key={suffix}
         type="button"
-        aria-label={`Restore default type for ${suffix}`}
+        aria-label={`${rule} — Restore default type`}
         onClick={() => assign(suffix)}
       >
-        {suffix} → {typeLabels[kind]}
+        {rule}
         <X />
       </button>
     );
@@ -159,7 +163,7 @@ export function FilterBar({
               onClick={() => change({ group: key })}
             >
               {key !== "all" && <KindIcon kind={key} />}
-              {typeLabels[key]}
+              {typeLabels[key]}{" "}
               <span>{stats.counts[key]}</span>
             </button>
           ))}
@@ -176,11 +180,11 @@ export function FilterBar({
             <button
               type="button"
               className="diff-customize"
-              aria-label="Customize filters"
+              aria-label={customizeLabel}
               title="Customize filters"
             >
               <Funnel />
-              <span>Customize</span>
+              <span>Customize</span>{" "}
               {badgeCount > 0 ? <b>{badgeCount}</b> : <ChevronDown />}
             </button>
           </Popover.Trigger>
