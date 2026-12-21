@@ -68,6 +68,41 @@ const path = require("node:path");
   };
   const searchPaths = page.getByRole("searchbox", { name: "Filter paths" });
   const source = section("src/cache.ts");
+  // Line 10 is context. Its icon defaults to the new side, and both
+  // line numbers remain separate targets.
+  const note = button("Add note on new line 10 of src/cache.ts");
+  const oldNumber = button("Note on old line 10 of src/cache.ts");
+  const newNumber = button("Note on new line 10 of src/cache.ts");
+  const assertLineTargets = async () => {
+    const header = await source.locator(".diff-file-head").boundingBox();
+    const pane = await page.locator(".diff-scroll").boundingBox();
+    for (const target of [note, oldNumber, newNumber]) {
+      const box = await target.boundingBox();
+      const left = Math.max(box.x, pane.x);
+      const right = Math.min(box.x + box.width, pane.x + pane.width);
+      const top = Math.max(box.y, header.y + header.height);
+      const bottom = Math.min(box.y + box.height, pane.y + pane.height);
+      assert.ok(
+        right - left >= 24 && bottom - top >= 24,
+        `${target} has ${right - left} × ${bottom - top} pixels visible below the file header`,
+      );
+    }
+  };
+  // Offscreen clicks and taps can leave earlier rows behind the sticky
+  // header. Tab back to a note and check its actual position before use.
+  const focusLineNote = async () => {
+    await oldNumber.press("Shift+Tab");
+    assert.ok(await note.evaluate((el) => el.matches(":focus-visible")));
+    await assertLineTargets();
+  };
+  const checkLineNote = async () => {
+    const dialog = page.getByRole("dialog", { name: "Add review note" });
+    await dialog.getByText("src/cache.ts · new side").waitFor();
+    assert.equal(await dialog.getByLabel("From line").inputValue(), "10");
+    assert.equal(await dialog.getByLabel("to line").inputValue(), "10");
+    await page.keyboard.press("Escape");
+    await source.locator('[data-old-line="10"] .line-note:focus').waitFor();
+  };
   const src = file("src/cache.ts");
   const original = fs.readFileSync(src, "utf8");
   let attempts = 0;
@@ -262,6 +297,12 @@ const path = require("node:path");
     await source.getByRole("button", { name: /lines below/ }).click();
     await source.locator('[data-new-line="21"]').waitFor();
     assert.deepEqual(await source.locator(".word-edit").allTextContents(), ["false", "true"]);
+    await focusLineNote();
+    await page.keyboard.press("Enter");
+    await checkLineNote();
+    // Show the expanded context from the start of this file.
+    await tree.getByTitle("src/cache.ts").click();
+    await assertLineTargets();
     await shot("context");
     await source.locator(".file-collapse").click();
     await expectEditor("Open src/cache.ts in IDE", "/src/cache.ts:13");
@@ -404,16 +445,21 @@ const path = require("node:path");
       assert.ok(Math.abs((a.y + a.height / 2) - (b.y + b.height / 2)) <= 1, "Narrow actions wrapped");
     };
     await sameRow(source.locator(".diff-counts"), source.locator(".file-viewed"));
+    await focusLineNote();
     await button("Customize filters").click();
     await shot("mobile-menu");
     await button("Done").click();
     await page.setViewportSize({ width: 320, height: 720 });
+    await assertLineTargets();
     await shot("narrow");
+    await note.tap();
+    await checkLineNote();
     await sameRow(button("Browse files"), fullscreen);
     await sameRow(source.locator(".diff-counts"), source.locator(".file-viewed"));
     await fullscreen.tap();
     await assertFullscreen();
     await button(/Review 1 draft/).waitFor();
+    await assertLineTargets();
     await shot("narrow-fullscreen");
     await sameRow(button("Browse files"), exitFullscreen);
     await exitFullscreen.tap();
