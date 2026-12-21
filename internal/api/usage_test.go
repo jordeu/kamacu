@@ -32,7 +32,7 @@ const usageLiveJSON = `{
 // newUsageService builds a real quota.Service (Config is the public seam, no
 // mocks) against a temp creds file and an httptest upstream. credsJSON==""
 // leaves the credentials file absent. now may be nil for the real clock.
-func newUsageService(t *testing.T, credsJSON string, handler http.HandlerFunc, now func() time.Time) *quota.Service {
+func newUsageService(t *testing.T, credsJSON string, handler http.HandlerFunc, now func() time.Time) map[string]*quota.Service {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), ".credentials.json")
 	if credsJSON != "" {
@@ -42,16 +42,16 @@ func newUsageService(t *testing.T, credsJSON string, handler http.HandlerFunc, n
 	}
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return quota.New(quota.Config{
+	return quota.New(map[string]quota.Config{quota.Claude: {
 		CredentialsPath: path,
 		BaseURL:         srv.URL,
 		UserAgent:       "claude-code/test",
 		Now:             now,
-	})
+	}})
 }
 
 // usageGet drives GET path through a fresh mux with UsageRoutes registered.
-func usageGet(t *testing.T, svc *quota.Service, path string) *httptest.ResponseRecorder {
+func usageGet(t *testing.T, svc map[string]*quota.Service, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	mux := http.NewServeMux()
 	UsageRoutes(mux, svc)
@@ -132,5 +132,77 @@ func TestUsageRefreshParamForcesFetch(t *testing.T) {
 	usageGet(t, svc, "/api/usage?refresh=1")
 	if hits.Load() != 2 {
 		t.Errorf("hits after ?refresh=1 past floor = %d, want 2", hits.Load())
+	}
+}
+
+func TestUsageProviders(t *testing.T) {
+	t.Setenv("GOOGLE_GENAI_USE_GCA", "")
+	t.Setenv("GOOGLE_CLOUD_PROJECT", "test-project")
+	creds := func(contents string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "credentials.json")
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	var openai, gemini atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/backend-api/wham/usage":
+			if openai.Add(1) > 1 {
+				http.Error(w, "private-error", 429)
+				return
+			}
+			w.Write([]byte(`{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":18000}},"credits":{"balance":"17.25"},"user_id":"private-id"}`))
+		case "/v1internal:retrieveUserQuota":
+			gemini.Add(1)
+			w.Write([]byte(`{"buckets":[{"modelId":"gemini-pro","remainingFraction":0.65}],"project":"private-project"}`))
+		default:
+			t.Error("unexpected upstream")
+		}
+	}))
+	defer upstream.Close()
+	now := time.Now()
+	clock := func() time.Time { return now }
+	svc := quota.New(map[string]quota.Config{
+		quota.Claude: {UserAgent: "test", CredentialsPath: creds("{}"), BaseURL: upstream.URL},
+		quota.OpenAI: {Now: clock, BaseURL: upstream.URL, CredentialsPath: creds(`{"tokens":{"access_token":"private-openai"}}`)},
+		quota.Gemini: {Now: clock, BaseURL: upstream.URL, CredentialsPath: creds(`{"access_token":"private-gemini"}`)},
+	})
+	read := func(query string) quota.Result {
+		t.Helper()
+		rec := usageGet(t, svc, "/api/usage"+query)
+		if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" || strings.Contains(rec.Body.String(), "private-") {
+			t.Fatal("unexpected response status, caching or sensitive data")
+		}
+		var res quota.Result
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	for _, query := range []string{"?provider=bad", "?provider=", "?provider=openai&provider=gemini"} {
+		if got := usageGet(t, svc, "/api/usage"+query); got.Code != 400 {
+			t.Fatalf("%s: status %d", query, got.Code)
+		}
+	}
+	if read("").State != "no_credentials" || read("?provider=claude").State != "no_credentials" || openai.Load()+gemini.Load() != 0 {
+		t.Fatal("queried a provider that wasn't requested")
+	}
+	if got := read("?provider=openai"); got.Plan != "plus" || got.Credits == nil || len(got.Windows) != 1 || got.Windows[0].Utilization != 10 || gemini.Load() != 0 {
+		t.Fatal(got)
+	}
+	if got := read("?provider=gemini"); got.Credits != nil || len(got.Windows) != 1 || got.Windows[0].Utilization != 35 {
+		t.Fatal(got)
+	}
+	now = now.Add(15 * time.Second)
+	if got := read("?provider=openai&refresh=1"); !got.Stale || got.Credits == nil || got.Plan != "plus" || got.State != "error" {
+		t.Fatal(got)
+	}
+	now = now.Add(15 * time.Second)
+	read("?provider=openai&refresh=1")
+	if got := read("?provider=gemini&refresh=1"); got.Stale || got.State != "ok" || openai.Load() != 2 || gemini.Load() != 2 {
+		t.Fatalf("provider backoff or refresh crossed accounts: %+v", got)
 	}
 }

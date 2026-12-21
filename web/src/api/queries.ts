@@ -15,10 +15,11 @@ export function useProjects() {
   });
 }
 
-export function useWorkspaces() {
+export function useWorkspaces(refetchInterval?: number) {
   return useQuery({
     queryKey: ["workspaces"],
     queryFn: () => get<Workspace[]>("/api/workspaces"),
+    refetchInterval,
   });
 }
 

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"kamacu/internal/projectcontext"
+	"kamacu/internal/quota"
 )
 
 // BackfillWorkspaces guarantees the WSDATA-02 invariant at startup, mirroring
@@ -47,18 +49,19 @@ func BackfillWorkspaces(db *sql.DB) error {
 // the flag, rename-proof — never by the name "Personal"). SQLite stores
 // is_default as INTEGER 0/1; scanWorkspace maps it to bool.
 type Workspace struct {
-	ID                 int64  `json:"id"`
-	Name               string `json:"name"`
-	IsDefault          bool   `json:"is_default"`
-	CreatedAt          string `json:"created_at"`
-	UpdatedAt          string `json:"updated_at"`
-	DefaultAgentID     *int64 `json:"default_agent_id"`
-	NotificationsMuted bool   `json:"notifications_muted"`
+	ID                 int64    `json:"id"`
+	Name               string   `json:"name"`
+	IsDefault          bool     `json:"is_default"`
+	CreatedAt          string   `json:"created_at"`
+	UpdatedAt          string   `json:"updated_at"`
+	DefaultAgentID     *int64   `json:"default_agent_id"`
+	NotificationsMuted bool     `json:"notifications_muted"`
+	UsagePanels        []string `json:"usage_panels"`
 }
 
 // workspaceColumns is the canonical SELECT/RETURNING column list; its ORDER must
 // match the scanWorkspace Scan order.
-const workspaceColumns = `id, name, is_default, created_at, updated_at, default_agent_id, notifications_muted`
+const workspaceColumns = `id, name, is_default, created_at, updated_at, default_agent_id, notifications_muted, usage_panels`
 
 // scanWorkspace scans one workspaces row. is_default comes back as INTEGER 0/1;
 // scan into an int and map to bool (the managedInt != 0 idiom in scanProject) to
@@ -66,9 +69,34 @@ const workspaceColumns = `id, name, is_default, created_at, updated_at, default_
 func scanWorkspace(row interface{ Scan(...any) error }) (Workspace, error) {
 	var ws Workspace
 	var isDefaultInt int
-	err := row.Scan(&ws.ID, &ws.Name, &isDefaultInt, &ws.CreatedAt, &ws.UpdatedAt, &ws.DefaultAgentID, &ws.NotificationsMuted)
+	var panels []byte
+	err := row.Scan(&ws.ID, &ws.Name, &isDefaultInt, &ws.CreatedAt, &ws.UpdatedAt, &ws.DefaultAgentID, &ws.NotificationsMuted, &panels)
+	if err != nil {
+		return ws, err
+	}
 	ws.IsDefault = isDefaultInt != 0
+	err = json.Unmarshal(panels, &ws.UsagePanels)
 	return ws, err
+}
+
+// Empty arrays turn off all panels. Reject null, unknown IDs and duplicates
+// so the stored array can be rendered directly, in the requested order.
+func usagePanelsJSON(raw json.RawMessage) (string, error) {
+	var panels []string
+	if err := json.Unmarshal(raw, &panels); err != nil || panels == nil {
+		return "", errors.New("usage_panels must be an array of provider IDs")
+	}
+	providers := quota.ProviderIDs()
+	for i, id := range panels {
+		if !slices.Contains(providers, id) {
+			return "", fmt.Errorf("unknown usage provider %q", id)
+		}
+		if slices.Contains(panels[:i], id) {
+			return "", fmt.Errorf("duplicate usage provider %q", id)
+		}
+	}
+	encoded, err := json.Marshal(panels)
+	return string(encoded), err
 }
 
 // workspaceHandlers is the /api/workspaces CRUD surface (D-16), mirroring the
@@ -109,7 +137,8 @@ func (h *workspaceHandlers) list(w http.ResponseWriter, r *http.Request) {
 // (00012) is the ultimate backstop; the pre-check gives a clean message (T-26-03).
 func (h *workspaceHandlers) create(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"name"`
+		Name        string          `json:"name"`
+		UsagePanels json.RawMessage `json:"usage_panels"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
@@ -119,6 +148,17 @@ func (h *workspaceHandlers) create(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
+	}
+	query := `INSERT INTO workspaces (name) VALUES (?) RETURNING ` + workspaceColumns
+	args := []any{name}
+	if req.UsagePanels != nil {
+		panels, err := usagePanelsJSON(req.UsagePanels)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		query = `INSERT INTO workspaces (name, usage_panels) VALUES (?, ?) RETURNING ` + workspaceColumns
+		args = append(args, panels)
 	}
 	// Case-insensitive duplicate pre-check (mirrors the folder-create dedup).
 	var exists int
@@ -143,8 +183,7 @@ func (h *workspaceHandlers) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	ws, err := scanWorkspace(tx.QueryRowContext(r.Context(),
-		`INSERT INTO workspaces (name) VALUES (?) RETURNING `+workspaceColumns, name))
+	ws, err := scanWorkspace(tx.QueryRowContext(r.Context(), query, args...))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -172,12 +211,13 @@ func (h *workspaceHandlers) update(w http.ResponseWriter, r *http.Request) {
 		Name               *string         `json:"name"`
 		DefaultAgentID     json.RawMessage `json:"default_agent_id"`
 		NotificationsMuted *bool           `json:"notifications_muted"`
+		UsagePanels        json.RawMessage `json:"usage_panels"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	if req.Name == nil && req.DefaultAgentID == nil && req.NotificationsMuted == nil {
+	if req.Name == nil && req.DefaultAgentID == nil && req.NotificationsMuted == nil && req.UsagePanels == nil {
 		writeError(w, http.StatusBadRequest, "nothing to update")
 		return
 	}
@@ -211,6 +251,15 @@ func (h *workspaceHandlers) update(w http.ResponseWriter, r *http.Request) {
 	if req.NotificationsMuted != nil {
 		sets = append(sets, "notifications_muted = ?")
 		args = append(args, *req.NotificationsMuted)
+	}
+	if req.UsagePanels != nil {
+		panels, err := usagePanelsJSON(req.UsagePanels)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		sets = append(sets, "usage_panels = ?")
+		args = append(args, panels)
 	}
 	args = append(args, id)
 	ws, err := scanWorkspace(h.db.QueryRow(

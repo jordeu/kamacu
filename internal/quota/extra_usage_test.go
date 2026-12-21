@@ -36,7 +36,7 @@ func TestDailyHistoryPersistenceAndBoundaries(t *testing.T) {
 	if err := store.Migrate(db); err != nil {
 		t.Fatal(err)
 	}
-	s := New(Config{DB: db, UserAgent: "test", CredentialsPath: "unused"})
+	s := newClaude(Config{DB: db, UserAgent: "test", CredentialsPath: "unused"})
 	record := func(account, date string, total float64) []DailySpend {
 		t.Helper()
 		now, err := time.Parse(time.RFC3339, date)
@@ -62,7 +62,7 @@ func TestDailyHistoryPersistenceAndBoundaries(t *testing.T) {
 		t.Fatalf("duplicate sample counted twice: %+v", got)
 	}
 	// A new service has no in-memory baseline; all accounting must survive restart.
-	s = New(Config{DB: db, UserAgent: "test", CredentialsPath: "unused"})
+	s = newClaude(Config{DB: db, UserAgent: "test", CredentialsPath: "unused"})
 	got = record("a", "2026-10-30T12:00:00Z", 1200)
 	if len(got) != 2 || got[0].Spent != 74.5 || got[0].Partial {
 		t.Fatalf("next-day persisted baseline: %+v", got)

@@ -188,7 +188,7 @@ func newTestService(t *testing.T, credsJSON string, handler http.HandlerFunc) *S
 	}
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return New(Config{CredentialsPath: path, BaseURL: srv.URL, UserAgent: "claude-code/test"})
+	return newClaude(Config{CredentialsPath: path, BaseURL: srv.URL, UserAgent: "claude-code/test"})
 }
 
 // validCreds returns a creds fixture with the given token and a one-hour
@@ -474,6 +474,52 @@ func TestServiceTTLAndFloor(t *testing.T) {
 	s.Get(context.Background(), true) // force WITHIN the 10s floor → no fetch
 	if hits.Load() != 2 {
 		t.Errorf("hits after Get4 (force within floor) = %d, want 2 (floor binds attempts)", hits.Load())
+	}
+}
+
+func TestConcurrentFirstPoll(t *testing.T) {
+	for _, rotate := range []bool{false, true} {
+		t.Run("rotate="+strconv.FormatBool(rotate), func(t *testing.T) {
+			// Block the first request until both callers have read credentials.
+			started, joined, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			s := newOpenAI(Config{})
+			var reads, fetches atomic.Int32
+			s.read = func(string) (credentials, error) {
+				c := credentials{token: "first"}
+				if reads.Add(1) == 2 {
+					if rotate {
+						c.token = "second"
+					}
+					close(joined)
+				}
+				return c, nil
+			}
+			s.fetch = func(context.Context, credentials) (Result, error) {
+				if fetches.Add(1) == 1 {
+					close(started)
+				}
+				<-release
+				return Result{Plan: "first-plan"}, nil
+			}
+			results := make(chan Result, 2)
+			go func() { results <- s.Get(t.Context(), false) }()
+			<-started
+			go func() { results <- s.Get(t.Context(), true) }()
+			<-joined
+			close(release)
+			for range 2 {
+				got := <-results
+				if rotate && got.Plan != "" {
+					t.Fatal("returned a previous account's in-flight result")
+				}
+				if !rotate && (got.State != "ok" || got.Plan != "first-plan") {
+					t.Fatalf("missed shared result: %+v", got)
+				}
+			}
+			if fetches.Load() != 1 {
+				t.Fatalf("got %d upstream requests, want one", fetches.Load())
+			}
+		})
 	}
 }
 

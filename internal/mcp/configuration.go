@@ -4,6 +4,8 @@ import (
 	"maps"
 	"time"
 
+	"kamacu/internal/quota"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -24,8 +26,8 @@ func registerConfigurationTools(s *mcp.Server, b *bridge) {
 	b.tool(s, "manage_integration", destructive|openWorld, "Enable, repair or remove Kamacu's managed MCP and instruction entries in the selected client's user configuration. Confirm host changes first.",
 		object(fields{"engine": enum("claude", "codex", "opencode", "pi"), "action": enum("enable", "repair", "remove")}, "engine", "action"),
 		host.endpoint("POST /api/integrations/{engine}/{action}"))
-	b.tool(s, "get_usage", readOnly|openWorld, "Read provider quota and usage information. Check state for availability.",
-		object(fields{"refresh": boolean("Request fresh usage.")}), host.endpoint("GET /api/usage"))
+	b.tool(s, "get_usage", readOnly|openWorld, "Read one provider's quota and usage on this host. Defaults to Claude. Check state for availability.",
+		object(fields{"provider": enum(quota.ProviderIDs()...), "refresh": boolean("Request fresh usage.")}), host.endpoint("GET /api/usage"))
 	b.tool(s, "get_telegram", readOnly, "Read Telegram bot, pairing and delivery status without the bot token.", object(nil), b.endpoint("GET /api/telegram"))
 	b.tool(s, "configure_telegram", destructive|openWorld,
 		"Enable, pair, pause (disable) or disconnect Telegram. Requires explicit approval. Initial setup reads KAMACU_TELEGRAM_BOT_TOKEN from the MCP process. Never include a token in arguments. Share a pairing link only with the user.",
