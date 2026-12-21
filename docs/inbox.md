@@ -312,6 +312,13 @@ trigger another model call. Failed lookups remain in the diagnostic trace.
 Single-call operations such as model connection tests
 retain a single configured deadline.
 
+When gathering source evidence, Kamacu gives each thread 30 seconds to load
+saved activity and read GitHub. On a first scan, it finds earlier batches by
+source and thread URL before reading their saved decisions. To diagnose a
+timeout, compare the `activity_bootstrap` and `github_request` stage durations
+for the same batch in the server log. Several threads can run at once, so their
+durations can overlap.
+
 A new approval from another reviewer on the user's open, non-draft PR can
 require a merge decision even when it contains no requested fixes. Subject to
 explicit exclusion rules, the agent asks whether to merge and proposes a task

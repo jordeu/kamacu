@@ -109,6 +109,84 @@ func TestLegacySeedUsesLatestAcknowledgedContent(t *testing.T) {
 	}
 }
 
+func TestBootstrapDoesNotReadUnrelatedSnapshots(t *testing.T) {
+	f := newActivityFixture(t)
+	other := f.event
+	other.URL = "https://github.com/acme/repo/pull/42"
+	other.ExternalID = "another-thread"
+	other.SubjectURL = "https://api.github.com/repos/acme/repo/pulls/42"
+	otherID := seed(t, f.s, f.source, other)
+	// Malformed JSON makes opening an unrelated snapshot observable without
+	// timing the query or filling the test database with large snapshots.
+	now := time.Now().UnixMilli()
+	if _, err := f.s.DB.Exec(`INSERT INTO notification_batches(id,status,created_at,updated_at,processor_snapshot)
+		VALUES('unrelated','completed',?,?,'invalid JSON')`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.DB.Exec(`INSERT INTO notification_batch_events VALUES('unrelated',?,1)`, otherID); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := f.github.activityScope(t.Context(), f.source, f.event)
+	if err != nil || !scope.bootstrap || len(scope.legacy) != 0 {
+		t.Fatalf("new thread read unrelated history: %+v, %v", scope, err)
+	}
+	if _, err := f.github.activityScope(t.Context(), f.source, other); err == nil || !strings.Contains(err.Error(), "load saved notification history") {
+		t.Fatalf("expected a history error for the requested thread, got %v", err)
+	}
+}
+
+func TestBootstrapRequiresSourceAndSubjectOnTheSameEvent(t *testing.T) {
+	f := newActivityFixture(t)
+	other := f.event
+	other.URL = "https://github.com/acme/repo/pull/42"
+	other.ExternalID = "another-thread"
+	other.SubjectURL = "https://api.github.com/repos/acme/repo/pulls/42"
+	otherID := seed(t, f.s, f.source, other)
+	// The requested URL belongs to a different source in this batch.
+	if _, err := f.s.DB.Exec(`INSERT INTO notification_sources(id,provider,name,config,checkpoint,created_at)
+		VALUES('second','github','Second','{}','',0)`); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	if err := f.s.DB.QueryRow(`INSERT INTO notification_events(source_id,external_id,version,payload,created_at)
+		VALUES('second','thread',?,?,0) RETURNING id`, f.event.Version, mustJSON(f.event)).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	evidence := SubjectEvidence{URL: f.event.URL, Text: "Already handled", Complete: true}
+	snapshot := mustJSON(AgentSnapshot{Subjects: []AgentSubject{{Event: Event{
+		URL: f.event.URL, EvidenceComplete: true, Evidence: []SubjectEvidence{evidence},
+	}}}})
+	if _, err := f.s.DB.Exec(`INSERT INTO notification_batches(id,status,created_at,updated_at,processor_snapshot)
+		VALUES('mixed','completed',1,1,?)`, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.DB.Exec(`INSERT INTO notification_batch_events VALUES('mixed',?,1),('mixed',?,1)`, id, otherID); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := f.github.activityScope(t.Context(), f.source, f.event)
+	if err != nil || len(scope.legacy) != 0 {
+		t.Fatalf("seeded another source's evidence: %+v, %v", scope, err)
+	}
+}
+
+func TestBootstrapKeepsEarliestIncompleteUpdateInBatch(t *testing.T) {
+	f := newActivityFixture(t)
+	batch, _ := oldIncompleteDecision(t, f)
+	earlier := f.now.Add(-4 * time.Hour)
+	f.event.Version = earlier.Format(time.RFC3339)
+	id := seed(t, f.s, f.source, f.event)
+	if _, err := f.s.DB.Exec(`INSERT INTO notification_batch_events VALUES(?,?,1)`, batch, id); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := f.github.activityScope(t.Context(), f.source, f.event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := earlier.Add(-activityOverlap); !scope.floor.Equal(want) {
+		t.Fatalf("history starts at %v, want %v", scope.floor, want)
+	}
+}
+
 func TestCoverageSummaryPreservesInterstitialProse(t *testing.T) {
 	no := false
 	prefix := "🧪 Test coverage: 80%\n## Code Coverage Summary\n"

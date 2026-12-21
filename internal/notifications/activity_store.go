@@ -101,49 +101,72 @@ func (g GitHub) activityScope(ctx context.Context, s Source, e Event) (*activity
 		scope.since = at.Add(-activityOverlap).UTC().Format(time.RFC3339)
 	}
 	if scope.bootstrap {
-		var gap sql.NullString
-		if err := g.DB.QueryRowContext(ctx, `SELECT min(json_extract(ev.payload,'$.version')) FROM notification_batches b JOIN notification_batch_events be ON be.batch_id=b.id JOIN notification_events ev ON ev.id=be.event_id,json_each(b.processor_snapshot,'$.subjects') j WHERE b.status='completed' AND NOT EXISTS(SELECT 1 FROM notification_batches chunk WHERE chunk.parent_batch_id=b.id) AND b.created_at>=? AND ev.source_id=? AND json_extract(ev.payload,'$.url')=? AND json_extract(j.value,'$.source.url')=? AND COALESCE(json_extract(j.value,'$.source.evidence_complete'),0)=0`, time.Now().Add(-7*24*time.Hour).UnixMilli(), s.ID, e.URL, e.URL).Scan(&gap); err != nil {
-			return nil, err
-		}
-		if gap.Valid {
-			if at, err := time.Parse(time.RFC3339, gap.String); err == nil && at.Add(-activityOverlap).Before(scope.floor) {
-				scope.floor = at.Add(-activityOverlap)
-			}
-		}
-		rows, err := g.DB.QueryContext(ctx, `SELECT b.id,j.value FROM notification_batches b,json_each(b.processor_snapshot,'$.subjects') j WHERE b.status='completed' AND NOT EXISTS(SELECT 1 FROM notification_batches chunk WHERE chunk.parent_batch_id=b.id) AND json_extract(j.value,'$.source.url')=? AND json_extract(j.value,'$.source.evidence_complete')=1 AND EXISTS(SELECT 1 FROM notification_batch_events be JOIN notification_events ev ON ev.id=be.event_id WHERE be.batch_id=b.id AND ev.source_id=?) ORDER BY b.created_at DESC LIMIT 100`, e.URL, s.ID)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var id, raw string
-			if err = rows.Scan(&id, &raw); err != nil {
-				break
-			}
-			var sub AgentSubject
-			if json.Unmarshal([]byte(raw), &sub) != nil {
-				continue
-			}
-			for _, ev := range sub.Event.Evidence {
-				if !ev.Complete || ev.URL == "" {
-					continue
-				}
-				// Snapshots are newest first: only the latest acknowledged body
-				// can seed this resource, even if older content is restored.
-				if _, exists := scope.legacy[ev.URL]; !exists {
-					scope.legacy[ev.URL] = legacyActivity{id, ev}
-				}
-			}
-		}
-		rowErr := rows.Err()
-		rows.Close()
-		if err != nil {
-			return nil, err
-		}
-		if rowErr != nil {
-			return nil, rowErr
+		if err := notificationStage(ctx, "activity_bootstrap", func() error {
+			return g.loadActivityHistory(ctx, scope, s.ID, e.URL)
+		}); err != nil {
+			return nil, fmt.Errorf("load saved notification history: %w", err)
 		}
 	}
 	return scope, nil
+}
+
+// Find matching batch IDs before opening potentially large snapshots. A batch
+// can include multiple updates to one thread. Count it once toward the history
+// limit and keep its earliest update for the incomplete-evidence window.
+const subjectHistory = `
+FROM (
+	SELECT be.batch_id, min(json_extract(ev.payload, '$.version')) AS first_version
+	FROM notification_events ev
+	JOIN notification_batch_events be ON be.event_id = ev.id
+	WHERE ev.source_id = ? AND json_valid(ev.payload) AND json_extract(ev.payload, '$.url') = ?
+	GROUP BY be.batch_id
+) AS matching
+JOIN notification_batches b ON b.id = matching.batch_id
+JOIN json_each(b.processor_snapshot, '$.subjects') j ON json_extract(j.value, '$.source.url') = ?
+WHERE b.status = 'completed'
+  AND NOT EXISTS (SELECT 1 FROM notification_batches chunk WHERE chunk.parent_batch_id = b.id)`
+
+func (g GitHub) loadActivityHistory(ctx context.Context, scope *activityScope, sourceID, subjectURL string) error {
+	const gaps = `SELECT min(matching.first_version)` + subjectHistory + `
+	AND b.created_at >= ? AND COALESCE(json_extract(j.value, '$.source.evidence_complete'), 0) = 0`
+	var gap sql.NullString
+	if err := g.DB.QueryRowContext(ctx, gaps, sourceID, subjectURL, subjectURL, time.Now().Add(-7*24*time.Hour).UnixMilli()).Scan(&gap); err != nil {
+		return err
+	}
+	if gap.Valid {
+		if at, err := time.Parse(time.RFC3339, gap.String); err == nil && at.Add(-activityOverlap).Before(scope.floor) {
+			scope.floor = at.Add(-activityOverlap)
+		}
+	}
+	const acknowledged = `SELECT b.id, j.value` + subjectHistory + `
+	AND json_extract(j.value, '$.source.evidence_complete') = 1
+	ORDER BY b.created_at DESC LIMIT 100`
+	rows, err := g.DB.QueryContext(ctx, acknowledged, sourceID, subjectURL, subjectURL)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			return err
+		}
+		var sub AgentSubject
+		if json.Unmarshal([]byte(raw), &sub) != nil {
+			continue
+		}
+		for _, ev := range sub.Event.Evidence {
+			if !ev.Complete || ev.URL == "" {
+				continue
+			}
+			// Snapshots are newest first: only the latest acknowledged body
+			// can seed this resource, even if older content is restored.
+			if _, exists := scope.legacy[ev.URL]; !exists {
+				scope.legacy[ev.URL] = legacyActivity{id, ev}
+			}
+		}
+	}
+	return rows.Err()
 }
 
 func (scope *activityScope) beforeUnmute(timestamp string) bool {
