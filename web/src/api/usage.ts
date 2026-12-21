@@ -18,7 +18,7 @@ export const usageProviders = {
     name: "Google Gemini",
     label: "Gemini",
     byModel: true,
-    setup: "Sign in with Google in Gemini CLI on the Kamacu server. Some accounts also need GOOGLE_CLOUD_PROJECT.",
+    setup: "For personal accounts, run agy login on the Kamacu server. For Code Assist, sign in with Google in Gemini CLI and set GOOGLE_CLOUD_PROJECT if required.",
   },
 };
 
@@ -47,7 +47,7 @@ export interface UsageResponse {
   extraUsage: ExtraUsage | null;
   plan?: string;
   credits?: { hasCredits: boolean; unlimited: boolean; balance: number | null };
-  state: "ok" | "no_credentials" | "auth_expired" | "error";
+  state: "ok" | "no_credentials" | "no_access" | "auth_expired" | "error";
   stale: boolean;
   fetchedAt: string | null;
   windows: UsageWindow[] | null;

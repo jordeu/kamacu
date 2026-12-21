@@ -74,6 +74,10 @@ it("shows per-model Gemini counts, including exhausted quotas, and setup guidanc
   expect(html).toContain("gemini-pro");
   expect(html).toContain("0 remaining");
   expect(html).not.toMatch(/Credits left|Extra-credit|Claude/);
-  expect(details("gemini", unavailable)).toContain("Not configured. Sign in with Google");
+  expect(details("gemini", unavailable)).toContain("Not configured. For personal accounts, run agy login");
+  const denied = details("gemini", { ...unavailable, state: "no_access" });
+  expect(denied).toContain("no quota access");
+  expect(denied).toContain("agy login");
+  expect(denied).not.toContain("Sign-in expired");
   expect(details("openai", unavailable)).toContain("Sign in to Codex with ChatGPT");
 });

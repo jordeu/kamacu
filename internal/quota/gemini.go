@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -19,12 +21,14 @@ func newGemini(cfg Config) *Service {
 		path = filepath.Join(dir, ".gemini", "oauth_creds.json")
 	}
 	s := newService(cfg, path, "https://cloudcode-pa.googleapis.com")
-	s.read = readGeminiCredentials
+	s.read = func(path string) (credentials, error) {
+		return readGeminiCredentials(path, cfg.BaseURL == "" && cfg.CredentialsPath == "")
+	}
 	s.fetch = s.fetchGemini
 	return s
 }
 
-func readGeminiCredentials(path string) (credentials, error) {
+func readGeminiCredentials(path string, allowCLI bool) (credentials, error) {
 	project := strings.TrimSpace(os.Getenv("GOOGLE_CLOUD_PROJECT"))
 	if project == "" {
 		project = strings.TrimSpace(os.Getenv("GOOGLE_CLOUD_PROJECT_ID"))
@@ -39,35 +43,57 @@ func readGeminiCredentials(path string) (credentials, error) {
 		AccessToken string `json:"access_token"`
 		ExpiryDate  *int64 `json:"expiry_date"`
 	}
-	raw, err := os.ReadFile(path)
-	if err != nil || json.Unmarshal(raw, &file) != nil || file.AccessToken == "" {
-		return credentials{}, errNoCredentials
+	c := credentials{scope: project}
+	if raw, err := os.ReadFile(path); err == nil && json.Unmarshal(raw, &file) == nil {
+		c.token = file.AccessToken
+		if file.ExpiryDate != nil {
+			c.expiresAt = time.UnixMilli(*file.ExpiryDate)
+		}
 	}
-	c := credentials{token: file.AccessToken, scope: project}
-	if file.ExpiryDate != nil {
-		c.expiresAt = time.UnixMilli(*file.ExpiryDate)
+	// An explicit Code Assist project with a login takes precedence.
+	// Only discover a CLI on the server when using production defaults.
+	if allowCLI && (c.token == "" || project == "") {
+		if bin, err := exec.LookPath("agy"); err == nil && filepath.IsAbs(bin) {
+			c.command = bin
+		}
+	}
+	if c.token == "" && c.command == "" {
+		return credentials{}, errNoCredentials
 	}
 	return c, nil
 }
 
 func (s *Service) fetchGemini(ctx context.Context, c credentials) (Result, error) {
+	if c.command != "" {
+		res, err := fetchAntigravity(ctx, c.command)
+		if !errors.Is(err, errNoCredentials) || c.token == "" {
+			return res, err
+		}
+		if c.expired(s.now()) {
+			return Result{}, errAuthExpired
+		}
+	}
 	project := c.scope
 	if project == "" {
-		// Personal accounts can have a managed project. Only discover an
-		// existing assignment, never onboard the user or create a project.
+		// Discover an existing assignment. Never onboard the user or
+		// create a project.
 		metadata := strings.NewReader(`{"metadata":{"ideType":"IDE_UNSPECIFIED","platform":"PLATFORM_UNSPECIFIED","pluginType":"GEMINI"}}`)
 		body, err := s.request(ctx, c.token, http.MethodPost, "/v1internal:loadCodeAssist", metadata, nil)
 		if err != nil {
 			return Result{}, err
 		}
 		var info struct {
-			Project string `json:"cloudaicompanionProject"`
+			Project    string            `json:"cloudaicompanionProject"`
+			Ineligible []json.RawMessage `json:"ineligibleTiers"`
 		}
 		if err := json.Unmarshal(body, &info); err != nil {
 			return Result{}, err
 		}
 		project = strings.TrimSpace(info.Project)
 		if project == "" {
+			if len(info.Ineligible) > 0 {
+				return Result{}, errNoAccess
+			}
 			return Result{}, errNoCredentials
 		}
 	}
@@ -119,10 +145,7 @@ func normalizeGemini(body []byte) (Result, error) {
 				w.Remaining = &n
 			}
 		}
-		if reset, err := time.Parse(time.RFC3339, bucket.ResetTime); err == nil {
-			iso := reset.UTC().Format(time.RFC3339)
-			w.ResetsAt = &iso
-		}
+		w.ResetsAt = geminiReset(bucket.ResetTime)
 		res.Windows = append(res.Windows, w)
 	}
 	if len(res.Windows) == 0 {
@@ -130,4 +153,13 @@ func normalizeGemini(body []byte) (Result, error) {
 	}
 	sort.Slice(res.Windows, func(i, j int) bool { return res.Windows[i].Key < res.Windows[j].Key })
 	return res, nil
+}
+
+func geminiReset(raw string) *string {
+	reset, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return nil
+	}
+	iso := reset.UTC().Format(time.RFC3339)
+	return &iso
 }

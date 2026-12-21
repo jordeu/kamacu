@@ -107,7 +107,10 @@ func newTestApp(t *testing.T) *testApp {
 	api.PullRequestRoutes(mux, db, github.New(github.Config{}), wt, folders)
 	api.ActivityRoutes(mux, db, nil)
 	api.PresenceRoutes(mux, presence.NewTracker(), "test-instance-secret")
-	api.UsageRoutes(mux, quota.New(map[string]quota.Config{quota.Claude: {UserAgent: "test"}}))
+	api.UsageRoutes(mux, quota.New(map[string]quota.Config{
+		quota.Claude: {UserAgent: "test"},
+		quota.Gemini: {CredentialsPath: filepath.Join(home, "no-credentials")},
+	}))
 	api.UpdateRoutes(t.Context(), mux, update.New("dev", nil))
 	api.TelegramRoutes(mux, telegram.New(t.Context(), db, box, nil, filepath.Join(home, "telegram")))
 	api.MonitorRoutes(mux, db, nil)

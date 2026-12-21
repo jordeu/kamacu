@@ -1,4 +1,4 @@
-// Package quota reads local CLI OAuth credentials on demand and returns
+// Package quota reads local CLI usage on demand and returns
 // normalized usage. Tokens, account IDs and upstream bodies stay out of the
 // cache, database, logs and API. The CLIs own login and token refresh.
 package quota
@@ -59,7 +59,7 @@ type Window struct {
 // Result is the /api/usage payload for one provider. Plan credits are a
 // balance in provider units, separate from Claude's monetary ExtraUsage.
 type Result struct {
-	State      string      `json:"state"` // "ok" | "no_credentials" | "auth_expired" | "error"
+	State      string      `json:"state"` // "ok" | "no_credentials" | "no_access" | "auth_expired" | "error"
 	Stale      bool        `json:"stale"`
 	FetchedAt  *time.Time  `json:"fetchedAt"`
 	ExtraUsage *ExtraUsage `json:"extraUsage"`
@@ -84,10 +84,16 @@ type credentials struct {
 	token     string
 	expiresAt time.Time // zero when the CLI does not provide an expiry
 	scope     string    // Codex account or Google Cloud project, if supplied
+	command   string    // optional CLI that manages its own login
+}
+
+func (c credentials) expired(now time.Time) bool {
+	return !c.expiresAt.IsZero() && !c.expiresAt.After(now)
 }
 
 var (
 	errNoCredentials = errors.New("no OAuth credentials")
+	errNoAccess      = errors.New("no quota access")
 	errAuthExpired   = errors.New("expired OAuth credentials")
 	errUnavailable   = errors.New("usage unavailable")
 )
@@ -158,14 +164,14 @@ const (
 func (s *Service) Get(ctx context.Context, force bool) Result {
 	s.mu.Lock()
 	c, err := s.read(s.credsPath)
-	if err != nil || c.token == "" {
+	if err != nil || (c.token == "" && c.command == "") {
 		s.tokenFP = ""
 		s.cached = Result{State: "no_credentials"}
 		s.mu.Unlock()
 		return Result{State: "no_credentials"}
 	}
 	now := s.now()
-	fp := sha256Hex(c.token + "\x00" + c.scope)
+	fp := sha256Hex(c.token + "\x00" + c.scope + "\x00" + c.command)
 	if fp != s.tokenFP {
 		// During a backoff we may have to wait for the first successful
 		// fetch on the new account. Never carry over the previous result.
@@ -173,7 +179,7 @@ func (s *Service) Get(ctx context.Context, force bool) Result {
 		s.failures = 0
 		s.tokenFP = fp
 	}
-	if !c.expiresAt.IsZero() && !c.expiresAt.After(now) {
+	if c.command == "" && c.expired(now) {
 		s.recordFailureLocked("auth_expired")
 		res := s.cached
 		s.mu.Unlock()
@@ -219,9 +225,16 @@ func (s *Service) Get(ctx context.Context, force bool) Result {
 	}
 
 	var limited rateLimited
+	// A CLI can change accounts without exposing the current identity.
+	// Never carry its old numbers forward after a failed poll.
+	if err != nil && c.command != "" {
+		s.cached = Result{}
+	}
 	switch {
 	case errors.Is(err, errNoCredentials):
 		s.cached = Result{State: "no_credentials"}
+	case errors.Is(err, errNoAccess):
+		s.cached = Result{State: "no_access"}
 	case errors.Is(err, errAuthExpired):
 		s.recordFailureLocked("auth_expired")
 	case errors.As(err, &limited):
@@ -275,6 +288,8 @@ func (s *Service) request(ctx context.Context, token, method, path string, body 
 		return data, nil
 	case http.StatusUnauthorized:
 		return nil, errAuthExpired
+	case http.StatusForbidden:
+		return nil, errNoAccess
 	case http.StatusTooManyRequests:
 		return nil, rateLimited{parseRetryAfter(resp.Header.Get("Retry-After"))}
 	default:

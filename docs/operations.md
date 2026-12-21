@@ -289,19 +289,25 @@ restart stops it.
 | --- | --- | --- |
 | `claude` | Claude Code OAuth in `~/.claude/.credentials.json` | Subscription windows, model limits and extra spending when reported |
 | `openai` | [Codex with ChatGPT](https://developers.openai.com/codex/auth/) in `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`) | Plan, [Codex limits](https://github.com/openai/codex/blob/main/codex-rs/backend-client/src/client/rate_limit_resets.rs) such as 5-hour and weekly windows, reset times and credit balance when available |
-| `gemini` | Sign in with Google in Gemini CLI. Kamacu reads `~/.gemini/oauth_creds.json` under `GEMINI_CLI_HOME` or the server user’s home. | [Code Assist quota](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/types.ts) by model, including percentages, remaining amounts and reset times when reported |
+| `gemini` | [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) for personal Google accounts, or Gemini CLI for an eligible Code Assist account | Gemini model group limits in Antigravity, or [Code Assist quota](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/types.ts) by model. Both show percentages and reset times when reported. |
 
-For Gemini, set `GOOGLE_CLOUD_PROJECT` or `GOOGLE_CLOUD_PROJECT_ID` in the server environment if your account needs a specific project. Otherwise Kamacu looks up the existing managed project. It never creates or enrolls a project. To use the [Gemini CLI Code Assist override](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/oauth2.ts), set `GOOGLE_GENAI_USE_GCA=true` and `GOOGLE_CLOUD_ACCESS_TOKEN`.
+#### Google Gemini sign-in
 
-API keys alone and logins stored only in an OS keychain show **Not configured**. For an expired login, open the relevant CLI on the server and sign in again, then refresh the panel. Kamacu reads access tokens without writing credentials or requesting new tokens. The browser and MCP receive normalized usage only.
+**Personal accounts.** Google [retired consumer access to Gemini CLI through Code Assist](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals). Install Antigravity CLI 1.5.22 or later on the Kamacu server and make sure `agy` is on the server's `PATH`. Run [`agy login`](https://antigravity.google/docs/cli/reference/) as the same OS user, or `agy login --no-browser` over SSH. Kamacu checks the CLI version and login status, then calls `agy usage --json` without submitting a prompt. It shows only the Gemini group and the windows your plan reports. Some accounts only have a weekly limit.
 
-Visible panels poll once a minute. Refresh targets one provider, respects a ten-second minimum between attempts and backs off after rate limiting. A failed request can show the last known result until three consecutive failures. Hiding panels stops the browser polling them. Claude’s background spending history continues independently.
+**Code Assist accounts.** Sign in with Google in Gemini CLI. Kamacu reads `.gemini/oauth_creds.json` under `GEMINI_CLI_HOME` or the server user's home. A Gemini CLI login with `GOOGLE_CLOUD_PROJECT` or `GOOGLE_CLOUD_PROJECT_ID` set in the server environment takes precedence over Antigravity. The [Code Assist override](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/code_assist/oauth2.ts) also takes precedence when `GOOGLE_GENAI_USE_GCA=true` and `GOOGLE_CLOUD_ACCESS_TOKEN` are set. Otherwise Kamacu tries a signed-in Antigravity CLI first, then checks Gemini CLI for an existing managed project. It never creates or enrolls a project.
+
+#### Availability and refresh
+
+**Not configured** means Kamacu found no supported login. API keys alone do not provide these quotas. **No access** means the account or project lacks quota access. For an expired login, open the relevant CLI on the server and sign in again, then refresh the panel. Each CLI manages its own login and token refresh. The browser and MCP receive normalized usage only.
+
+Visible panels poll once a minute. Refresh targets one provider, respects a ten-second minimum between attempts and backs off after rate limiting. A failed request can show the last known result until three consecutive failures. Kamacu clears the previous result immediately if access is denied or the Antigravity command fails. Hiding panels stops the browser polling them. Claude’s background spending history continues independently.
 
 #### HTTP API
 
 `GET /api/workspaces` includes the ordered `usage_panels` array. Use `PATCH /api/workspaces/{id}` with `{"usage_panels":["openai","gemini"]}` to replace it, or `{"usage_panels":[]}` to clear it. Omitting the field preserves the current selection on update and defaults to Claude on `POST /api/workspaces`. Null, duplicate and unknown providers are rejected.
 
-`GET /api/usage?provider=openai` reads one account. Append `&refresh=1` for a manual refresh. `GET /api/usage` defaults to Claude. Supported providers return HTTP 200 with `state` set to `ok`, `no_credentials`, `auth_expired` or `error`. Check `stale` and `fetchedAt` before using the numbers. Each window’s `utilization` is the percent used. Codex `credits.balance` is in credits. Claude `extraUsage` amounts use minor currency units.
+`GET /api/usage?provider=openai` reads one account. Append `&refresh=1` for a manual refresh. `GET /api/usage` defaults to Claude. Supported providers return HTTP 200 with `state` set to `ok`, `no_credentials`, `no_access`, `auth_expired` or `error`. Check `stale` and `fetchedAt` before using the numbers. Each window’s `utilization` is the percent used. Codex `credits.balance` is in credits. Claude `extraUsage` amounts use minor currency units.
 
 #### Checking provider usage
 

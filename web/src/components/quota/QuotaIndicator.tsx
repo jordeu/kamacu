@@ -91,16 +91,19 @@ export function QuotaPopup({ provider, data }: { provider: UsageProvider; data: 
   const refresh = useRefreshQuota(provider);
   const { name, setup } = usageProviders[provider];
   const windows = data.windows ?? [];
-  const configured = data.state !== "no_credentials";
+  const message = data.state === "no_credentials" ? "Not configured."
+    : data.state === "no_access" ? "This account or project has no quota access."
+    : data.state === "auth_expired" ? "Sign-in expired."
+    : null;
   return (
     <>
       <div className="mb-2.5 flex flex-wrap items-center justify-between gap-1 text-xs">
         <span className="font-medium">{name}</span>
         {data.plan && <span className="capitalize text-muted-foreground">{data.plan.replaceAll("_", " ")} plan</span>}
       </div>
-      {!configured || data.state === "auth_expired" ? (
+      {message ? (
         <p className="text-xs leading-relaxed text-muted-foreground">
-          {configured ? "Sign-in expired." : "Not configured."} {setup}
+          {message} {setup}
         </p>
       ) : windows.length === 0 && !data.extraUsage && (
         <p className="text-xs text-muted-foreground">Quota details unavailable.</p>
@@ -195,12 +198,13 @@ export function QuotaIndicator({ provider }: { provider: UsageProvider }) {
   );
   const primary = byModel ? busiest : windows.find((w) => w.key === "five_hour") ?? windows[0];
   const status = data.state === "no_credentials" ? "Not configured"
+    : data.state === "no_access" ? "No access"
     : data.state === "auth_expired" ? "Sign in again"
     : data.credits ? "Credits"
     : data.extraUsage ? "Extra usage"
     : "Unavailable";
   const summary = primary ? `${name} · ${primary.label} · ${Math.round(primary.utilization)}% used`
-    : data.state === "no_credentials" || data.state === "auth_expired" ? setup : name;
+    : data.state === "no_credentials" || data.state === "no_access" || data.state === "auth_expired" ? setup : name;
 
   return (
     <QuotaDetails name={name} description={summary} content={<QuotaPopup provider={provider} data={data} />}>
