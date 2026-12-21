@@ -23,6 +23,7 @@ class PhoneAudio(
     private val context: Context,
     private val frames: AudioFrames,
     private val ready: () -> Unit,
+    private val micReady: (AudioFrames.Capture) -> Unit,
     private val failed: (Failure) -> Unit,
 ) : AudioDeviceCallback() {
     private val manager = context.getSystemService(AudioManager::class.java)
@@ -41,6 +42,7 @@ class PhoneAudio(
     @Volatile private var closed = false
     private var focused = false
     private var selected: Int? = null
+    private var recorder: Thread? = null
 
     private val autoMute = Settings(context).autoMute
     private val muteCue = if (autoMute.enabled) MuteCue() else null
@@ -85,7 +87,15 @@ class PhoneAudio(
         }
     }
 
-    private fun worker(name: String, failure: Failure, work: () -> Unit) {
+    // One sleeping worker handles successive captures. A failed recorder can
+    // be replaced on the next press without tearing down the speaker.
+    fun prepareRecorder() {
+        if (!closed && recorder?.isAlive != true) {
+            recorder = worker("Kamacu microphone", Failure.MICROPHONE, ::record)
+        }
+    }
+
+    private fun worker(name: String, failure: Failure, work: () -> Unit) =
         thread(name = name) {
             try {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
@@ -94,7 +104,6 @@ class PhoneAudio(
                 if (!closed) failed(failure)
             }
         }
-    }
 
     private fun format(channel: Int) = AudioFormat.Builder()
         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -123,6 +132,7 @@ class PhoneAudio(
                 if (closed || capture !== frames.capture) continue
                 mic.startRecording()
                 check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                micReady(capture)
                 var filled = 0
                 while (!closed && capture === frames.capture) {
                     val count = mic.read(samples, filled, samples.size - filled, AudioRecord.READ_BLOCKING)
@@ -155,7 +165,6 @@ class PhoneAudio(
             track.play()
             check(track.playState == AudioTrack.PLAYSTATE_PLAYING)
             if (closed) return
-            worker("Kamacu microphone", Failure.MICROPHONE, ::record)
             ready()
             // Keep the call's output route active between replies, even while
             // muted. Android uses local playback to choose a media key target.

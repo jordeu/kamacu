@@ -26,6 +26,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
@@ -51,6 +52,9 @@ class CompanionTest {
     private val mic = AtomicInteger()
     private val pings = AtomicInteger()
     private val launches = AtomicInteger()
+    private val connections = AtomicInteger()
+    @Volatile private var offline = false
+    @Volatile private var listening = true
     private val restarts = AtomicInteger()
     private val automatic = AtomicInteger()
     private val inboxReady = AtomicInteger()
@@ -104,7 +108,7 @@ class CompanionTest {
                 }
                 peer.set(webSocket)
                 webSocket.send("""{"type":"ready","voiceControl":"current"}""")
-                if (launches.get() > 0) webSocket.send(streams)
+                if (launches.get() > 0) webSocket.send(if (listening) streams else """{"type":"state"}""")
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -124,7 +128,11 @@ class CompanionTest {
                 return when ("${request.method} ${request.path}") {
                     "GET /api/inbox/q?pending=1" ->
                         MockResponse().setBody("""{"id":"q","status":"pending","revision":1,"question":"Ready?"}""")
-                    "GET /api/audio" -> MockResponse().setBody("""{"available":true,"busy":false}""")
+                    "GET /api/audio" -> {
+                        connections.incrementAndGet()
+                        if (offline) MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
+                        else MockResponse().setBody("""{"available":true,"busy":false}""")
+                    }
                     "GET /api/audio/ws" -> MockResponse().withWebSocketUpgrade(socket)
                     "GET /api/sessions?scope=assistant" ->
                         MockResponse().setBody(if (launches.get() == 0) "[]" else "[$running]")
@@ -142,6 +150,7 @@ class CompanionTest {
                         restarts.incrementAndGet()
                         peer.get().send("""{"type":"state"}""")
                         Thread.sleep(250)
+                        listening = true
                         peer.get().send(streams)
                         MockResponse().setBody("""{"prompt_delivery":"submitted"}""")
                     }
@@ -191,9 +200,7 @@ class CompanionTest {
         audio.dispatchMediaKeyEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP))
     }
 
-    @Test fun automaticRestartInBackgroundAndManualRestartWhileMuted() {
-        val screen = start(ButtonMapping.OFF)
-        val original = AudioService.calls.value!!.id
+    private fun background(screen: ActivityScenario<MainActivity>, test: () -> Unit) {
         screen.moveToState(Lifecycle.State.CREATED)
         val lock = InstrumentationRegistry.getArguments().getString("screenOff") == "true"
         try {
@@ -204,16 +211,129 @@ class CompanionTest {
                         context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
                 }
             }
-            peer.get().send("""{"type":"state"}""")
-            await("call resumed automatically", 18_000) {
-                automatic.get() == 1 && AudioService.calls.value?.sharing?.voice == VoiceStatus.READY
-            }
-            checkLive()
+            test()
         } finally {
             if (lock) {
                 shell("input keyevent WAKEUP")
                 shell("wm dismiss-keyguard")
             }
+        }
+    }
+
+    private fun checkDropped(expected: Reconnect = Reconnect.DISCONNECTED) {
+        await("$expected and recorder release", 14_000) {
+            AudioService.calls.value?.sharing?.reconnect == expected && audio.activeRecordingConfigurations.isEmpty()
+        }
+        action(R.string.reconnect)
+        assertTrue(audio.activePlaybackConfigurations.any {
+            it.audioAttributes.usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
+        })
+    }
+
+    @Test fun headsetRetriesAfterOfflineFailureAndRestoresLiveAudioWhileLocked() {
+        background(start(ButtonMapping.PLAY_PAUSE)) {
+            val oldMute = action(R.string.mute).actionIntent
+            offline = true
+            peer.get().close(1000, "connection dropped")
+            checkDropped()
+            val before = mic.get()
+            mediaButton(KeyEvent.KEYCODE_MEDIA_NEXT)
+            Thread.sleep(300)
+            assertEquals(1, connections.get())
+            mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            await("one reconnect attempt") {
+                AudioService.calls.value?.sharing?.reconnect == Reconnect.RECONNECTING && connections.get() == 2
+            }
+            mediaButton(KeyEvent.KEYCODE_HEADSETHOOK)
+            checkDropped(Reconnect.FAILED)
+            assertEquals(Failure.TIMEOUT, AudioService.calls.value?.failure)
+            offline = false
+            Thread.sleep(AudioConnection.HEARTBEAT_MS + 250)
+            assertEquals(2, connections.get())
+            assertEquals(before, mic.get())
+            assertTrue(audio.activeRecordingConfigurations.isEmpty())
+            mediaButton(KeyEvent.KEYCODE_HEADSETHOOK)
+            checkLive()
+            oldMute.send()
+            checkLive()
+            assertEquals(3, connections.get())
+            assertEquals(1, launches.get())
+            assertEquals(0, restarts.get())
+            mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            checkMuted()
+            mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            checkLive()
+        }
+    }
+
+    @Test fun headsetReopensMissingAssistantAndUnmutesAfterALossWhileMuted() {
+        background(start(ButtonMapping.NEXT)) {
+            mediaButton(KeyEvent.KEYCODE_MEDIA_NEXT)
+            checkMuted()
+            listening = false
+            peer.get().send("""{"type":"state","listening":["another"]}""")
+            checkDropped()
+            mediaButton(KeyEvent.KEYCODE_MEDIA_NEXT)
+            checkLive()
+            assertEquals(1, restarts.get())
+            assertEquals(0, automatic.get())
+            assertEquals(1, launches.get())
+            assertEquals(false, AudioService.calls.value?.sharing?.muted)
+        }
+    }
+
+    @Test fun stalledStreamCanReconnectButExplicitDisconnectEndsButtonControl() {
+        background(start(ButtonMapping.PLAY_PAUSE)) {
+            peer.set(null) // stop all incoming frames without closing the socket
+            checkDropped()
+            assertEquals(Failure.TIMEOUT, AudioService.calls.value?.failure)
+            mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            checkLive()
+            peer.get().close(1000, "connection dropped")
+            checkDropped()
+            action(R.string.disconnect).actionIntent.send()
+            await("service removed") { AudioService.calls.value?.sharing == null && notification() == null }
+            assertFalse(shell("cmd media_session list-sessions").contains(context.packageName))
+            mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            Thread.sleep(500)
+            assertEquals(2, connections.get())
+            assertTrue(audio.activeRecordingConfigurations.isEmpty())
+        }
+    }
+
+    @Test fun reconnectSurvivesRecreationAndCanBeCanceledFromTheNotification() {
+        val screen = start(ButtonMapping.PLAY_PAUSE)
+        peer.get().close(1000, "connection dropped")
+        checkDropped()
+        screen.recreate()
+        screen.onActivity {
+            val retry = it.findViewById<View>(R.id.mic)
+            assertEquals(context.getString(R.string.reconnect), retry.contentDescription)
+            retry.performClick()
+        }
+        checkLive()
+        offline = true
+        peer.get().close(1000, "connection dropped")
+        checkDropped()
+        action(R.string.reconnect).actionIntent.send()
+        await("ongoing reconnect notification") {
+            notification()?.extras?.getString(Notification.EXTRA_TITLE) == context.getString(R.string.reconnecting)
+        }
+        action(R.string.disconnect).actionIntent.send()
+        await("retry canceled") { notification() == null && AudioService.calls.value?.sharing == null }
+        assertTrue(audio.activeRecordingConfigurations.isEmpty())
+        assertFalse(shell("cmd media_session list-sessions").contains(context.packageName))
+    }
+
+    @Test fun automaticRestartInBackgroundAndManualRestartWhileMuted() {
+        val screen = start(ButtonMapping.OFF)
+        val original = AudioService.calls.value!!.id
+        background(screen) {
+            peer.get().send("""{"type":"state"}""")
+            await("call resumed automatically", 18_000) {
+                automatic.get() == 1 && AudioService.calls.value?.sharing?.voice == VoiceStatus.READY
+            }
+            checkLive()
         }
         screen.moveToState(Lifecycle.State.RESUMED)
         action(R.string.mute).actionIntent.send()
@@ -240,16 +360,7 @@ class CompanionTest {
         checkMuted()
         screen.onActivity { it.findViewById<View>(R.id.mic).performClick() }
         checkLive()
-        screen.moveToState(Lifecycle.State.CREATED)
-        val lock = InstrumentationRegistry.getArguments().getString("screenOff") == "true"
-        try {
-            if (lock) {
-                shell("input keyevent SLEEP")
-                await("screen off and keyguard") {
-                    !context.getSystemService(PowerManager::class.java).isInteractive &&
-                        context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
-                }
-            }
+        background(screen) {
             action(R.string.mute).actionIntent.send()
             checkMuted()
             val before = pings.get()
@@ -266,11 +377,6 @@ class CompanionTest {
             }
             assertEquals(1, launches.get())
             assertFalse(shell("cmd media_session list-sessions").contains(context.packageName))
-        } finally {
-            if (lock) {
-                shell("input keyevent WAKEUP")
-                shell("wm dismiss-keyguard")
-            }
         }
     }
 
@@ -282,23 +388,12 @@ class CompanionTest {
             InboxAlerts.sync(it)
         }
         await("Inbox watch ready") { InboxAlerts.pending.value == 0 }
-        main.moveToState(Lifecycle.State.CREATED)
-        val lock = InstrumentationRegistry.getArguments().getString("screenOff") == "true"
-        try {
-            if (lock) {
-                shell("input keyevent SLEEP")
-                await("screen locked") { context.getSystemService(KeyguardManager::class.java).isKeyguardLocked }
-            }
+        background(main) {
             inboxReady.set(1)
             await("alert during the background call") {
                 notifications.activeNotifications.any { it.id == InboxAlerts.ALERT }
             }
             checkLive()
-        } finally {
-            if (lock) {
-                shell("input keyevent WAKEUP")
-                shell("wm dismiss-keyguard")
-            }
         }
         main.moveToState(Lifecycle.State.RESUMED)
         ActivityScenario.launch(CatchUpActivity::class.java).use { screen ->

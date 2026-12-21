@@ -21,12 +21,21 @@ enum class ButtonMapping(val label: Int, val actions: Long) {
     }
 }
 
-// Only an active, opted-in call owns a media session. No receiver can start
-// recording or reopen a connection from a key press after disconnect.
+internal enum class ButtonAction { TOGGLE_MUTE, RECONNECT, IGNORE }
+
+internal val Sharing.buttonAction get() = when (reconnect) {
+    Reconnect.NONE -> ButtonAction.TOGGLE_MUTE
+    Reconnect.RECONNECTING -> ButtonAction.IGNORE
+    Reconnect.DISCONNECTED, Reconnect.FAILED ->
+        if (voice == VoiceStatus.RESTARTING || routes.paused) ButtonAction.IGNORE else ButtonAction.RECONNECT
+}
+
+// Keep the session across accidental drops. Explicit Disconnect releases it,
+// with no receiver that can resurrect a call.
 class HeadsetButton(
     context: Context,
     private val mapping: ButtonMapping,
-    private val toggle: () -> Unit,
+    private val press: () -> Unit,
 ) : MediaSession.Callback() {
     private val media = MediaSession(context, "Kamacu").apply {
         setCallback(this@HeadsetButton)
@@ -43,7 +52,7 @@ class HeadsetButton(
         @Suppress("DEPRECATION")
         val key = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return false
         if (intent.action != Intent.ACTION_MEDIA_BUTTON || !mapping.matches(key.keyCode)) return false
-        if (key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0 && !key.isCanceled) toggle()
+        if (media.isActive && key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0 && !key.isCanceled) press()
         return true // consume key-up and long-press repeats, too
     }
 
