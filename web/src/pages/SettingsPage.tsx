@@ -14,6 +14,7 @@ import { useSaveSetting, useSettings, type Settings } from "@/api/settings";
 import { useGithubStatus } from "@/api/queries";
 import { AgentSettings } from "@/components/settings/AgentSettings";
 import { SettingsField } from "@/components/settings/SettingsField";
+import { IDESection } from "@/components/settings/IDESection";
 import { WorktreeCleanupSection } from "@/components/settings/WorktreeCleanupSection";
 import { NotificationsSection } from "@/components/settings/NotificationsSection";
 import { TelegramSection } from "@/components/settings/TelegramSection";
@@ -188,7 +189,7 @@ const SETTINGS_GROUPS = [
 export default function SettingsPage() {
   const { data: settings, isLoading, isError, refetch } = useSettings();
   const [params, setParams] = useSearchParams();
-  const { key: locationKey } = useLocation();
+  const { key: locationKey, hash } = useLocation();
   const requestedGroup = params.get("section") === "monitoring" ? "agents" : params.get("section");
   const selectedGroup = SETTINGS_GROUPS.find((group) => group.id === requestedGroup) ?? SETTINGS_GROUPS[0];
   const activeGroup = selectedGroup.id;
@@ -196,14 +197,16 @@ export default function SettingsPage() {
   const scroll = useRef<HTMLDivElement>(null);
   const destination = useRef<string | null>(null);
   useEffect(() => {
+    if (isLoading) return;
     if (scroll.current) scroll.current.scrollTop = 0;
-    if (destination.current) {
-      const element = document.getElementById(destination.current);
+    const target = destination.current ?? (hash === "#open-in-ide" ? "open-in-ide" : null);
+    if (target) {
+      const element = document.getElementById(target);
       destination.current = null;
       element?.focus({ preventScroll: true });
       element?.scrollIntoView({ block: "nearest" });
     }
-  }, [locationKey]);
+  }, [locationKey, hash, isLoading]);
 
   function selectGroup(value: string, agent?: string) {
     setParams((previous) => {
@@ -323,6 +326,7 @@ export default function SettingsPage() {
                         mono
                         help={withMono(BRANCH_HELP, [`{slug}`, `{id}`, `{title}`, `task/fix-login-42`])}
                       />
+                      {settings.ide_editor && <IDESection settings={settings} />}
                     </section>
                     <div
                       id="delivery"

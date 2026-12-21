@@ -6,11 +6,21 @@ export interface SettingEntry {
   value: string;
   default: string;
   options?: string[];
+  detected?: string[];
+  local_launch?: boolean;
 }
 
 export type Settings = Record<string, SettingEntry>;
 
 export const SETTINGS_CHANGED_KEY = "kamacu:settings-changed";
+
+// Other tabs, including a review that opened Settings, can refresh after
+// a manual save or when a rescan changes the automatic editor.
+export function notifySettingsChanged() {
+  try {
+    localStorage.setItem(SETTINGS_CHANGED_KEY, crypto.randomUUID());
+  } catch { /* The local cache update still succeeds. */ }
+}
 
 /** All settings in one fetch (GET /api/settings). */
 export function useSettings() {
@@ -38,11 +48,7 @@ export function useSaveSetting(key: string) {
         ["settings"],
         (old) => old && { ...old, [key]: entry },
       );
-      // Let other open tabs refresh global preferences, including the tab
-      // currently delivering inbox notifications. Storage can be unavailable.
-      try {
-        localStorage.setItem(SETTINGS_CHANGED_KEY, crypto.randomUUID());
-      } catch { /* The local cache update still succeeds. */ }
+      notifySettingsChanged();
     },
   });
 }

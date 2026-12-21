@@ -11,8 +11,8 @@ import (
 
 func registerConfigurationTools(s *mcp.Server, b *bridge) {
 	host := b.withTimeout(2 * time.Minute)
-	b.tool(s, "get_settings", readOnly, "Read all application preferences with effective values, defaults and shell options.", object(nil), b.endpoint("GET /api/settings"))
-	b.tool(s, "set_setting", destructive|idempotent|openWorld, "Save a single preference, including shell, branch template, retention, GitHub, notifications or prompts. Read get_settings first. Reset by passing its default value.",
+	b.tool(s, "get_settings", readOnly, "Read preferences and defaults. ide_editor lists all preset options and detected editors on the Kamacu host. Automatic mode (auto) uses the first detected editor.", object(nil), b.endpoint("GET /api/settings"))
+	b.tool(s, "set_setting", destructive|idempotent|openWorld, "Save a single preference, including shell, branch template, retention, GitHub, notifications or prompts. Diff uses ide_editor, ide_ssh_host (blank for local) and ide_url_template ({path}, {file}, {line}, {host}) for custom editors. Read get_settings first. Reset by passing its default value.",
 		object(fields{"key": nonempty("Setting key returned by get_settings."), "value": str("Setting as a string, including serialized JSON for custom prompts.")}, "key", "value"),
 		b.endpoint("PUT /api/settings/{key}"))
 	b.tool(s, "get_global", readOnly, "Read the Scratchpad root, selected agent and live session counts.", object(nil), b.endpoint("GET /api/global"))

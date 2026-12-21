@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -34,6 +35,18 @@ var tokenRe = regexp.MustCompile(`\{[^}]*\}`)
 // verbatim on failure — the frontend mirrors these strings exactly.
 func Validate(key, value string) error {
 	switch key {
+	case KeyIDEEditor:
+		if !slices.Contains(AllowedEditors(), value) {
+			return errors.New("Choose a supported editor or a custom URL template.")
+		}
+		return nil
+	case KeyIDESSHHost:
+		if value != "" && (len(value) > 255 || !ideSSHHost.MatchString(value)) {
+			return errors.New("Enter an SSH alias, hostname or user@host. Configure the port in your SSH config.")
+		}
+		return nil
+	case KeyIDEURLTemplate:
+		return validateIDEURLTemplate(value)
 	case KeyCustomPrompts:
 		return validateCustomPrompts(value)
 	case KeyNotificationAutoProcess:

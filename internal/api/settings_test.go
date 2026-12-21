@@ -40,9 +40,35 @@ func TestSettingsGetAllDefaults(t *testing.T) {
 	if got, want := optionStrings(t, shell), settings.AllowedShells(); !slices.Equal(got, want) {
 		t.Errorf("shell options = %v, want %v (AllowedShells PATH truth)", got, want)
 	}
-	// Non-shell entries omit options.
+	// Free-form entries omit options.
 	if _, has := body["branch_template"].(map[string]any)["options"]; has {
 		t.Error("branch_template entry has options, want omitted")
+	}
+}
+
+func TestIDESettings(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	url := srv.URL + "/api/settings"
+	for _, tc := range []struct{ key, valid, invalid string }{
+		{"ide_editor", "custom", "code --goto"},
+		{"ide_ssh_host", "dev@home-box", "bad/host"},
+		{"ide_url_template", "vscode-insiders://vscode-remote/ssh-remote+{host}{file}:{line}", "javascript://{file}"},
+	} {
+		status, entry := doJSON(t, http.MethodPut, url+"/"+tc.key, map[string]string{"value": tc.valid})
+		if status != http.StatusOK || entry["value"] != tc.valid {
+			t.Fatalf("saving %s: %d %v", tc.key, status, entry)
+		}
+		if tc.key == "ide_editor" && !slices.Equal(optionStrings(t, entry), settings.AllowedEditors()) {
+			t.Fatalf("missing editor options after save: %v", entry)
+		}
+		status, body := doJSON(t, http.MethodPut, url+"/"+tc.key, map[string]string{"value": tc.invalid})
+		if status != http.StatusBadRequest || body["error"] == nil {
+			t.Fatalf("invalid %s: %d %v", tc.key, status, body)
+		}
+		_, all := doJSON(t, http.MethodGet, url, nil)
+		if all[tc.key].(map[string]any)["value"] != tc.valid {
+			t.Fatalf("invalid save changed %s: %v", tc.key, all[tc.key])
+		}
 	}
 }
 

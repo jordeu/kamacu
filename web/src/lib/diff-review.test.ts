@@ -224,6 +224,7 @@ describe("feedback", () => {
   };
   const diff: DiffResponse = {
     ...comparison,
+    worktreePath: "/work",
     files: [file("one.ts", { reviewHash: "v1", viewed: true }), file("two.ts"), file("new.ts")],
     totals: { files: 3, additions: 6, deletions: 3, uncommitted: 3, unpushed: 0 },
     feedback: {

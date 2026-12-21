@@ -72,7 +72,7 @@ To edit rules, read the current configuration first and preserve unrelated rules
 
 | UI action | MCP tools |
 | --- | --- |
-| Set global preferences, prompts, GitHub integration or retention | `get_settings`, `set_setting` |
+| Set global preferences, the Diff editor, prompts, GitHub integration or retention | `get_settings`, `set_setting` |
 | Manage defaults, custom agents and models | `list_agents`, `create_agent`, `update_agent`, `set_default_agent`, `discover_agent_models`, `delete_agent` |
 | Configure monitoring | `get_monitor`, `save_monitor_profile`, `test_monitor_profile`, `set_monitor_selection`, `delete_monitor_profile` |
 | Manage client installations | `list_integrations`, `manage_integration` |
@@ -85,6 +85,12 @@ Call `get_update_status` with `{"refresh":true}` to check GitHub now. While `sta
 ## Common workflows
 
 The examples use the `name` and `arguments` fields of `tools/call`. Replace sample IDs and revisions with values from the same Kamacu instance.
+
+**Choose a Diff editor.** Call `get_settings` to rescan installed editors on the Kamacu host. The default `ide_editor` value `auto` uses the first ID in `detected`. Choose any ID in `options` for a manual override. For [remote development](settings.md#open-in-ide), set `ide_ssh_host` to an SSH alias. Clear it with `""` for local worktrees. A `custom` editor uses `ide_url_template`. These tools configure the action. Launches require a click in the browser.
+
+```json
+{"name":"set_setting","arguments":{"key":"ide_ssh_host","value":"home-box"}}
+```
 
 **Choose usage panels.** Read `list_workspaces` for the workspace ID and its current `usage_panels`. Pass the complete list in display order to `update_workspace`. This example shows OpenAI and Gemini on the workspace’s project boards and tasks.
 

@@ -5,25 +5,35 @@ import (
 	"encoding/json"
 	"net/http"
 
+	"kamacu/internal/ide"
 	"kamacu/internal/settings"
 )
 
 // settingEntry is the per-key payload shape (research Pattern 2). Returning
 // the default alongside the value lets the client render "Reset to default"
-// without hardcoding defaults; options (shell only) is the SHELL-FUT-01
-// seam — future shells are server data, zero frontend changes.
+// without hardcoding defaults. Selects use the same options as validation.
 type settingEntry struct {
-	Value   string   `json:"value"`
-	Default string   `json:"default"`
-	Options []string `json:"options,omitempty"`
+	Value       string   `json:"value"`
+	Default     string   `json:"default"`
+	Options     []string `json:"options,omitempty"`
+	Detected    []string `json:"detected,omitempty"`
+	LocalLaunch bool     `json:"local_launch,omitempty"`
 }
 
 // entryFor builds the response entry for key with the given effective value.
-func entryFor(key, value string) settingEntry {
+func entryFor(r *http.Request, key, value string) settingEntry {
 	e := settingEntry{Value: value, Default: settings.Defaults[key]}
-	if key == settings.KeyShell {
-		// Same function as save-time validation — one source of truth.
+	switch key {
+	case settings.KeyShell:
 		e.Options = settings.AllowedShells()
+	case settings.KeyIDEEditor:
+		e.Options = settings.AllowedEditors()
+		// Rescan on Settings reads. "auto" stays dynamic across upgrades,
+		// installs, and skipped setup, without writing over manual choices.
+		for _, app := range ide.Detect() {
+			e.Detected = append(e.Detected, app.ID)
+		}
+		e.LocalLaunch = localDesktop(r)
 	}
 	return e
 }
@@ -46,7 +56,7 @@ func (h *settingsHandlers) getAll(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make(map[string]settingEntry, len(all))
 	for key, value := range all {
-		out[key] = entryFor(key, value)
+		out[key] = entryFor(r, key, value)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -78,5 +88,5 @@ func (h *settingsHandlers) put(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, entryFor(key, req.Value))
+	writeJSON(w, http.StatusOK, entryFor(r, key, req.Value))
 }

@@ -97,7 +97,12 @@ func Compute(ctx context.Context, wt, base string) (*Diff, error) {
 
 	// Commit-state sets for the status markers (see commitState for the
 	// exact semantics and degradation rules).
-	uncommitted, unpushed, err := commitState(ctx, wt, mb)
+	branch, err := run(ctx, wt, "branch", "--show-current")
+	if err != nil {
+		return nil, err
+	}
+	branch = strings.TrimSpace(branch)
+	uncommitted, unpushed, err := commitState(ctx, wt, mb, branch)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +217,7 @@ func Compute(ctx context.Context, wt, base string) (*Diff, error) {
 		files[i].ReviewHash = hex.EncodeToString(sum[:])
 	}
 
-	d := &Diff{Files: files, MergeBase: mb}
+	d := &Diff{WorktreePath: wt, Branch: branch, Files: files, MergeBase: mb}
 	if d.Files == nil {
 		d.Files = []File{} // D-63 empty state: never null
 	}
@@ -268,7 +273,7 @@ func countHunkLines(hunks []Hunk) (add, del int) {
 //
 // "Pushed" means as far as this clone knows — remote-tracking refs move only
 // on fetch/push, exactly like a local `git status`. All calls are local.
-func commitState(ctx context.Context, wt, mb string) (uncommitted, unpushed map[string]bool, err error) {
+func commitState(ctx context.Context, wt, mb, branch string) (uncommitted, unpushed map[string]bool, err error) {
 	out, err := run(ctx, wt, "diff", "--name-only", "--no-renames", "-z", "HEAD")
 	if err != nil {
 		return nil, nil, err
@@ -276,11 +281,7 @@ func commitState(ctx context.Context, wt, mb string) (uncommitted, unpushed map[
 	uncommitted = nameOnlySet(out)
 	unpushed = map[string]bool{}
 
-	branch, err := run(ctx, wt, "branch", "--show-current")
-	if err != nil {
-		return nil, nil, err
-	}
-	if strings.TrimSpace(branch) == "" {
+	if branch == "" {
 		return uncommitted, unpushed, nil // detached HEAD
 	}
 	remotes, err := run(ctx, wt, "remote")
@@ -291,8 +292,8 @@ func commitState(ctx context.Context, wt, mb string) (uncommitted, unpushed map[
 		return uncommitted, unpushed, nil // no origin remote: pushed has no meaning
 	}
 	pushBase := mb // never-pushed branch: committed-vs-base IS the local-only set
-	if refExists(ctx, wt, "refs/remotes/origin/"+strings.TrimSpace(branch)) {
-		pushBase = "origin/" + strings.TrimSpace(branch)
+	if refExists(ctx, wt, "refs/remotes/origin/"+branch) {
+		pushBase = "origin/" + branch
 	}
 	out, err = run(ctx, wt, "diff", "--name-only", "--no-renames", "-z", pushBase+"..HEAD")
 	if err != nil {

@@ -1,6 +1,7 @@
 // Run through TestDiffReviewBrowser. Its worktree and terminal are disposable.
 const { chromium } = require(process.env.KAMACU_PLAYWRIGHT_PACKAGE || "playwright");
 const assert = require("node:assert/strict");
+const { once } = require("node:events");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -74,7 +75,34 @@ const path = require("node:path");
   try {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await cdp.send("Page.enable");
+    // Use an unregistered scheme so this never launches a real desktop application.
+    const expectEditor = async (label, suffix = "") => {
+      const request = once(cdp, "Page.frameRequestedNavigation", { signal: AbortSignal.timeout(5000) });
+      await button(label).click();
+      const [{ url }] = await request;
+      assert.equal(url, "kamacu-test-ide://file" + encodeURI(process.argv[3]) + suffix);
+    };
+    // Intercept the new tab before any traffic leaves the test browser.
+    const github = "https://github.com/maps/offline";
+    const [branch, base] = process.argv.slice(4);
+    await page.context().route("https://github.com/**", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<title>GitHub fixture</title>" }),
+    );
+    const expectGitHub = async (link, suffix) => {
+      assert.equal(await link.getAttribute("target"), "_blank");
+      assert.equal(await link.getAttribute("rel"), "noopener noreferrer");
+      const tab = page.context().waitForEvent("page", { timeout: 5000 });
+      await link.click();
+      const opened = await tab;
+      await opened.waitForLoadState();
+      assert.equal(opened.url(), github + suffix);
+      assert.ok(await opened.evaluate(() => window.opener === null));
+      await opened.close();
+    };
+    const githubLink = (scope) => scope.getByRole("link", { name: "Open on GitHub", exact: true });
     page.on("pageerror", (e) => errors.push(e.message));
+    await page.addInitScript(() => sessionStorage.setItem("kamacu:notification-prompt-dismissed", "1"));
     if (axe) await page.addInitScript({ path: axe });
     await page.routeWebSocket("**/api/sessions/*/ws", (socket) => socket.onMessage(() => {}));
     await page.route("**/api/**", async (route) => {
@@ -88,25 +116,47 @@ const path = require("node:path");
       }
       if (name.endsWith("/diff/feedback") && ++attempts === 1) return route.abort();
       if (
-        /^\/api\/(projects|workspaces|tasks\/\d+)$/.test(name) ||
+        /^\/api\/(projects|workspaces|settings|tasks\/\d+)$/.test(name) ||
+        name.endsWith("/open-ide") ||
         /\/tasks\/\d+\/diff/.test(name) ||
         (name === "/api/sessions" && url.searchParams.has("task_id"))
       ) {
         return route.continue();
       }
       return route.fulfill({
-        json:
-          name === "/api/settings"
-            ? {}
-            : name === "/api/inbox"
-              ? { items: [], pending_count: 0, has_more: false }
-              : [],
+        json: name === "/api/inbox" ? { items: [], pending_count: 0, has_more: false } : [],
       });
     });
     await page.goto(process.argv[2]);
     await tab("Diff");
     await page.locator(".diff-code-cell").first().waitFor();
     await page.evaluate(() => document.fonts.ready);
+    const changedSettings = () =>
+      page.evaluate(() => window.dispatchEvent(new StorageEvent("storage", { key: "kamacu:settings-changed" })));
+    const setSetting = async (key, value) => {
+      const response = await page.request.put(new URL("/api/settings/" + key, page.url()).href, { data: { value } });
+      assert.ok(response.ok(), await response.text());
+    };
+    const launched = page.waitForResponse((response) => response.url().endsWith("/open-ide"));
+    await button("Open in IDE").click();
+    assert.equal((await launched).status(), 202);
+    await setSetting("ide_editor", "none");
+    await changedSettings();
+    await button("Open src/cache.ts in IDE").waitFor({ state: "detached" });
+    await button("Open in IDE").click();
+    await page.getByText("No editor configured.").waitFor();
+    await expectGitHub(githubLink(review), "/tree/" + branch);
+    assert.equal(await section("internal/cache.go").locator('[aria-label="Open internal/cache.go on GitHub"]').getAttribute("aria-disabled"), "true");
+    const setup = page.getByRole("link", { name: "Configure editor in Settings" });
+    assert.equal(await setup.getAttribute("href"), "/settings?section=workspace#open-in-ide");
+    assert.equal(await setup.getAttribute("target"), "_blank");
+    // Simulate saving in the Settings tab without losing review state.
+    await setSetting("ide_url_template", "kamacu-test-ide://file{file}:{line}");
+    await setSetting("ide_editor", "custom");
+    await changedSettings();
+    await setup.waitFor({ state: "hidden" });
+    await expectEditor("Open in IDE");
+    assert.equal(await button("Open map.png in IDE").count(), 0);
     await shot("desktop");
     assert.deepEqual(await counts(), ["11", "3", "2", "1", "4", "1"]);
     const embedded = await review.boundingBox();
@@ -213,12 +263,21 @@ const path = require("node:path");
     await source.locator('[data-new-line="21"]').waitFor();
     assert.deepEqual(await source.locator(".word-edit").allTextContents(), ["false", "true"]);
     await shot("context");
+    await source.locator(".file-collapse").click();
+    await expectEditor("Open src/cache.ts in IDE", "/src/cache.ts:13");
+    await expectGitHub(source.getByRole("link", { name: "Open src/cache.ts on GitHub" }), "/blob/" + branch + "/src/cache.ts#L13");
+    await source.locator(".file-collapse").click();
     await button("Open full file cache.ts").click();
     await page.locator(".full-source-row.target").waitFor();
     await button("Old").click();
     await page.getByRole("spinbutton", { name: "Go to line" }).fill("13");
     await button("Go").click();
     await page.locator(".full-source-row.target").filter({ hasText: "false" }).waitFor();
+    assert.equal(await button(/Open line .* in IDE/).count(), 0);
+    await expectGitHub(githubLink(page.getByRole("dialog")), "/blob/" + base + "/src/cache.ts#L13");
+    await button("New").click();
+    await expectEditor("Open line 13 in IDE", "/src/cache.ts:13");
+    await expectGitHub(githubLink(page.getByRole("dialog")), "/blob/" + branch + "/src/cache.ts#L13");
     await shot("full-file");
     await button("Back to diff").click();
     await page.waitForFunction(
@@ -231,6 +290,7 @@ const path = require("node:path");
     await button("Note on old line 13 of src/cache.ts").click();
     await button("Ask a question").click();
     await page.getByLabel("From line").fill("11");
+    await expectGitHub(githubLink(page.getByRole("dialog")), "/blob/" + base + "/src/cache.ts#L11-L13");
     await page.getByRole("textbox", { name: "Review note" }).fill("Why did this flag change?");
     await shot("note");
     await button("Save draft").click();
@@ -338,15 +398,24 @@ const path = require("node:path");
     );
     await shot("mobile-copy");
     await page.keyboard.press("Escape");
+    const sameRow = async (left, right) => {
+      const a = await left.boundingBox();
+      const b = await right.boundingBox();
+      assert.ok(Math.abs((a.y + a.height / 2) - (b.y + b.height / 2)) <= 1, "Narrow actions wrapped");
+    };
+    await sameRow(source.locator(".diff-counts"), source.locator(".file-viewed"));
     await button("Customize filters").click();
     await shot("mobile-menu");
     await button("Done").click();
     await page.setViewportSize({ width: 320, height: 720 });
     await shot("narrow");
+    await sameRow(button("Browse files"), fullscreen);
+    await sameRow(source.locator(".diff-counts"), source.locator(".file-viewed"));
     await fullscreen.tap();
     await assertFullscreen();
     await button(/Review 1 draft/).waitFor();
     await shot("narrow-fullscreen");
+    await sameRow(button("Browse files"), exitFullscreen);
     await exitFullscreen.tap();
     await fullscreen.waitFor();
     await button(/Review 1 draft/).waitFor();
