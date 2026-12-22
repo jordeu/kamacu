@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var ui: ActivityMainBinding
     private lateinit var settingsBack: OnBackPressedCallback
     private var micDenied = false
+    private var foreground = false
     private val saved by lazy { Settings(this) }
     private val calls get() = AudioService.calls.value ?: CallState()
     private val inboxPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -63,6 +64,10 @@ class MainActivity : ComponentActivity() {
         ui.preferences.autoMute.setOnCheckedChangeListener { _, enabled ->
             ui.preferences.autoMuteTimeout.isVisible = enabled
         }
+        ui.keepScreenOn.setOnCheckedChangeListener { _, enabled ->
+            if (saved.keepScreenOn != enabled) saved.keepScreenOn = enabled
+            updateKeepScreenOn()
+        }
         ui.mic.setOnClickListener {
             val current = calls.sharing ?: return@setOnClickListener
             when (current.buttonAction) {
@@ -93,11 +98,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        ui.keepScreenOn.isChecked = saved.keepScreenOn
         if (micDenied && allowed(Manifest.permission.RECORD_AUDIO)) {
             micDenied = false
             ui.problem.isVisible = false
         }
         updatePermissionHint(calls.sharing != null)
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        // In split screen, more than one activity can be resumed.
+        foreground = isTopResumedActivity
+        updateKeepScreenOn()
+    }
+
+    private fun updateKeepScreenOn() {
+        val share = calls.sharing
+        ui.mic.keepScreenOn = foreground && ui.home.isVisible && ui.keepScreenOn.isChecked &&
+            share?.ready == true && share.reconnect == Reconnect.NONE
     }
 
     private fun showSettings(visible: Boolean) {
@@ -122,6 +141,7 @@ class MainActivity : ComponentActivity() {
             root.isVisible = visible
         }
         ui.home.isVisible = !visible
+        updateKeepScreenOn()
         settingsBack.isEnabled = visible
     }
 
@@ -199,6 +219,8 @@ class MainActivity : ComponentActivity() {
         volumeControlStream = if (active) AudioManager.STREAM_VOICE_CALL else AudioManager.USE_DEFAULT_STREAM_TYPE
         settings.isVisible = !active
         catchUp.isVisible = !setup
+        keepScreenOn.isVisible = !setup
+        updateKeepScreenOn()
         headline.setText(when {
             setup -> R.string.setup
             share == null -> R.string.mic_off

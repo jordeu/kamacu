@@ -30,6 +30,7 @@
     <string name="routes">Listening (%1$d)  •  Playing (%2$d)</string>
     <string name="mute_hint">Tap to mute</string>
     <string name="unmute_hint">Tap to unmute</string>
+    <string name="keep_screen_on">Keep screen on during calls</string>
     <string name="muted_detail">You can still hear replies.</string>
     <string name="privacy">Connect starts the assistant if needed. All compatible agents on this server can hear your microphone while sharing.</string>
     <string name="setup">Set up Kamacu</string>

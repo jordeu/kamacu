@@ -1,10 +1,11 @@
 # Kamacu Companion for Android
 
-Use Kamacu on a laptop or TV and talk to the [assistant](assistant.md) through your phone, even with the screen locked. The phone supplies the microphone and speakers. You can also [catch up on Inbox messages](#inbox-notifications-and-catch-up) directly on the phone. It has no WebView, terminal, browser registration or screen controls. To let the assistant show work on your other screens, [enable Kamacu MCP](agent-integration.md#enable) for the agent on the host.
+Use Kamacu on a laptop or TV and talk to the [assistant](assistant.md) through your phone, even with the screen locked. The phone supplies the microphone and speakers. You can also [catch up on Inbox messages](#inbox-notifications-and-catch-up) directly on the phone. It has no WebView, terminal, browser registration or controls for other displays. To let the assistant show work on your other screens, [enable Kamacu MCP](agent-integration.md#enable) for the agent on the host.
 
 <p>
-  <img src="images/android-companion.png" width="230" alt="Active voice call over a USB tunnel with a large Tap to mute button">
-  <img src="images/android-companion-notification.png" width="230" alt="Expanded Android notification showing the muted microphone, Unmute and Disconnect">
+  <img src="images/android-companion.png" width="210" alt="Active call with Tap to mute and Keep screen on during calls switched off">
+  <img src="images/android-companion-keep-screen-on.png" width="210" alt="Muted call with Keep screen on during calls enabled and a large Tap to unmute button">
+  <img src="images/android-companion-notification.png" width="210" alt="Expanded Android notification showing the muted microphone, Unmute and Disconnect">
 </p>
 
 ## Install a release
@@ -50,7 +51,7 @@ The household build is minified and non-debuggable. It uses the build machine's 
 2. Give the phone access through a [private HTTPS proxy](operations.md#access-through-a-trusted-proxy). For Tailscale Serve, use the machine's tailnet hostname in `--allowed-host` and join the phone to the same tailnet. Run [`tailscale serve status`](https://tailscale.com/docs/reference/tailscale-cli/serve) on the host. Find the HTTPS address whose `/` route points to Kamacu (normally `http://127.0.0.1:7333`). Keep the Kamacu listener on loopback. **Anyone with unrestricted access to Kamacu can use its terminals.**
 3. Open **Kamacu Companion → Set up server**. Enter just the origin, for example `https://my-machine.example.ts.net` or `https://kamacu.example.net:8443`. Leave **Proxy bearer token** blank for Tailscale Serve. If your reverse proxy validates bearer tokens, enter its token without the `Bearer` prefix. Never enter Kamacu's MCP or hook token.
 4. Leave **Inbox notifications** checked for alerts or turn them off. Choose **Save settings** and allow notifications when prompted. To talk, stop sharing in any other tab or companion. Review the microphone notice, tap **Connect** and allow microphone access. Start the connection with the phone unlocked and the app visible.
-5. Wait for the assistant to open its voice streams, then lock the phone. For example, ask it to show work on a [named browser](assistant.md#which-browser-can-the-assistant-control). You can leave the phone in your pocket.
+5. Wait for the assistant to open its voice streams. You can lock the phone and put it in your pocket, or [keep the call screen on](#keep-the-screen-on-during-calls) for quick access to the microphone. For example, ask the assistant to show work on a [named browser](assistant.md#which-browser-can-the-assistant-control).
 
 **All compatible managed agents on this Kamacu instance can hear the shared mic across workspaces.** The server mixes their replies. Only connect while you trust those agents and the programs they run. The phone shows the number of open streams by direction. A listening agent can send speech to its provider and keep transcripts.
 
@@ -64,7 +65,17 @@ The household build is minified and non-debuggable. It uses the build machine's 
 | Press the selected headset button once | Toggle mute during a call. After a drop, reconnect with the microphone on, even if you were muted. **Earphone button** offers **Play/pause**, **Next track**, **Previous track** and **Off**. Play/pause also accepts separate play, pause and headset-hook keys. Volume controls keep their normal function. |
 | **Disconnect** | Release the mic, speaker, media buttons and connection. The assistant stays running. To end the agent, use **Stop** on the computer. |
 
-The headset button defaults to **Play/pause**. Disconnect before changing settings. **Connect** waits for audio, then starts the configured assistant if stopped. A running assistant is reused without resending the startup command. The app never starts the microphone at boot.
+The headset button defaults to **Play/pause**. Disconnect before opening **Settings**. **Connect** waits for audio, then starts the configured assistant if stopped. A running assistant is reused without resending the startup command. The app never starts the microphone at boot.
+
+### Keep the screen on during calls
+
+Use **Keep screen on during calls** on the main screen before or during a call. The switch is off by default and the phone remembers your choice. When it’s on, the screen stays awake even if you mute the mic or [auto-mute](#auto-mute-after-silence) turns it off. Tap the microphone to talk again without unlocking.
+
+The large microphone stays in place as you scroll through the call details. It sits above the details in portrait and beside them in landscape.
+
+<img src="images/android-companion-landscape.png" width="600" alt="Landscape call with a fixed Tap to unmute button on the left and the screen switch and call details on the right">
+
+Keeping the display on uses extra battery. The normal screen timeout applies when you open **Catch up**, leave the app, lose the connection or disconnect. Return to the connected call to keep the screen on again. You can still lock the phone with the power button. Android controls brightness and lock screen access.
 
 ### Reconnect from your earphones
 
@@ -169,6 +180,8 @@ From the repository root, `go test ./internal/api -run TestHeadlessAssistantProm
 For a manual Inbox check, leave one pending item before opening the app. Check that the count appears quietly. Create a new message with the app visible, then tap the alert, skip one message and return to it. Disconnect and leave the app, then check that messages arriving while away appear quietly on return.
 
 On a physical phone, connect earphones, start a call and lock the screen. Send a new Inbox message during a spoken reply. Check for one vibration and one chime in the earphones within about a second, with speech still clear. Wait at least three seconds, then send several messages in quick succession and check that they share a single alert. After another three seconds, edit or reorder the pending messages and check that neither cue repeats. Send a new message during a quiet stretch with the mic muted and check for both cues again.
+
+To check **Keep screen on during calls**, set a short Android screen timeout and unplug the phone. With the switch off, connect and let the display sleep. Unlock, turn the switch on and mute. Wait past the timeout, then unmute from the call screen. Rotate the phone and scroll the call details to check that the microphone stays visible. Check that **Catch up**, Home and **Disconnect** each restore the normal timeout. Reopen the app and confirm that the switch is still on.
 
 For auto-mute, enable the 20-second timeout, connect, lock the phone and ask for a reply longer than the timeout. Check that the double beep sounds once about 20 seconds after the last speech, even with steady background noise. Confirm the lock-screen notification says **Microphone muted**. Unmute with the headset and speak just before the deadline to verify the countdown resets. Repeat with a shorter timeout, then with auto-mute off and verify the mic stays open.
 
