@@ -22,6 +22,9 @@ class Settings(context: Context) {
     var inboxAlerts: Boolean
         get() = prefs.getBoolean("inbox_alerts", true)
         set(enabled) { prefs.edit { putBoolean("inbox_alerts", enabled) } }
+    var keepScreenOn: Boolean
+        get() = prefs.getBoolean("keep_screen_on", false)
+        set(enabled) { prefs.edit { putBoolean("keep_screen_on", enabled) } }
     val autoMute get() = AutoMuteSettings(
         enabled = prefs.getBoolean("auto_mute", false),
         seconds = prefs.getInt("auto_mute_seconds", AutoMuteSettings.DEFAULT_SECONDS)

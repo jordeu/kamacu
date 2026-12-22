@@ -4,6 +4,8 @@
     <dimen name="mic_size">120dp</dimen>
     <dimen name="mic_icon_size">44dp</dimen>
     <dimen name="privacy_gap">10dp</dimen>
+    <dimen name="call_bottom_padding">8dp</dimen>
+    <dimen name="screen_toggle_gap">0dp</dimen>
     <style name="CallBody">
         <item name="android:orientation">horizontal</item>
         <item name="android:paddingHorizontal">16dp</item>

@@ -5,6 +5,7 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.graphics.Rect
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.os.Build
@@ -14,7 +15,9 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.widget.CheckBox
+import android.widget.CompoundButton
 import android.widget.EditText
+import android.widget.ScrollView
 import android.widget.Spinner
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
@@ -380,6 +383,79 @@ class CompanionTest {
         }
     }
 
+    @Test fun keepScreenOnFollowsTheForegroundCallEvenWhenMuted() {
+        context.getSharedPreferences("companion", Context.MODE_PRIVATE).edit().remove("keep_screen_on").apply()
+        val screen = start(ButtonMapping.PLAY_PAUSE)
+        val version = settings.serverVersion
+        screen.onActivity {
+            val toggle = it.findViewById<CompoundButton>(R.id.keepScreenOn)
+            val mic = it.findViewById<View>(R.id.mic)
+            assertTrue(toggle.isShown)
+            assertFalse(toggle.isChecked)
+            assertFalse(mic.keepScreenOn)
+            toggle.performClick()
+            assertTrue(Settings(it).keepScreenOn)
+            assertTrue(mic.keepScreenOn)
+            mic.performClick()
+        }
+        checkMuted()
+        screen.recreate()
+        screen.onActivity {
+            assertTrue(it.findViewById<CompoundButton>(R.id.keepScreenOn).isChecked)
+            assertTrue(it.findViewById<View>(R.id.mic).keepScreenOn)
+            // Force overflow even on a tall emulator.
+            it.findViewById<View>(R.id.detail).minimumHeight = it.resources.displayMetrics.heightPixels
+        }
+        screen.moveToState(Lifecycle.State.CREATED)
+        screen.onActivity { assertFalse(it.findViewById<View>(R.id.mic).keepScreenOn) }
+        screen.moveToState(Lifecycle.State.RESUMED)
+        screen.onActivity {
+            val details = it.findViewById<ScrollView>(R.id.callDetails)
+            details.scrollTo(0, details.getChildAt(0).height)
+            assertTrue(details.scrollY > 0)
+            val mic = it.findViewById<View>(R.id.mic)
+            val visible = Rect()
+            assertTrue(mic.keepScreenOn)
+            assertTrue(mic.getGlobalVisibleRect(visible))
+            assertEquals(mic.width, visible.width())
+            assertEquals(mic.height, visible.height())
+            assertEquals(context.getString(R.string.unmute), mic.contentDescription)
+            mic.performClick()
+        }
+        checkLive()
+        screen.onActivity {
+            it.findViewById<View>(R.id.keepScreenOn).performClick()
+            assertFalse(it.findViewById<View>(R.id.mic).keepScreenOn)
+            assertFalse(Settings(it).keepScreenOn)
+            assertEquals(version, settings.serverVersion)
+        }
+    }
+
+    @Test fun savedScreenPreferenceSurvivesAutoMuteButReleasesOnDropAndDisconnect() {
+        settings.keepScreenOn = true
+        val screen = start(ButtonMapping.PLAY_PAUSE, AutoMuteSettings(enabled = true, seconds = 2))
+        reply.set(ByteArray(FRAME_BYTES).toByteString())
+        checkMuted()
+        screen.onActivity { assertTrue(it.findViewById<View>(R.id.mic).keepScreenOn) }
+        peer.get().close(1000, "connection dropped")
+        checkDropped()
+        screen.onActivity {
+            val mic = it.findViewById<View>(R.id.mic)
+            assertFalse(mic.keepScreenOn)
+            mic.performClick()
+        }
+        checkLive()
+        screen.onActivity {
+            assertTrue(it.findViewById<View>(R.id.mic).keepScreenOn)
+            it.findViewById<View>(R.id.connect).performClick()
+        }
+        await("disconnect") { AudioService.calls.value?.sharing == null }
+        screen.onActivity {
+            assertFalse(it.findViewById<View>(R.id.mic).keepScreenOn)
+            assertTrue(it.findViewById<CompoundButton>(R.id.keepScreenOn).isChecked)
+        }
+    }
+
     @Test fun inboxArrivalAndCatchUpKeepTheSameCallAndMuteControls() {
         val main = start(ButtonMapping.PLAY_PAUSE)
         val session = AudioService.calls.value!!.id
@@ -567,6 +643,7 @@ class CompanionTest {
 
     @After fun close() {
         settings.inboxAlerts = false
+        settings.keepScreenOn = false
         context.stopService(android.content.Intent(context, AudioService::class.java))
         activity?.close()
         ticker.shutdownNow()
