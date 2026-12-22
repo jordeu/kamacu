@@ -173,6 +173,10 @@ func catalogHandler(t *testing.T, requests chan<- httpCall) http.HandlerFunc {
 			fmt.Fprint(w, `{"upload_id":"u","upload_url":"/api/artifact-uploads/u","method":"PUT","headers":{"Authorization":"Bearer scoped"},"expires_at":100}`)
 		case "POST /api/tasks/0/artifact-uploads/u/finalize", "PATCH /api/tasks/3/artifacts/a":
 			fmt.Fprint(w, `{"id":"a","revision":"rev","title":"Report","task_id":0}`)
+		case "GET /api/artifact-shares":
+			fmt.Fprint(w, "[]")
+		case "POST /api/tasks/3/artifacts/a/shares":
+			fmt.Fprint(w, `{"id":"link","revision":"rev","url":"https://viewer.example/s/#secret"}`)
 		case "POST /api/worktrees/clean-eligible":
 			if r.URL.Query().Get("dry_run") == "1" {
 				fmt.Fprint(w, `{"items":[]}`)
@@ -305,12 +309,18 @@ func TestCatalogCoversAPI(t *testing.T) {
 		}
 	}
 	for route, reason := range map[string]string{
-		"POST /api/tasks/{id}/open-ide":     "requires an interactive local browser on the server desktop",
-		"POST /api/assistant/voice/restart": "reserved for the companion holding the live audio connection",
-		"POST /api/presence/heartbeat":      "browser activity must never be impersonated",
-		"GET /api/frontends/ws":             "only browser tabs register for commands",
-		"POST /api/hooks/sessions/{id}":     "reserved for CLI lifecycle callbacks",
-		"GET /api/sessions/{id}/ws":         "interactive transport covered by output, keys and resize tools",
+		"GET /api/artifact-sharing":            "only the board can inspect the cloud server setting",
+		"PUT /api/artifact-sharing":            "only the board can choose the cloud server",
+		"GET /api/artifact-sharing/overview":   "private account details are board-only",
+		"POST /api/artifact-sharing/code":      "only the board can request sign-in mail",
+		"POST /api/artifact-sharing/session":   "only the board can sign in to a Kamacu account",
+		"DELETE /api/artifact-sharing/session": "only the board can sign out of a Kamacu account",
+		"POST /api/tasks/{id}/open-ide":        "requires an interactive local browser on the server desktop",
+		"POST /api/assistant/voice/restart":    "reserved for the companion holding the live audio connection",
+		"POST /api/presence/heartbeat":         "browser activity must never be impersonated",
+		"GET /api/frontends/ws":                "only browser tabs register for commands",
+		"POST /api/hooks/sessions/{id}":        "reserved for CLI lifecycle callbacks",
+		"GET /api/sessions/{id}/ws":            "interactive transport covered by output, keys and resize tools",
 	} {
 		if !uncovered[route] {
 			t.Errorf("obsolete route exception %s (%s)", route, reason)

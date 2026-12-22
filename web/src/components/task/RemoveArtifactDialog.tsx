@@ -15,7 +15,8 @@ export function RemoveArtifactDialog({ artifact, taskId, onClose }: {
         <AlertDialogHeader>
           <AlertDialogTitle>Remove artifact?</AlertDialogTitle>
           <AlertDialogDescription>
-            “{artifact?.title}” and its uploaded files will be permanently removed. This can’t be undone.
+            “{artifact?.title}” and its local files will be permanently removed. This can’t be undone.
+            Shared snapshots stay online until you revoke their links in Settings.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {remove.error && <p role="alert" className="text-sm text-destructive">{remove.error.message}</p>}

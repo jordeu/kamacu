@@ -18,6 +18,7 @@ import { IDESection } from "@/components/settings/IDESection";
 import { WorktreeCleanupSection } from "@/components/settings/WorktreeCleanupSection";
 import { NotificationsSection } from "@/components/settings/NotificationsSection";
 import { TelegramSection } from "@/components/settings/TelegramSection";
+import { ArtifactSharingSection } from "@/components/settings/ArtifactSharingSection";
 import { BrowserNotificationsSection } from "@/components/settings/BrowserNotificationsSection";
 import { CustomPromptsSection } from "@/components/settings/CustomPromptsSection";
 import { UpdatesSection } from "@/components/settings/UpdatesSection";
@@ -199,7 +200,7 @@ export default function SettingsPage() {
   useEffect(() => {
     if (isLoading) return;
     if (scroll.current) scroll.current.scrollTop = 0;
-    const target = destination.current ?? (hash === "#open-in-ide" ? "open-in-ide" : null);
+    const target = destination.current ?? (["#open-in-ide", "#artifact-sharing"].includes(hash) ? hash.slice(1) : null);
     if (target) {
       const element = document.getElementById(target);
       destination.current = null;
@@ -339,6 +340,9 @@ export default function SettingsPage() {
                         <TelegramSection active={activeGroup === "workspace"} />
                       </div>
                     </div>
+                  </div>
+                  <div className="mt-5">
+                    <ArtifactSharingSection active={activeGroup === "workspace"} />
                   </div>
                 </div>
               </TabsContent>

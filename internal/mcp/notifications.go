@@ -14,7 +14,7 @@ import (
 )
 
 // NotificationClient uses the real MCP tool handlers and transport. Its server
-// exposes the complete Kamacu tool catalog, with no agent/session identity.
+// has no agent/session identity and omits internet sharing tools.
 // Agent-scoped compatibility tools retain their normal API identity requirements.
 type NotificationClient struct {
 	client *sdk.ClientSession

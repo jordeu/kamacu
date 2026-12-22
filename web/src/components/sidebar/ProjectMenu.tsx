@@ -216,6 +216,7 @@ export function ProjectMenu({ project, mutedBy }: ProjectMenuProps) {
                   </>
                 )
                 : `"${project.name}" and all its tasks will be removed from Kamacu. The repository on disk is untouched.`}
+              {" "}Any shared artifact links stay active until revoked in Settings.
             </AlertDialogDescription>
           </AlertDialogHeader>
           {forceDelete && (

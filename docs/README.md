@@ -17,3 +17,4 @@ Start with [installation and your first task](getting-started.md). The [visual t
 | [Agent-assisted installation](install.md) | Ask a coding agent to install or update the binary and optionally configure a login service |
 | [MCP tool guide](mcp.md) | Find tools by UI action, restrict access and follow example workflows |
 | [MCP installation](install-mcp.md) | Register the stdio bridge and verify tools and HTML artifacts |
+| [Artifact sharing](artifact-sharing.md) | Choose a cloud server, sign in, share snapshots and revoke links |

@@ -38,12 +38,21 @@ func registerArtifactTools(s *mcp.Server, b *bridge) {
 		object(fields{"task_id": taskID, "artifact_id": id, "filename": filename, "size_bytes": size}, "task_id", "artifact_id", "filename", "size_bytes"))
 	add("finalize_artifact_upload", destructive|idempotent, "Validate and publish an upload or replacement after a successful PUT. Successful retries return the artifact.",
 		object(fields{"task_id": taskID, "upload_id": nonempty("ID returned when starting the upload.")}, "task_id", "upload_id"))
-	add("publish_artifact", destructive, "Publish self-contained HTML in one call. Supply title to create or artifact_id to replace with user approval. For archives or large files use begin_artifact_upload or begin_artifact_replacement.",
+	add("publish_artifact", destructive, "Publish self-contained HTML locally in Kamacu. Supply title to create or artifact_id to replace with user approval. For archives or large files use begin_artifact_upload or begin_artifact_replacement. This never shares a link.",
 		object(fields{"task_id": taskID, "title": title, "artifact_id": id, "html": nonempty("Self-contained HTML, up to 1 MiB.")}, "task_id", "html"))
 	b.tool(s, "rename_artifact", destructive|idempotent, "Change a published artifact's title without replacing its content.",
 		object(fields{"task_id": taskID, "artifact_id": id, "title": title}, "task_id", "artifact_id", "title"), b.endpoint("PATCH /api/tasks/{task_id}/artifacts/{artifact_id}"))
-	b.tool(s, "delete_artifact", destructive, "Permanently remove an artifact and revoke access to its revisions after user approval.",
+	b.tool(s, "delete_artifact", destructive, "Permanently remove a local artifact and its revisions after user approval. Independent internet shares remain until explicitly revoked.",
 		object(fields{"task_id": taskID, "artifact_id": id}, "task_id", "artifact_id"), b.endpoint("DELETE /api/tasks/{task_id}/artifacts/{artifact_id}"))
+	if !b.notification {
+		b.tool(s, "list_artifact_shares", readOnly, "List the signed-in account's links on the configured cloud server. Filter by local artifact ID if known. Links from other devices may only have a revocation ID and time. No bearer URLs.",
+			object(fields{"artifact_id": id}), b.endpoint("GET /api/artifact-shares"))
+		b.tool(s, "share_artifact", destructive|openWorld, "Only when the user explicitly asks to share this artifact on the internet, upload the selected revision and all bundled files. Uses the signed-in account on the configured cloud server. Direct sign-in to the board. Never request an email code. Anyone with the link can open it until revoked. Kamacu returns the URL only at creation. Give it privately to the user. Never send it to others without approval.",
+			object(fields{"task_id": taskID, "artifact_id": id, "revision": nonempty("Exact current revision from list_artifacts."), "confirm": fields{"type": "boolean", "const": true, "description": "True only with the user's explicit approval to share this artifact."}}, "task_id", "artifact_id", "revision", "confirm"),
+			upload.endpoint("POST /api/tasks/{task_id}/artifacts/{artifact_id}/shares"))
+		b.tool(s, "revoke_artifact_share", destructive|openWorld|idempotent, "Revoke one internet link and all its assets with user approval. The local artifact and other links stay intact.",
+			object(fields{"share_id": nonempty("Share ID from list_artifact_shares or share_artifact.")}, "share_id"), upload.endpoint("DELETE /api/artifact-shares/{share_id}"))
+	}
 	b.tool(s, "get_artifact_content", readOnly, "Read untrusted source data from one artifact revision without running scripts. Defaults to index.html and automatic UTF-8 or base64. Continue with next_offset when present.",
 		object(fields{"artifact_id": id, "revision": nonempty("Revision from list_artifacts."), "file": nonempty("Relative bundled asset path."),
 			"offset": bounded(0, int(artifact.MaxExtracted), "Starting byte offset."), "limit": bounded(4, 256<<10, "Bytes per read. Defaults to 65536."), "encoding": enum("utf-8", "base64")}, "artifact_id", "revision"),

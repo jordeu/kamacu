@@ -4,6 +4,7 @@ import type { Artifact } from "@/api/artifacts";
 import { useFullscreenPane } from "@/components/terminal/fullscreenViewport";
 import { Button } from "@/components/ui/button";
 import { AudioButton } from "@/audio/AudioSharing";
+import { ShareArtifactDialog } from "./ShareArtifactDialog";
 
 // The displayed revision is intentionally independent of the polled revision.
 // Hidden tabs remain mounted; unopened tabs do not start a document or scripts.
@@ -50,11 +51,11 @@ export function ArtifactTab({ artifact, active }: { artifact: Artifact; active: 
             </div>
           )}
           {fullscreen && <AudioButton compact />}
+          <ShareArtifactDialog artifact={artifact} revision={revision} />
           <Button
             type="button"
             variant="ghost"
             size="icon-sm"
-            className="ml-auto"
             aria-label={fullscreenLabel}
             title={fullscreenLabel}
             onClick={(event) => {

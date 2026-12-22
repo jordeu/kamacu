@@ -65,6 +65,9 @@ func TestNotificationMCPFullCatalogAndRealBridge(t *testing.T) {
 	for _, tool := range tools {
 		names[tool.Name] = true
 	}
+	if names["share_artifact"] || names["list_artifact_shares"] || names["revoke_artifact_share"] {
+		t.Fatal("background investigations must not access internet shares")
+	}
 	for _, name := range []string{"create_task", "delete_task", "move_task", "create_project", "delete_project", "create_workspace", "post_pr_review", "list_artifacts", "get_user_activity", "list_feedback", "send_session_message"} {
 		if !names[name] {
 			t.Errorf("missing registered tool %s", name)
