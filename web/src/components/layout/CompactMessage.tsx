@@ -9,13 +9,14 @@ import {
   completionActions,
   feedbackOutcomeMessage,
   feedbackTaskURL,
+  keepPendingOnOpen,
   useFeedbackAction,
   type FeedbackQuestion,
 } from "@/api/inbox";
 import { SnoozeMessage } from "@/components/inbox/SnoozeMessage";
 import { InboxText, InboxTextAction } from "@/components/inbox/InboxText";
 
-function MessagePreview({ text }: { text: string }) {
+function MessagePreview({ text, queued = false }: { text: string; queued?: boolean }) {
   const id = useId();
   const preview = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -36,7 +37,7 @@ function MessagePreview({ text }: { text: string }) {
       <div
         ref={preview}
         id={id}
-        className={`${expanded ? "" : "line-clamp-3"} whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground`}
+        className={`${expanded ? "" : queued ? "line-clamp-6" : "line-clamp-3"} ${queued ? "[&_ol]:list-decimal [&_ol]:pl-5" : "whitespace-pre-wrap"} break-words text-xs leading-relaxed text-muted-foreground`}
       >
         <InboxText text={text} />
       </div>
@@ -68,6 +69,8 @@ export default function CompactMessage({
   const navigate = useNavigate();
   const notification = q.origin === "notification";
   const completion = q.kind === "completion";
+  const codex = q.origin === "codex";
+  const openTerminal = keepPendingOnOpen(q);
   async function submit(kind: "answer" | "dismiss" | "requeue", option_id?: string, openTask = false) {
     try {
       // Await the mutation directly: polling can unmount this card before it finishes.
@@ -97,7 +100,7 @@ export default function CompactMessage({
                 : q.task_title}
           </p>
         </div>
-        <RuleShortcut kind="reply" example={replyExample(q)} />
+        {!codex && <RuleShortcut kind="reply" example={replyExample(q)} />}
         <span
           className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${completion ? "bg-emerald-500/10 text-emerald-400" : "bg-orange-500/10 text-orange-400"}`}
         >
@@ -107,8 +110,8 @@ export default function CompactMessage({
       <h2 className="whitespace-pre-wrap break-words text-sm font-semibold leading-snug">
         <InboxText text={q.question} />
       </h2>
-      <MessagePreview text={q.summary || q.abstract} />
-      {!completion && q.options.length > 0 && (
+      <MessagePreview text={codex ? q.context : q.summary || q.abstract} queued={codex} />
+      {!completion && q.delivery_mode !== "terminal" && q.options.length > 0 && (
         <div
           className="flex flex-col gap-2"
           role="group"
@@ -141,12 +144,12 @@ export default function CompactMessage({
             size="sm"
             disabled={action.isPending}
             title={
-              q.origin === "observer" && !completion
+              openTerminal
                 ? "Open its agent terminal"
                 : "Archive this message and open its agent terminal"
             }
             onClick={() => {
-              if (q.origin === "observer" && !completion) {
+              if (openTerminal) {
                 onOpenTask();
                 navigate(feedbackTaskURL(q));
               } else void submit("dismiss", undefined, true);
@@ -183,9 +186,11 @@ export default function CompactMessage({
           to={`/inbox?message=${encodeURIComponent(q.id)}#message-${q.id}`}
           className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
         >
-          {q.delivery_mode === "claude_question"
-            ? "Full context / choices"
-            : "Full context / custom reply"}
+          {q.delivery_mode === "terminal"
+            ? "Full context"
+            : q.delivery_mode === "claude_question"
+              ? "Full context / choices"
+              : "Full context / custom reply"}
           <ArrowUpRight className="size-3" />
         </Link>
       )}

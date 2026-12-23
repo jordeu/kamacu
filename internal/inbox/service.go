@@ -520,12 +520,14 @@ func (s *Service) createLocked(ctx context.Context, who Identity, c Create, kind
 	if !errors.Is(err, ErrNotFound) {
 		return Result{}, err
 	}
-	q, err = scan(s.db.QueryRowContext(ctx, selectQuestion+`WHERE q.session_id=? AND q.status='pending'`, who.SessionID))
-	if err == nil {
-		return Result{"existing_pending", q}, nil
-	}
-	if !errors.Is(err, ErrNotFound) {
-		return Result{}, err
+	if c.origin != "codex" {
+		q, err = scan(s.db.QueryRowContext(ctx, selectQuestion+`WHERE q.session_id=? AND q.status='pending' AND q.origin NOT IN ('notification','codex')`, who.SessionID))
+		if err == nil {
+			return Result{"existing_pending", q}, nil
+		}
+		if !errors.Is(err, ErrNotFound) {
+			return Result{}, err
+		}
 	}
 	if c.Options == nil {
 		c.Options = []Option{}
@@ -695,7 +697,7 @@ func (s *Service) answer(ctx context.Context, who *Identity, req Response, sourc
 			source, answerSession = "mcp", caller.SessionID
 		}
 	}
-	if q.Origin == "observer" && (q.Hidden || (q.DeliveryMode != "text" && q.DeliveryMode != "claude_question" && q.Kind != "completion")) {
+	if q.Origin == "codex" || q.Origin == "observer" && (q.Hidden || (q.DeliveryMode != "text" && q.DeliveryMode != "claude_question" && q.Kind != "completion")) {
 		return Result{}, fmt.Errorf("%w: open the terminal to respond", ErrConflict)
 	}
 	if q.Origin == "observer" && q.DeliveryMode == "claude_question" && optionID == "" {

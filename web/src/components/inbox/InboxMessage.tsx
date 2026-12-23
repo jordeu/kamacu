@@ -17,6 +17,7 @@ import {
   completionClosesSession,
   feedbackOutcomeMessage,
   feedbackTaskURL,
+  keepPendingOnOpen,
   useFeedbackAction,
   type FeedbackQuestion,
 } from "@/api/inbox";
@@ -46,6 +47,7 @@ export function InboxMessage({
   const continueNotification = useContinueNotification();
   const navigate = useNavigate();
   const notification = q.origin === "notification";
+  const codex = q.origin === "codex";
   const completion = q.kind === "completion";
   const choices: FeedbackQuestion["options"] = q.answer_source === "inbox_agent" && q.delivery_status === "uncertain" ? [] : completion
     ? completionActions(q)
@@ -130,7 +132,7 @@ export function InboxMessage({
               <InboxText text={q.question} />
             </h2>
           </div>
-          <RuleShortcut kind="reply" example={replyExample(q, answer)} />
+          {!codex && <RuleShortcut kind="reply" example={replyExample(q, answer)} />}
           {notification ? (
             <a
               className="inline-flex items-center gap-1 text-sm text-blue-400"
@@ -146,7 +148,7 @@ export function InboxMessage({
               size="sm"
               disabled={action.isPending}
               onClick={() =>
-                pending && !snoozed && (q.origin !== "observer" || completion)
+                pending && !snoozed && !keepPendingOnOpen(q)
                   ? submit("dismiss", undefined, true)
                   : navigateToTask()
               }
@@ -200,21 +202,23 @@ export function InboxMessage({
         <AutomaticReply question={q} />
         {pending ? (
           <div className="mt-3 space-y-4 sm:mt-6 sm:space-y-6">
-            <div>
-              <h3 className="mb-2 text-sm font-medium text-muted-foreground">
-                What happened
-              </h3>
-              <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
-                <InboxText text={q.summary} />
+            {!codex && (
+              <div>
+                <h3 className="mb-2 text-sm font-medium text-muted-foreground">
+                  What happened
+                </h3>
+                <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+                  <InboxText text={q.summary} />
+                </div>
               </div>
-            </div>
+            )}
             <div>
               <h3 className="mb-2 text-sm font-medium text-muted-foreground">
                 {operational
                   ? "Failure details"
                   : completion
                     ? "What was done"
-                    : "Decision context"}
+                    : codex ? "Queued in Codex" : "Decision context"}
               </h3>
               <Context text={q.context} />
             </div>
@@ -267,7 +271,7 @@ export function InboxMessage({
                 <InboxText text={q.snooze_archive_reason} />
               </div>
             )}
-            {q.status === "answered" && (
+            {q.status === "answered" && q.answer && (
               <div className="mt-2 whitespace-pre-wrap break-words text-sm">
                 <InboxText text={q.answer} />
               </div>
@@ -328,24 +332,26 @@ export function InboxMessage({
         </div>}
         {pending && !snoozed && (
           <div className="mt-6 space-y-4 border-t border-border pt-5">
-            <p className="text-sm font-medium">
-              {operational
-                ? "Recovery actions"
-                : completion
-                  ? "What next?"
-                  : "Your answer"}{" "}
-              {choices.length > 0 &&
-                (completion ||
-                  (q.delivery_mode !== "terminal" && !q.hidden)) && (
-                  <span className="ml-1 font-normal text-muted-foreground">
-                    {operational
-                      ? "No reply is required."
-                      : completion
-                        ? "Choose what happens next."
-                        : "Choose an option to send it immediately."}
-                  </span>
-                )}
-            </p>
+            {!codex && (
+              <p className="text-sm font-medium">
+                {operational
+                  ? "Recovery actions"
+                  : completion
+                    ? "What next?"
+                    : "Your answer"}{" "}
+                {choices.length > 0 &&
+                  (completion ||
+                    (q.delivery_mode !== "terminal" && !q.hidden)) && (
+                    <span className="ml-1 font-normal text-muted-foreground">
+                      {operational
+                        ? "No reply is required."
+                        : completion
+                          ? "Choose what happens next."
+                          : "Choose an option to send it immediately."}
+                    </span>
+                  )}
+              </p>
+            )}
             {choices.length > 0 &&
               (completion || (q.delivery_mode !== "terminal" && !q.hidden)) && (
                 <div
@@ -455,7 +461,7 @@ export function InboxMessage({
                   </div>
                 </form>
               )}
-            {!completion && (q.delivery_mode === "terminal" || q.hidden) && (
+            {!completion && !codex && (q.delivery_mode === "terminal" || q.hidden) && (
               <p className="text-sm">Open the terminal to respond.</p>
             )}
             {(completion ||
@@ -521,7 +527,9 @@ export function InboxMessage({
             </span>
             <span className="mt-1 block truncate text-xs text-muted-foreground">
               <InboxText
-                text={q.status === "answered" ? q.answer : q.summary}
+                text={codex
+                  ? pending ? "Queued in Codex · Shift+← to answer" : "Codex question"
+                  : q.status === "answered" ? q.answer : q.summary}
               />
             </span>
           </span>

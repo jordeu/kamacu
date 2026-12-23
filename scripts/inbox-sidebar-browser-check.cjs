@@ -27,6 +27,8 @@ const assert = require('node:assert/strict');
     const firstPage = paginated && params.get('offset') !== '50';
     data={items:params.get('view') === 'archived' || !pending ? [] : firstPage ? [{...q,id:'first-page',abstract:'Another message'}] : multiple ? [q,{...q,id:"second-question",question:"Another question"}] : [q],pending_count:pending?paginated?51:1:0,has_more:firstPage};
    }
+   else if(path === '/api/inbox/catch-up') data=[q];
+   else if(path === '/api/inbox/'+q.id+'/history') data={items:[],has_more:false};
    else if(path === '/api/inbox/'+q.id) data={...q,status:pending?'pending':'answered'};
    else if(path.endsWith('/dismiss') && dismissMode === 'error') return route.fulfill({status:500,json:{error:'Could not archive'}});
    else if(path.endsWith('/dismiss') && dismissMode === 'stale') data={outcome:'stale_revision',question:{...q,revision:2}};
@@ -158,6 +160,28 @@ const assert = require('node:assert/strict');
     await page.waitForURL('**/projects/1/tasks/1?feedback_session=s');
     await sidebar.getByRole('button',{name:'Expand inbox sidebar'}).waitFor();
   }
-  assert.deepEqual(errors,[]); console.log('Sidebar options, dismissal, completion actions, archive-on-open, persistence, full-context links, pagination, mobile layout and navigation after polling removes cards in both inbox views passed.');
+  // The queued choices are read-only. Opening the correct terminal must
+  // preserve the question until Codex records the answer.
+  completion=false; pending=true; dismissMode='accept'; answer=undefined;
+  const guide='Open the terminal and press Shift+← to answer in Codex.';
+  Object.assign(q,{origin:'codex',delivery_mode:'terminal',summary:q.question,context:guide+'\n1. Focus terminal'});
+  q.explanation=q.context;
+  for (const surface of ['sidebar', 'page', 'catch-up']) {
+    await page.goto(process.argv[2]+(surface==='sidebar'?'/settings':'/inbox'));
+    if(surface==='sidebar') await sidebar.getByRole('button',{name:'Expand inbox sidebar'}).click();
+    if(surface==='page') await page.locator('main details summary').click();
+    if(surface==='catch-up') await page.locator('main').getByRole('button',{name:'Catch up',exact:true}).click();
+    const card=surface==='sidebar'?sidebar.locator('article'):surface==='page'?page.locator('main details article'):page.getByRole('dialog',{name:'Catch up',exact:true});
+    await card.getByText(guide,{exact:true}).waitFor();
+    await card.getByText('Focus terminal',{exact:true}).waitFor();
+    if(surface==='sidebar') assert.equal(await card.getByRole('button',{name:'Show more'}).count(),0);
+    assert.equal(await card.getByRole('button',{name:'Focus terminal',exact:true}).count(),0);
+    assert.equal(await card.locator('textarea').count(),0);
+    const open=surface==='catch-up'?card.getByRole('link',{name:/Open task terminal/}):card.getByRole('button',{name:/^Open task/});
+    await open.click();
+    await page.waitForURL('**/projects/1/tasks/1?feedback_session=s');
+    assert.equal(pending,true); assert.equal(answer,undefined);
+  }
+  assert.deepEqual(errors,[]); console.log('Sidebar options, dismissal, completion actions, archive-on-open, persistence, full-context links, pagination, mobile layout, navigation after polling and queued Codex handoff passed.');
  } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1)});

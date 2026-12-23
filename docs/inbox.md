@@ -216,6 +216,14 @@ The sidebar and full Inbox share pending counts. Hidden cards do not count. Mode
 
 Presence updates on terminal selection, navigation, focus, and visibility, with five-second heartbeats. Each document has its own identity and ordered beacons, so duplicated tabs and delayed requests cannot overwrite a newer viewing state. Page departure sends an explicit away beacon. If a browser disappears without a final update, its presence expires after fifteen seconds.
 
+## Queued Codex questions
+
+Codex can ask for input while it keeps working. Each queued question appears in the Inbox with its suggested answers. Choose **Open task** or **Open Scratchpad**, then press **Shift+←** in the terminal to open the queue. Submit your answer there. A normal prompt can clear other queued questions, so these cards offer no direct or automatic replies.
+
+Answering a question archives its card and leaves the other questions pending. Kamacu also clears the card when you skip a question with **Ctrl+]** in the visible Codex editor, send a new prompt, interrupt the turn, or the turn ends. Dismissing a card in Kamacu only hides that Inbox message.
+
+For local Codex CLI sessions, Kamacu checks new records under `$CODEX_HOME/sessions` (normally `~/.codex/sessions`) every second. It matches the running process or resume ID when available. Otherwise it requires an unambiguous rollout for the launch directory and time. Terminal monitoring still runs when the rollout is missing or ambiguous. The queue reader stores the question and choices in the Inbox and records that a reply arrived without copying the reply text.
+
 ## Operation
 
 The Go server renders terminal bytes continuously, independently of browser attachment. Input and screen revisions guard delayed model results and replies. The renderer uses bounded screen/history storage and preserves split UTF-8/ANSI sequences. It matches terminal dimensions down to a single cell; terminals larger than 300 columns or 100 rows show monitoring unavailable rather than trusting clipped output. Resize invalidates pending replies. History compacts contiguous scroll overlap and single-line repaints, retaining original timestamps. More complex changes keep the full earlier screen so headings, repeated choices and code remain in context. The rendered evidence budget stays at 24,000 bytes, with at most 256 historical excerpts; unrelated excerpts are never joined into a single evidence quote. Rendering is synchronous to avoid dropped bytes; model inference runs outside the PTY/session locks.

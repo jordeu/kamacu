@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"kamacu/internal/antigravity"
+	"kamacu/internal/codex"
 	"kamacu/internal/diagnostics"
 	"kamacu/internal/inbox"
 	"kamacu/internal/observation"
@@ -36,6 +37,7 @@ type Service struct {
 	workers    chan struct{}
 }
 type watch struct {
+	codex                *codexWatch
 	taskContext          TaskContext
 	inflightTask         TaskContext
 	revision, input      uint64
@@ -114,8 +116,16 @@ func (s *Service) tick(ctx context.Context) {
 
 	infos := s.Sessions.List()
 	processes := map[string]bool{}
+	targets := map[string]codex.Target{}
+	codexDirs := map[string]int{}
 	for _, info := range infos {
 		processes[info.ID] = info.Status == session.StatusRunning
+		if processes[info.ID] && info.Engine == "codex" && info.IsolationID == "" {
+			if sess, ok := s.Sessions.Get(info.ID); ok {
+				targets[info.ID] = sess.CodexTarget()
+				codexDirs[targets[info.ID].CWD]++
+			}
+		}
 	}
 	if err := store.ReconcileSessionStates(ctx, s.DB, processes, time.Now()); err != nil {
 		slog.Warn("reconcile session work lifecycle", "error", err)
@@ -158,6 +168,12 @@ func (s *Service) tick(ctx context.Context) {
 			continue
 		}
 		obs := sess.Observation()
+		s.mu.Lock()
+		w := s.sessionWatch(ctx, info)
+		s.mu.Unlock()
+		if target, ok := targets[info.ID]; ok && !info.StopRequested {
+			s.pollCodex(ctx, info, w, target, codexDirs[target.CWD] > 1, obs)
+		}
 		p, err := Resolve(ctx, s.DB, info.TaskID)
 		task, taskErr := s.taskContext(ctx, info)
 		if taskErr != nil {
@@ -177,19 +193,6 @@ func (s *Service) tick(ctx context.Context) {
 			continue
 		}
 		s.mu.Lock()
-		w := s.states[info.ID]
-		if w == nil {
-			w = &watch{}
-			s.states[info.ID] = w
-			var raw string
-			var seen, active bool
-			e := s.DB.QueryRowContext(ctx, `SELECT episode_id,fingerprint,decision,seen,active,input_generation FROM monitor_episodes WHERE session_id=?`, info.ID).Scan(&w.episode, &w.fingerprint, &raw, &seen, &active, &w.episodeInput)
-			if e == nil {
-				_ = json.Unmarshal([]byte(raw), &w.decision)
-				w.seen = seen
-				w.active = active
-			}
-		}
 		now := time.Now()
 		observeScheduling(w, obs, p.Key(), task, now)
 		if w.busy && w.cancel != nil && w.cancelReason == "" {
@@ -264,6 +267,24 @@ func (s *Service) tick(ctx context.Context) {
 		s.mu.Unlock()
 	}
 }
+func (s *Service) sessionWatch(ctx context.Context, info session.Info) *watch {
+	id := info.ID
+	if w := s.states[id]; w != nil {
+		return w
+	}
+	w := &watch{}
+	if info.Engine == "codex" {
+		w.codex = &codexWatch{}
+	}
+	s.states[id] = w
+	var raw string
+	e := s.DB.QueryRowContext(ctx, `SELECT episode_id,fingerprint,decision,seen,active,input_generation FROM monitor_episodes WHERE session_id=?`, id).Scan(&w.episode, &w.fingerprint, &raw, &w.seen, &w.active, &w.episodeInput)
+	if e == nil {
+		_ = json.Unmarshal([]byte(raw), &w.decision)
+	}
+	return w
+}
+
 func (s *Service) classify(parent context.Context, sess *session.Session, p Profile, obs observation.Snapshot, task TaskContext, publications ...context.Context) {
 	defer func() { <-s.workers }()
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
@@ -432,8 +453,9 @@ func (s *Service) classify(parent context.Context, sess *session.Session, p Prof
 		s.Metrics.monitorEvent(p.ID, "accepted", 1)
 	}
 
-	if d.Kind == "none" || d.State == "unknown" {
-		if d.State == "working" || d.State == "idle" {
+	queued := w.codex.duplicate(d, current.Screen)
+	if d.Kind == "none" || d.State == "unknown" || queued {
+		if d.State == "working" || d.State == "idle" || queued {
 			if err := s.Inbox.SupersedeObserved(parent, info.ID); err != nil {
 				s.persistenceFailure(parent, sess, w)
 				return
@@ -444,7 +466,7 @@ func (s *Service) classify(parent context.Context, sess *session.Session, p Prof
 				s.persistenceFailure(parent, sess, w)
 				return
 			}
-			w.reusable = true
+			w.reusable = !queued
 		}
 		recordAccepted()
 		return

@@ -57,6 +57,7 @@ function CatchUpMessage({ initial, draft, onDraft, onClose, onPrevious, onAdvanc
   const client = useQueryClient();
   const history = useRef<HTMLDivElement>(null);
   const answerInput = useRef<HTMLTextAreaElement>(null);
+  const codex = q.origin === "codex";
   const completion = q.kind === "completion";
   const readingText = catchUpReadingText(q);
   const uncertainAutomatic = q.answer_source === "inbox_agent" && q.delivery_status === "uncertain";
@@ -64,7 +65,7 @@ function CatchUpMessage({ initial, draft, onDraft, onClose, onPrevious, onAdvanc
   const canChoose = !uncertainAutomatic && !q.hidden && (completion || q.delivery_mode !== "terminal");
   const choices: FeedbackQuestion["options"] = canChoose ? (completion ? completionActions(q) : q.options) : [];
   const canWrite = !uncertainAutomatic && !q.hidden && (completion || (q.delivery_mode !== "terminal" && q.delivery_mode !== "claude_question"));
-  const customInTerminal = !canWrite && !q.hidden && q.origin !== "notification";
+  const customInTerminal = !codex && !canWrite && !q.hidden && q.origin !== "notification";
   const custom = canWrite && (draft?.custom ?? (choices.length === 0));
   const snoozed = q.snoozed_until != null;
   const pending = q.status === "pending" && !snoozed;
@@ -95,13 +96,13 @@ function CatchUpMessage({ initial, draft, onDraft, onClose, onPrevious, onAdvanc
           <section className="min-w-0" aria-label="Current message">
             <CatchUpReferences projects={context.projects.data ?? []} names={context.projectNames} prs={context.prs} scratchpad={q.task_id === 0 && q.origin !== "notification"} />
             <p className="mb-4 text-xs text-muted-foreground">{completion ? "Completed work" : operational ? "Operational issue" : "Needs your decision"} · <time dateTime={new Date(q.created_at).toISOString()}>{new Date(q.created_at).toLocaleString()}</time></p>
-            <h1 className="break-words text-2xl font-semibold leading-snug tracking-tight sm:text-3xl"><InboxText text={catchUpHeadline(q)} /></h1>
+            <h1 className="break-words text-2xl font-semibold leading-snug tracking-tight sm:text-3xl"><InboxText text={codex ? q.question : catchUpHeadline(q)} /></h1>
             {readingText && <div className={`mt-5 ${contextProse}`} data-testid="catch-up-explanation"><InboxText text={readingText} paragraphs /></div>}
-            {!!q.explanation?.trim() && <details className="mt-5 border-t border-border pt-3"><summary className="cursor-pointer text-xs text-muted-foreground">Read full context</summary><div className={`mt-4 ${contextProse}`}><InboxText text={catchUpSourceText(q)} paragraphs /></div></details>}
+            {!codex && !!q.explanation?.trim() && <details className="mt-5 border-t border-border pt-3"><summary className="cursor-pointer text-xs text-muted-foreground">Read full context</summary><div className={`mt-4 ${contextProse}`}><InboxText text={catchUpSourceText(q)} paragraphs /></div></details>}
             <Button variant="outline" size="sm" className="mt-5" onClick={() => history.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>How we got here ↓</Button>
           </section>
           <section className={`${contextCard} space-y-4`} aria-label="Your response" data-local-only="">
-            <RuleShortcut kind="reply" example={replyExample(q, answer, custom ? undefined : choices.find(o=>o.id===optionID)?.label)} />
+            {!codex && <RuleShortcut kind="reply" example={replyExample(q, answer, custom ? undefined : choices.find(o=>o.id===optionID)?.label)} />}
             <AutomaticReply
               question={q}
               canUse={suggestion => !blocked && !draft?.answer && !draft?.optionID && (suggestion.option_id
@@ -116,8 +117,8 @@ function CatchUpMessage({ initial, draft, onDraft, onClose, onPrevious, onAdvanc
                 }
               }}
             />
-            <h2 className="text-base font-semibold">{completion ? "What should happen next?" : operational ? "Recovery actions" : "Your response"}</h2>
-            {completion ? <p className="text-xs text-muted-foreground">Choose what happens next.</p> : <div className="break-words text-base font-medium"><InboxText text={q.question} /></div>}
+            <h2 className="text-base font-semibold">{completion ? "What should happen next?" : operational ? "Recovery actions" : codex ? "Queued in Codex" : "Your response"}</h2>
+            {completion ? <p className="text-xs text-muted-foreground">Choose what happens next.</p> : !codex && <div className="break-words text-base font-medium"><InboxText text={q.question} /></div>}
             {!pending && !snoozed && <p role="status" className="rounded-lg border border-border p-3 text-sm">This message is {q.status}. {q.delivery_status && `Delivery: ${q.delivery_status}.`} {q.answer && <InboxText text={q.answer} />}Skip to continue.</p>}
             {pending && <>
               {(choices.length > 0 || canWrite || customInTerminal) && <div role="group" aria-label="Choose a response" className="space-y-2">{choices.map(option => <div key={option.id}>
@@ -128,7 +129,7 @@ function CatchUpMessage({ initial, draft, onDraft, onClose, onPrevious, onAdvanc
                 {customInTerminal && <Button variant="outline" className="h-auto w-full justify-start whitespace-normal p-3 text-left" asChild><Link to={feedbackTaskURL(q)} onClick={onClose}>Custom answer in terminal ↗</Link></Button>}
               </div>}
               {custom && <div className="border-t border-border pt-3"><label htmlFor={`catch-up-answer-${q.id}`} className="block text-xs text-muted-foreground">Your answer{q.origin === "notification" && " · interpreted once before execution"}</label><Textarea ref={answerInput} id={`catch-up-answer-${q.id}`} value={answer} onChange={e => edit({ answer: e.target.value, custom: true })} placeholder="Write a short answer…" aria-invalid={answerTooLong} aria-describedby={answerTooLong ? `catch-up-answer-error-${q.id}` : undefined} maxLength={16000} rows={2} className="mt-2 resize-y" disabled={action.isPending} />{answerTooLong && <p id={`catch-up-answer-error-${q.id}`} role="alert" className="mt-2 text-xs text-destructive">Your answer is too long. Shorten it before sending.</p>}{completion && <p className="mt-2 text-xs text-muted-foreground">Send follow-up instructions to the agent and keep the session open.</p>}</div>}
-              {!canChoose && <p className="text-sm text-muted-foreground">Respond in the originating agent terminal.</p>}
+              {!codex && !canChoose && <p className="text-sm text-muted-foreground">Respond in the originating agent terminal.</p>}
               {q.origin !== "notification" && <Button variant="outline" size="sm" asChild><Link to={feedbackTaskURL(q)} onClick={onClose}>{q.task_id === 0 ? "Open Scratchpad" : "Open task terminal"} ↗</Link></Button>}
               {changed && <div role="alert" className="space-y-2 rounded-lg border border-orange-300/40 p-3 text-sm"><p>This message changed while you were responding. Review the updated context before continuing. Your draft has been kept.</p><Button variant="outline" size="sm" onClick={() => { setNotice(""); edit({ revision: q.revision, optionID: undefined }); }}>I’ve reviewed the updated message</Button></div>}
               <Button variant="ghost" size="sm" disabled={blocked} onClick={() => void submit("dismiss")}>Dismiss message</Button>
@@ -150,7 +151,7 @@ function CatchUpMessage({ initial, draft, onDraft, onClose, onPrevious, onAdvanc
     <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-card/60 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-7">
       <Button variant="ghost" size="sm" disabled={!onPrevious || action.isPending} onClick={onPrevious}><ChevronLeft className="size-4" />Previous</Button>
       {pending && <span className="hidden text-xs text-muted-foreground lg:inline">Skip leaves this message pending.</span>}
-      <div className="flex gap-2"><Button variant="outline" size="sm" disabled={action.isPending} onClick={onAdvance}>Skip for now →</Button><Button data-local-only="" size="sm" disabled={uncertainAutomatic || blocked || answerTooLong || (!answer.trim() && !optionID)} onClick={() => void submit("answer")}>{action.isPending ? "Sending…" : custom ? "Send reply & next" : optionID ? "Confirm & next" : "Choose a response"}</Button></div>
+      <div className="flex gap-2"><Button variant="outline" size="sm" disabled={action.isPending} onClick={onAdvance}>Skip for now →</Button>{!codex && <Button data-local-only="" size="sm" disabled={uncertainAutomatic || blocked || answerTooLong || (!answer.trim() && !optionID)} onClick={() => void submit("answer")}>{action.isPending ? "Sending…" : custom ? "Send reply & next" : optionID ? "Confirm & next" : "Choose a response"}</Button>}</div>
     </footer>
   </>;
 }
