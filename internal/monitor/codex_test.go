@@ -16,12 +16,9 @@ import (
 	"kamacu/internal/store"
 )
 
-func codexFixture(t *testing.T, global bool) (*Service, *session.Session, func(...int)) {
+func startCodexMonitor(t *testing.T, dir string, global bool, args ...string) (*Service, *session.Session) {
 	t.Helper()
-	ctx := t.Context()
-	dir := t.TempDir()
-	t.Setenv("CODEX_HOME", dir)
-	db, err := store.Open(filepath.Join(dir, "db"))
+	db, err := store.Open(filepath.Join(t.TempDir(), "db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,38 +31,45 @@ func codexFixture(t *testing.T, global bool) (*Service, *session.Session, func(.
 		UPDATE telegram_config SET enabled=1,chat_id=123`); err != nil {
 		t.Fatal(err)
 	}
-	p, err := SaveProfile(ctx, db, Profile{Name: "mock", Backend: "codex_cli"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec("UPDATE monitor_settings SET default_profile_id=?", p.ID); err != nil {
-		t.Fatal(err)
-	}
-	bin := filepath.Join(dir, "agent")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf 'Which format should I use?\\r\\n› Ask Codex to do anything\\r\\n← for agents'\nexec sleep 60\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
 	var taskID int64 = 1
 	if global {
 		taskID = 0
 	}
 	mgr := session.NewManager()
-	sess, err := mgr.Spawn(session.SpawnOpts{Kind: session.KindAgent, AgentEngine: "codex", AgentArgs: []string{bin}, TaskID: taskID, Global: global, Cwd: dir})
+	sess, err := mgr.Spawn(session.SpawnOpts{Kind: session.KindAgent, AgentEngine: "codex", AgentArgs: args, TaskID: taskID, Global: global, Cwd: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { sess.Stop() })
-	eventually(t, func() bool { return strings.Contains(sess.Observation().Screen, "← for agents") })
 	in := inbox.New(db, func(id string) inbox.Session {
 		info := sess.Info()
 		return inbox.Session{TaskID: taskID, Global: global, Live: info.ID == id && info.Status == session.StatusRunning, Done: sess.Done()}
 	})
 	in.UseTerminalMonitoring()
 	t.Cleanup(in.Close)
-	model := classifierFunc(func(context.Context, Profile, observation.Snapshot) (Decision, error) {
+	return New(db, mgr, in, presence.NewTracker(), nil), sess
+}
+
+func codexFixture(t *testing.T, global bool) (*Service, *session.Session, func(...int)) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("CODEX_HOME", dir)
+	bin := filepath.Join(dir, "agent")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nprintf 'Which format should I use?\\r\\n› Ask Codex to do anything\\r\\n← for agents'\nexec sleep 60\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	svc, sess := startCodexMonitor(t, dir, global, bin)
+	eventually(t, func() bool { return strings.Contains(sess.Observation().Screen, "← for agents") })
+	p, err := SaveProfile(t.Context(), svc.DB, Profile{Name: "mock", Backend: "codex_cli"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DB.Exec("UPDATE monitor_settings SET default_profile_id=?", p.ID); err != nil {
+		t.Fatal(err)
+	}
+	svc.Classifier = classifierFunc(func(context.Context, Profile, observation.Snapshot) (Decision, error) {
 		return Decision{Kind: "question", State: "waiting", Question: "Which format should I use?", Evidence: "Which format should I use?", Summary: "Report format needed", InputMode: "text"}, nil
 	})
-	svc := New(db, mgr, in, presence.NewTracker(), model)
 	raw, err := os.ReadFile("../codex/testdata/queued-0.179.0.jsonl")
 	if err != nil {
 		t.Fatal(err)

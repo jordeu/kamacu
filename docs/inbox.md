@@ -260,11 +260,15 @@ Strict screen-generation checks favor avoiding stale notifications. A continuous
 
 ## Verification
 
+`make test` runs the real Codex queue check without caching when `codex` is on the path. After a CLI upgrade, run `make test-codex-queue` for just this check. The dedicated target fails if Codex is missing. A plain `go test ./...` also includes the check when Codex is installed, subject to Go's test cache.
+
+The test starts the installed CLI in a Kamacu terminal with a temporary home and a local mock model. It checks three Inbox cards and alerts, opens the editor with **Shift+←** and verifies that the model receives the selected answer. It then skips the second question and interrupts the turn, checking that each card resolves independently. It needs no login, API key or paid model call.
+
 ```sh
 npm ci --prefix web
 npm run build --prefix web
 npm test --prefix web
-go test ./...
+make test
 # Against a local Vite preview, using isolated API fixtures:
 KAMACU_PLAYWRIGHT_PACKAGE=/absolute/path/to/playwright \
   node scripts/catch-up-browser-check.cjs http://127.0.0.1:4173
