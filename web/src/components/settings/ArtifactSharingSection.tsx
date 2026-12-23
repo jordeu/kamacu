@@ -58,8 +58,8 @@ export function ArtifactSharingSection({ active }: { active: boolean }) {
     <div>
       <h2 className="text-lg font-semibold">Artifact sharing</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Choose <strong>Share</strong> on an artifact and then <strong>Create link</strong> to upload a snapshot.
-        Anyone with the link can open it without signing in.
+        Choose <strong>Share</strong> on an artifact to create a link. Anyone with the link can open it.
+        New links follow edits automatically unless you turn that off.
       </p>
     </div>
     {overview.isLoading && <p role="status">Loading sharing settings…</p>}

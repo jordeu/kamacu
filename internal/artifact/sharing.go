@@ -8,15 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"sync"
 	"time"
 
 	account "kamacu/internal/kamacuaccount"
 )
 
-// Sharing is separate from publishing. Nothing syncs in the background.
 // A single mutation at a time pins the chosen server, account and revision.
+// Only locally associated links with automatic updates enabled follow edits.
 type Sharing struct {
 	Artifacts *Service
 	Transport http.RoundTripper
@@ -34,15 +33,20 @@ type ShareTarget struct {
 }
 
 type Share struct {
-	ID         string `json:"id"`
-	TaskID     int64  `json:"task_id"`
-	ArtifactID string `json:"artifact_id"`
-	Title      string `json:"title"`
-	Revision   string `json:"revision"`
-	CreatedAt  string `json:"created_at"`
-	ServiceURL string `json:"service_url"`
-	Confirmed  bool   `json:"confirmed"`
-	URL        string `json:"url,omitempty"` // creation only
+	ID             string `json:"id"`
+	TaskID         int64  `json:"task_id"`
+	ArtifactID     string `json:"artifact_id"`
+	Title          string `json:"title"`
+	Revision       string `json:"revision"`
+	CreatedAt      string `json:"created_at"`
+	ServiceURL     string `json:"service_url"`
+	Confirmed      bool   `json:"confirmed"`
+	Version        string `json:"version,omitempty"`
+	SourceRevision string `json:"source_revision,omitempty"`
+	AutoUpdate     bool   `json:"auto_update"`
+	Updating       bool   `json:"updating,omitempty"`
+	SyncError      string `json:"sync_error,omitempty"`
+	URL            string `json:"url,omitempty"` // creation only, never inventory
 }
 
 // ShareOverview is for the local board only. MCP sees the links without
@@ -139,7 +143,7 @@ func (s *Sharing) List(ctx context.Context, artifactID string) ([]Share, error) 
 func newShare(server string, link account.Link) Share {
 	return Share{
 		ID: link.ID, Title: "Shared snapshot", CreatedAt: link.CreatedAt.UTC().Format(time.RFC3339Nano),
-		ServiceURL: server, Confirmed: link.Confirmed,
+		ServiceURL: server, Confirmed: link.Confirmed, Version: link.Version, Updating: link.Updating,
 	}
 }
 
@@ -163,8 +167,10 @@ func (s *Sharing) links(ctx context.Context, sess localSession, links []account.
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.Artifacts.DB.QueryContext(ctx, `SELECT id,task_id,artifact_id,title,revision FROM cloud_artifact_sources
-		WHERE scope=? AND id IN (SELECT value FROM json_each(?))`, sess.scope(), string(raw))
+	rows, err := s.Artifacts.DB.QueryContext(ctx, `SELECT s.id,s.task_id,s.artifact_id,COALESCE(a.title,s.title),s.revision,
+		s.remote_version,s.auto_update,s.sync_error,COALESCE(a.revision,'')
+		FROM cloud_artifact_sources s LEFT JOIN artifacts a ON a.id=s.artifact_id AND a.task_id IS NULLIF(s.task_id,0)
+		WHERE s.scope=? AND s.id IN (SELECT value FROM json_each(?))`, sess.scope(), string(raw))
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +178,8 @@ func (s *Sharing) links(ctx context.Context, sess localSession, links []account.
 	hints := make(map[string]Share)
 	for rows.Next() {
 		var hint Share
-		if err := rows.Scan(&hint.ID, &hint.TaskID, &hint.ArtifactID, &hint.Title, &hint.Revision); err != nil {
+		if err := rows.Scan(&hint.ID, &hint.TaskID, &hint.ArtifactID, &hint.Title, &hint.Revision,
+			&hint.Version, &hint.AutoUpdate, &hint.SyncError, &hint.SourceRevision); err != nil {
 			return nil, err
 		}
 		hints[hint.ID] = hint
@@ -184,6 +191,14 @@ func (s *Sharing) links(ctx context.Context, sess localSession, links []account.
 		share := newShare(sess.Server, link)
 		if hint, ok := hints[link.ID]; ok {
 			share.TaskID, share.ArtifactID, share.Title, share.Revision = hint.TaskID, hint.ArtifactID, hint.Title, hint.Revision
+			share.SourceRevision = hint.SourceRevision
+			if share.SourceRevision != "" {
+				share.AutoUpdate, share.SyncError = hint.AutoUpdate, hint.SyncError
+			}
+			if link.Version != hint.Version {
+				share.Revision = ""
+				share.SyncError = "The remote copy changed. Review the current artifact before updating this link."
+			}
 		}
 		if filter == "" || filter == share.ArtifactID {
 			result = append(result, share)
@@ -194,7 +209,7 @@ func (s *Sharing) links(ctx context.Context, sess localSession, links []account.
 
 // The board confirms the server and account it showed. MCP can only use
 // the current signed-in account. Both have to name the exact revision.
-func (s *Sharing) Create(ctx context.Context, task int64, id, revision string, expected *ShareTarget) (Share, error) {
+func (s *Sharing) Create(ctx context.Context, task int64, id, revision string, auto bool, expected *ShareTarget) (Share, error) {
 	if !s.mu.TryLock() {
 		return Share{}, ErrSharingBusy
 	}
@@ -212,36 +227,11 @@ func (s *Sharing) Create(ctx context.Context, task int64, id, revision string, e
 	if err != nil {
 		return Share{}, err
 	}
-	data, err := packSnapshot(ctx, filepath.Join(s.Artifacts.Root, "revisions", a.Revision))
+	data, err := s.prepare(ctx, sess, a, "", "")
 	if err != nil {
 		return Share{}, err
 	}
-
-	// Preflight without sending artifact bytes. The server independently
-	// enforces ownership and quotas across devices.
 	client := s.client(sess.Server)
-	info, err := client.Account(ctx, sess.Token)
-	if err != nil {
-		return Share{}, s.accountError(sess, err)
-	}
-	q := info.Sharing
-	if q.Used.Links >= q.Limits.Links || q.Used.Daily >= q.Limits.Daily || int64(len(data)) > q.Limits.Bytes-q.Used.Bytes {
-		return Share{}, account.ErrQuota
-	}
-	current, err := s.current(ctx)
-	if err != nil {
-		return Share{}, err
-	}
-	if current != sess {
-		return Share{}, ErrShareChanged
-	}
-	fresh, err := s.Artifacts.get(ctx, task, id)
-	if err != nil {
-		return Share{}, err
-	}
-	if fresh.Revision != a.Revision || fresh.Title != a.Title {
-		return Share{}, ErrShareChanged
-	}
 	created, err := client.Create(ctx, sess.Token, data)
 	if err != nil {
 		return Share{}, s.accountError(sess, err)
@@ -251,12 +241,16 @@ func (s *Sharing) Create(ctx context.Context, task int64, id, revision string, e
 	share.TaskID, share.ArtifactID, share.Title, share.Revision = task, id, a.Title, revision
 	// Even if the caller disconnected, keep a local label. The account
 	// inventory is authoritative and can always be used to revoke.
-	_, err = s.Artifacts.DB.Exec(`INSERT INTO cloud_artifact_sources(scope,id,task_id,artifact_id,title,revision)
-		VALUES(?,?,?,?,?,?)`, sess.scope(), share.ID, task, id, a.Title, revision)
+	_, err = s.Artifacts.DB.Exec(`INSERT INTO cloud_artifact_sources(scope,id,task_id,artifact_id,title,revision,auto_update,remote_version)
+		VALUES(?,?,?,?,?,?,?,?)`, sess.scope(), share.ID, task, id, a.Title, revision, auto, created.Link.Version)
 	if err != nil {
 		return Share{}, account.ErrUnknown
 	}
+	share.AutoUpdate, share.SourceRevision = auto, revision
 	share.URL = sess.Server + account.LinkPath + created.Token
+	if auto {
+		s.Artifacts.wakeSharing()
+	}
 	return share, nil
 }
 

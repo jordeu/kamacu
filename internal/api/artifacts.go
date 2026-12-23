@@ -20,8 +20,10 @@ import (
 
 // ArtifactRoutes keeps upload control token-gated while sharing the existing
 // loopback/origin boundary for UI operations. Upload bytes use a scoped token.
-func ArtifactRoutes(mux *http.ServeMux, service *artifact.Service, token string) {
-	artifactRoutes(mux, service, token, artifact.NewSharing(service))
+func ArtifactRoutes(mux *http.ServeMux, service *artifact.Service, token string) *artifact.Sharing {
+	sharing := artifact.NewSharing(service)
+	artifactRoutes(mux, service, token, sharing)
+	return sharing
 }
 
 func artifactRoutes(mux *http.ServeMux, service *artifact.Service, token string, sharing *artifact.Sharing) {
@@ -43,6 +45,9 @@ func artifactRoutes(mux *http.ServeMux, service *artifact.Service, token string,
 	mux.HandleFunc("DELETE /api/artifact-sharing/session", h.signOutOfSharing)
 	mux.HandleFunc("POST /api/tasks/{id}/artifacts/{artifact}/shares", h.createShare)
 	mux.HandleFunc("GET /api/artifact-shares", h.listShares)
+	mux.HandleFunc("POST /api/artifact-shares/{share}/url", h.revealShare)
+	mux.HandleFunc("PUT /api/artifact-shares/{share}", h.updateShare)
+	mux.HandleFunc("PUT /api/artifact-shares/{share}/auto-update", h.setAutomaticUpdates)
 	mux.HandleFunc("DELETE /api/artifact-shares/{share}", h.revokeShare)
 }
 
@@ -63,11 +68,11 @@ func (h *artifactHandlers) authorized(w http.ResponseWriter, r *http.Request) bo
 func artifactError(w http.ResponseWriter, err error) {
 	status := http.StatusBadRequest
 	switch {
-	case errors.Is(err, artifact.ErrNotFound):
+	case errors.Is(err, artifact.ErrNotFound), errors.Is(err, account.ErrMissing):
 		status = 404
 	case errors.Is(err, artifact.ErrConflict), errors.Is(err, artifact.ErrShareChanged),
 		errors.Is(err, artifact.ErrSharingBusy),
-		errors.Is(err, account.ErrLogin), errors.Is(err, account.ErrPending):
+		errors.Is(err, account.ErrLogin), errors.Is(err, account.ErrPending), errors.Is(err, account.ErrChanged):
 		status = 409
 	case errors.Is(err, account.ErrQuota), errors.Is(err, account.ErrLimited):
 		status = 429

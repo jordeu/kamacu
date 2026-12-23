@@ -81,8 +81,8 @@ export function KamacuSignIn({ server }: { server: string }) {
       </div>
     </> : <>
       <p className="text-sm text-muted-foreground">
-        Request a one-time code by email. Verifying your email creates an account if you’re new.
-        Signing in keeps your artifacts local.
+        Request a one-time code by email. Your first sign-in creates an account if the server allows registration.
+        Signing back in resumes automatic updates for your existing links on this device.
       </p>
       <Label htmlFor={id}>Email address</Label>
       <div className="flex min-w-0 flex-wrap gap-2">
@@ -148,7 +148,7 @@ export function KamacuAccount({ overview, pending, onSignOut }: {
       </div>
       <p className="text-xs text-muted-foreground">
         Daily uploads reset at {new Date(usage.reset_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} local time.
-        Signing out leaves your links active.
+        Signing out pauses automatic updates. Links stay active and catch up when you sign back in.
       </p>
     </>}
   </div>;

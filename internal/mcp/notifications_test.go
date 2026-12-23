@@ -65,7 +65,8 @@ func TestNotificationMCPFullCatalogAndRealBridge(t *testing.T) {
 	for _, tool := range tools {
 		names[tool.Name] = true
 	}
-	if names["share_artifact"] || names["list_artifact_shares"] || names["revoke_artifact_share"] {
+	if names["share_artifact"] || names["list_artifact_shares"] || names["revoke_artifact_share"] ||
+		names["get_artifact_share_url"] || names["update_artifact_share"] || names["set_artifact_share_auto_update"] {
 		t.Fatal("background investigations must not access internet shares")
 	}
 	for _, name := range []string{"create_task", "delete_task", "move_task", "create_project", "delete_project", "create_workspace", "post_pr_review", "list_artifacts", "get_user_activity", "list_feedback", "send_session_message"} {

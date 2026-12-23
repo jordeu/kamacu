@@ -28,6 +28,8 @@ describe("artifact sharing", () => {
   it("offers a private email sign-in by default and leaves self-hosting optional", () => {
     const html = render(fresh);
     expect(html).toContain("Sign in to kamacu.dev");
+    expect(html).toContain("if the server allows registration");
+    expect(html).toContain("resumes automatic updates");
     expect(html).toContain('type="email"');
     expect(html).toContain("Send code");
     expect(html).toContain("Cloud server URL");
@@ -41,11 +43,12 @@ describe("artifact sharing", () => {
       target: { ...fresh.target, account: "account@example.org" }, usage, plan: "free",
       shares: [{
         id: "abcdef012345", title: "Shared snapshot", created_at: "2026-01-01T00:00:00Z", revision: "",
-        task_id: 0, artifact_id: "", service_url: "https://kamacu.dev", confirmed: true,
+        task_id: 0, artifact_id: "", service_url: "https://kamacu.dev", confirmed: true, auto_update: false, version: "143",
       }],
     });
     for (const text of ["account@example.org", "Sign out", "2 / 7", "5 / 18", "1.8 MB / 42 MB",
-      "Source unavailable on this device", "Revoke link abcdef01"]) expect(html).toContain(text);
+      "Source unavailable on this device", "Copy link", "Revoke link abcdef01"]) expect(html).toContain(text);
+    expect(html).not.toContain("Auto-update link");
     expect(html).not.toContain("Send code");
   });
 
@@ -53,8 +56,10 @@ describe("artifact sharing", () => {
     expect(quotaMessage(usage)).toBe("");
     for (const key of ["links", "bytes"] as const) {
       expect(quotaMessage({ ...usage, used: { ...usage.used, [key]: usage.limits[key] } })).toContain("Revoke a link");
+      expect(quotaMessage({ ...usage, used: { ...usage.used, [key]: usage.limits[key] } }, true)).toBe("");
     }
     expect(quotaMessage({ ...usage, used: usage.limits })).toContain("Daily upload limit");
+    expect(quotaMessage({ ...usage, used: usage.limits }, true)).toContain("Daily upload limit");
   });
 
   it("shows which server receives the email and offers a return to the default", () => {

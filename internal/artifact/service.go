@@ -54,6 +54,7 @@ type Service struct {
 	Root      string
 	mu        sync.Mutex
 	receiving map[string]bool
+	changed   chan struct{}
 }
 
 func New(db *sql.DB, root string) (*Service, error) {
@@ -62,7 +63,7 @@ func New(db *sql.DB, root string) (*Service, error) {
 			return nil, err
 		}
 	}
-	return &Service{DB: db, Root: root, receiving: make(map[string]bool)}, nil
+	return &Service{DB: db, Root: root, receiving: make(map[string]bool), changed: make(chan struct{}, 1)}, nil
 }
 
 func ValidTitle(title string) bool {
@@ -266,6 +267,7 @@ func (s *Service) Finalize(ctx context.Context, task int64, id string) (Artifact
 			if n == 0 {
 				return Artifact{}, ErrConflict
 			}
+			_, err = tx.ExecContext(ctx, "UPDATE cloud_artifact_sources SET retry_at=0,sync_error='' WHERE artifact_id=? AND auto_update=1", artifactID)
 		}
 	}
 	if err != nil {
@@ -281,6 +283,9 @@ func (s *Service) Finalize(ctx context.Context, task int64, id string) (Artifact
 		return Artifact{}, err
 	}
 	committed = true
+	if expected != "" {
+		s.wakeSharing()
+	}
 	os.Remove(filepath.Join(s.Root, "uploads", id))
 	return s.get(ctx, task, artifactID)
 }

@@ -2,26 +2,41 @@
 
 [Settings](settings.md) · [Local HTML artifacts](install-mcp.md#html-artifacts) · [MCP tools](mcp.md)
 
-A share is a snapshot of one revision. It works while your Kamacu machine is offline. **Anyone with the complete link can open, copy or forward it.** Only the person creating and managing links needs an account. Publishing, replacing or viewing an artifact locally never uploads it to the cloud.
+**Anyone with the complete link can open, copy or forward it.** Only the person managing the link needs an account. Creating or viewing a local artifact leaves it private. Sharing uploads the selected revision and its bundled files. A link works while your Kamacu machine is offline.
+
+**Automatic updates are on by default for each new link.** When you or an assistant replaces that artifact, Kamacu uploads the new revision to every link on this host that follows edits. Everyone with those links can see the change. Turn automatic updates off before making edits you want to keep private.
 
 ## Choose a server and sign in
 
 **Settings → Workspace → Artifact sharing** shows the **Cloud server URL**. The default is `https://kamacu.dev`. Sharing requires a server that accepts sign-ins and supports the Kamacu Cloud v1 API and viewer. A read-only viewer alone cannot create accounts or links. No Google Cloud account, command-line tools or storage credentials are needed on your laptop.
 
+Registration on `kamacu.dev` is currently restricted to invited addresses. Recipients can open a shared link without registering.
+
 1. Use the default or enter the HTTPS address of a compatible server you trust, such as `https://share.example.org`. Choose **Save server**. Use only a hostname and optional port. Omit paths, usernames, passwords, query strings and fragments. The selected server receives your email, sign-in requests and any snapshots you choose to upload.
 2. Check the server name shown above the email field. Choose **Send code**. Enter the eight digits from the most recent email in the same form and choose **Verify and sign in**. On a server allowing registration, this creates your account the first time. You can also sign in from **Share** on an artifact. Keep codes out of chat and MCP.
-3. Check your account and its active link, storage and daily upload allowances in Settings. Signing in sends no artifact files. Opening Settings or the Share dialog while signed in fetches your usage and the current link inventory.
+3. Check your account and its active link, storage and daily upload allowances in Settings. Signing back in resumes pending uploads for links with automatic updates enabled on this host. Unshared artifacts stay local. Opening Settings or the Share dialog while signed in fetches your usage and the current link inventory.
 
 The local Kamacu host keeps the login in `<database path>.artifacts/.kamacu-session.json`. Protect this file like a password and exclude it from backups you share. Browsers and authorized MCP clients using this host can use the current account. The login belongs to one server. **Sign out** before switching. **Use kamacu.dev** restores the default address. If the server is unreachable, Kamacu clears the local login and warns that it could not confirm remote sign-out.
 
-## Create and revoke links
+## Create, copy and update links
 
 1. Open a task or Scratchpad artifact. Review the current revision and every bundled file, including files the page never displays. Remove secrets and anything you do not want recipients to see.
-2. Choose **Share**, check the server and account, then **Create link**. Only this snapshot and its bundled files are sent.
-3. Choose **Copy link** before closing the dialog. Send the entire address, including the part after `#`, through a private channel. Kamacu only shows the URL once. If you lose it, revoke the link and create another.
-4. Choose **Revoke → Revoke link** on the artifact or in Settings to stop future requests. Each link has its own ID and creation time. Revocation leaves the local preview and other links intact. It cannot remove a copy a recipient already downloaded.
+2. Choose **Share** and check the server and account. Leave **Automatic updates** on to follow future edits, or turn it off to keep this link on the reviewed revision. Choose **Create link**.
+3. Use **Copy link** and send the entire address, including the part after `#`, through a private channel. To get it again, sign in and open **Share** or **Settings → Workspace → Artifact sharing**. Choose **Copy link** beside the link ID. This uses no link or upload allowance.
+4. To change one link, use its **Automatic updates** switch. Turning it off leaves the last shared copy online. Turning it back on also uploads a newer local revision if one is waiting.
 
-Editing or deleting a local artifact, signing out or changing servers leaves existing links active. To revoke one, sign back in to the original server and account. Settings lists links from other devices, including those whose original tasks are unavailable here. Task titles, IDs and revisions stay on the originating device. Refresh to see changes made elsewhere. If an upload could not be confirmed, check the inventory and revoke the entry before trying again.
+| Goal after replacing a local artifact | Action |
+| --- | --- |
+| Keep the URL and publish every edit | Leave **Automatic updates** on. Recipients can reload the original URL after the upload finishes. |
+| Keep the URL and choose when to publish | Turn updates off. Open the latest preview and choose **Share → Update link → Update now** beside the earlier revision. |
+| Keep the earlier copy and share another version | Turn updates off for the first link **before editing**. After editing, choose **Create new link** and select the new link’s own setting. |
+| Stop future access | Choose **Revoke → Revoke link** on the artifact or in Settings. Other links and the local preview stay intact. Recipients can keep downloaded copies. |
+
+Updates run on the host that created the link. Sign-out pauses them. When that host starts or signs back in to the same account and server, it catches up with the most recent revision. The link list shows delays or failures. A failed replacement leaves the previous copy available. If an upload could not be confirmed, refresh the list before trying again.
+
+Deleting a local artifact, signing out or changing servers leaves existing links active. The original account can still copy or revoke them in Settings on another device. Local task titles, IDs and revisions stay on the originating host.
+
+The default allowance is 1,000 active links, 100 uploads per UTC day and 100 MB total storage per account. Each successful creation or replacement counts as one upload per link. A replacement keeps its slot and replaces its previous storage usage. Revocation frees a slot and space. Settings shows the limits enforced by the selected server.
 
 ## Bundle limits and browser support
 
@@ -34,10 +49,17 @@ Editing or deleting a local artifact, signing out or changing servers leaves exi
 Use `list_artifacts` to get the current artifact ID and revision. With explicit user approval for that artifact, call `share_artifact` with the task ID (`0` for Scratchpad), artifact ID, exact revision and confirmation.
 
 ```json
-{"task_id": 1, "artifact_id": "ARTIFACT_ID", "revision": "REVISION", "confirm": true}
+{"task_id": 1, "artifact_id": "ARTIFACT_ID", "revision": "REVISION", "auto_update": true, "confirm": true}
 ```
 
-Return `url` privately to the user. It can remain in conversation history. Use `list_artifact_shares` with an optional `artifact_id` filter to retrieve metadata and revocation IDs. With user approval, call `revoke_artifact_share` with `{"share_id": "SHARE_ID"}`. MCP uses the host's current sign-in. Only the local board can change the server, request a code, sign in or sign out.
+Omitting `auto_update` enables it. Pass `false` to keep this link fixed. Return `url` privately to the user. It can remain in conversation history. Use `list_artifact_shares` with an optional `artifact_id` filter to find IDs, versions and update status. The list excludes usable links. Obtain approval for the specific action.
+
+- `get_artifact_share_url` takes `share_id` and `confirm: true`. Give the URL only to the requester.
+- `update_artifact_share` takes `share_id`, `version` from that share, `artifact_id`, current local `revision` and `confirm: true`. The automatic setting stays unchanged.
+- `set_artifact_share_auto_update` takes the same arguments plus `enabled`. Enabling can publish pending changes.
+- `revoke_artifact_share` takes `share_id` and ends access to that link.
+
+MCP uses the host's current sign-in. Only the local board can change the server, request a code, sign in or sign out.
 
 ## Client verification
 

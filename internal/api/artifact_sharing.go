@@ -63,9 +63,10 @@ func (h *artifactHandlers) createShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Revision string                `json:"revision"`
-		Confirm  bool                  `json:"confirm"`
-		Target   *artifact.ShareTarget `json:"target"`
+		Revision   string                `json:"revision"`
+		Confirm    bool                  `json:"confirm"`
+		Target     *artifact.ShareTarget `json:"target"`
+		AutoUpdate *bool                 `json:"auto_update"`
 	}
 	if !decodeShare(w, r, &input) {
 		return
@@ -78,12 +79,77 @@ func (h *artifactHandlers) createShare(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "confirm the current sharing target")
 		return
 	}
-	s, err := h.sharing.Create(r.Context(), artifactTask(r), r.PathValue("artifact"), input.Revision, input.Target)
+	auto := input.AutoUpdate == nil || *input.AutoUpdate
+	s, err := h.sharing.Create(r.Context(), artifactTask(r), r.PathValue("artifact"), input.Revision, auto, input.Target)
 	if err != nil {
 		artifactError(w, err)
 		return
 	}
 	writeJSON(w, 201, s)
+}
+
+type shareConfirmation struct {
+	Target  *artifact.ShareTarget `json:"target"`
+	Confirm bool                  `json:"confirm"`
+}
+
+func (input shareConfirmation) valid(w http.ResponseWriter, r *http.Request) bool {
+	if !input.Confirm || (r.Header.Get("X-Kamacu-Client") == "board" && input.Target == nil) {
+		writeError(w, 400, "confirm the action and current sharing target")
+		return false
+	}
+	return true
+}
+
+func (h *artifactHandlers) revealShare(w http.ResponseWriter, r *http.Request) {
+	var input shareConfirmation
+	if !h.shareAccess(w, r, false) || !decodeShare(w, r, &input) || !input.valid(w, r) {
+		return
+	}
+	url, err := h.sharing.Reveal(r.Context(), r.PathValue("share"), input.Target)
+	if err != nil {
+		artifactError(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"url": url})
+}
+
+func (h *artifactHandlers) updateShare(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		shareConfirmation
+		artifact.ShareEdit
+	}
+	if !h.shareAccess(w, r, false) || !decodeShare(w, r, &input) || !input.valid(w, r) {
+		return
+	}
+	input.ID = r.PathValue("share")
+	out, err := h.sharing.Update(r.Context(), input.ShareEdit, input.Target)
+	if err != nil {
+		artifactError(w, err)
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
+func (h *artifactHandlers) setAutomaticUpdates(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		shareConfirmation
+		artifact.ShareEdit
+		Enabled *bool `json:"enabled"`
+	}
+	if !h.shareAccess(w, r, false) || !decodeShare(w, r, &input) || !input.valid(w, r) {
+		return
+	}
+	if input.Enabled == nil {
+		writeError(w, 400, "choose whether to enable automatic updates")
+		return
+	}
+	input.ID = r.PathValue("share")
+	if err := h.sharing.SetAutoUpdate(r.Context(), input.ShareEdit, *input.Enabled, input.Target); err != nil {
+		artifactError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *artifactHandlers) listShares(w http.ResponseWriter, r *http.Request) {

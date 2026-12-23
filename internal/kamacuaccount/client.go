@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -15,6 +16,11 @@ import (
 type Client struct {
 	Server    string
 	Transport http.RoundTripper
+}
+
+type replacement struct {
+	version string
+	data    []byte
 }
 
 func (c Client) request(ctx context.Context, method, path, token string, input, output any) error {
@@ -27,7 +33,10 @@ func (c Client) request(ctx context.Context, method, path, token string, input, 
 	}
 	var body io.Reader
 	var contentType string
+	var version string
 	switch v := input.(type) {
+	case replacement:
+		body, contentType, version = bytes.NewReader(v.data), "application/zip", v.version
 	case []byte:
 		body, contentType = bytes.NewReader(v), "application/zip"
 	case nil:
@@ -48,12 +57,15 @@ func (c Client) request(ctx context.Context, method, path, token string, input, 
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+	if version != "" {
+		req.Header.Set("If-Match", strconv.Quote(version))
+	}
 	client := http.Client{
 		Transport:     c.Transport,
 		Timeout:       25 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	upload := method == http.MethodPost && path == SharesPath
+	upload := contentType == "application/zip"
 	failed := ErrUnavailable
 	if upload {
 		failed = ErrUnknown
@@ -89,8 +101,10 @@ func (c Client) request(ctx context.Context, method, path, token string, input, 
 		return ErrLimited
 	case http.StatusConflict:
 		return ErrPending
+	case http.StatusPreconditionFailed:
+		return ErrChanged
 	case http.StatusNotFound:
-		if method == http.MethodDelete && strings.HasPrefix(path, SharesPath+"/") {
+		if strings.HasPrefix(path, SharesPath+"/") {
 			return ErrMissing
 		}
 	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
@@ -135,7 +149,8 @@ func (c Client) Account(ctx context.Context, token string) (Account, error) {
 		}
 		ids := make(map[string]bool, len(out.Shares))
 		for _, link := range out.Shares {
-			if ids[link.ID] || !ValidID.MatchString(link.ID) || link.CreatedAt.IsZero() || link.Bytes < 1 {
+			if ids[link.ID] || !ValidID.MatchString(link.ID) || link.CreatedAt.IsZero() || link.Bytes < 1 ||
+				(link.Version != "" && !ValidVersion.MatchString(link.Version)) {
 				return Account{}, ErrUnavailable
 			}
 			ids[link.ID] = true
@@ -147,10 +162,41 @@ func (c Client) Account(ctx context.Context, token string) (Account, error) {
 func (c Client) Create(ctx context.Context, token string, data []byte) (Created, error) {
 	var out Created
 	err := c.request(ctx, "POST", SharesPath, token, data, &out)
-	if err == nil && (!out.Link.Confirmed || out.Link.CreatedAt.IsZero() || !ValidToken.MatchString(out.Token) || !ValidID.MatchString(out.Link.ID) || out.Link.Bytes < 1) {
+	if err == nil && (!out.Link.Confirmed || out.Link.CreatedAt.IsZero() || !ValidToken.MatchString(out.Token) || !ValidID.MatchString(out.Link.ID) || !ValidVersion.MatchString(out.Link.Version) || out.Link.Bytes < 1) {
 		return Created{}, ErrUnknown
 	}
 	return out, err
+}
+
+// Only an explicit copy request retrieves the URL fragment. The server
+// cannot supply an arbitrary URL or select a different hostname.
+func (c Client) Reveal(ctx context.Context, token, id string) (string, error) {
+	if !ValidID.MatchString(id) {
+		return "", ErrMissing
+	}
+	var result Created
+	if err := c.request(ctx, "GET", SharesPath+"/"+id+"/url", token, nil, &result); err != nil {
+		return "", err
+	}
+	if !result.Link.Confirmed || result.Link.ID != id || !ValidToken.MatchString(result.Token) {
+		return "", ErrUnavailable
+	}
+	return result.Token, nil
+}
+
+func (c Client) Update(ctx context.Context, token, id, version string, data []byte) (Link, error) {
+	if !ValidID.MatchString(id) || !ValidVersion.MatchString(version) {
+		return Link{}, ErrChanged
+	}
+	var result Link
+	if err := c.request(ctx, "PUT", SharesPath+"/"+id, token, replacement{version, data}, &result); err != nil {
+		return Link{}, err
+	}
+	if !result.Confirmed || result.Updating || result.ID != id || result.Bytes < 1 || result.CreatedAt.IsZero() ||
+		!ValidVersion.MatchString(result.Version) || result.Version == version {
+		return Link{}, ErrUnknown
+	}
+	return result, nil
 }
 
 func (c Client) Revoke(ctx context.Context, token, id string) error {

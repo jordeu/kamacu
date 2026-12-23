@@ -72,7 +72,23 @@ const { execFileSync } = require("node:child_process");
       method: "POST", headers, body: JSON.stringify({ title: "Holiday card", filename: "demo.tar.gz", size_bytes: bytes.length }),
     })).json();
     assert.equal((await fetch(base+session.upload_url, { method: "PUT", headers: session.headers, body: bytes })).status, 204);
-    assert.equal((await fetch(base+"/api/tasks/1/artifact-uploads/"+session.upload_id+"/finalize", { method: "POST", headers })).status, 200);
+    const finalize = async upload => {
+      const response = await fetch(base+"/api/tasks/1/artifact-uploads/"+upload.upload_id+"/finalize", { method: "POST", headers });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const artifact = await finalize(session);
+    const replace = async text => {
+      fs.writeFileSync(path.join(dir, "index.html"), `<!doctype html><h1>${text}</h1><img src="assets/icon.svg">`);
+      const data = execFileSync("tar", ["-czf", "-", "-C", dir, "index.html", "assets"]);
+      const upload = await (await fetch(base+"/api/tasks/1/artifacts/"+artifact.id+"/uploads", {
+        method: "POST", headers, body: JSON.stringify({ filename: "next.tar.gz", size_bytes: data.length }),
+      })).json();
+      assert.equal((await fetch(base+upload.upload_url, { method: "PUT", headers: upload.headers, body: data })).status, 204);
+      const result = await finalize(upload);
+      assert.equal(result.id, artifact.id);
+      assert.notEqual(result.revision, artifact.revision);
+    };
     const goToShare = async () => {
       await page.goto(base+"/projects/1/tasks/1");
       await page.getByRole("tab", { name: "Holiday card", exact: true }).click();
@@ -126,6 +142,9 @@ const { execFileSync } = require("node:child_process");
     await page.setViewportSize({ width: 1360, height: 900 });
     await goToShare();
     await page.getByText("Share on "+host, { exact: true }).waitFor();
+    const follow = page.getByRole("switch", { name: "Automatic updates", exact: true });
+    assert.equal(await follow.getAttribute("aria-checked"), "true");
+    if (custom) await follow.click();
     await page.getByRole("button", { name: "Create link" }).click();
     const url = new URL(await page.getByLabel("Share URL").inputValue());
     assert.equal(url.origin, "https://"+host);
@@ -133,10 +152,13 @@ const { execFileSync } = require("node:child_process");
     assert.equal(uploads, 1);
     // Stub clipboard in this tab only. Never write the test secret to the
     // user's host clipboard.
-    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {value: {writeText: async value => window.clip = value}}));
-    await page.getByRole("button", { name: "Copy link" }).click();
-    await page.getByRole("button", { name: "Copied" }).waitFor();
-    assert.ok(await page.evaluate(value => window.clip === value, url.href));
+    const copy = async () => {
+      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText: async value => window.clip = value}}));
+      await page.getByRole("button", { name: "Copy link", exact: true }).click();
+      await page.getByRole("button", { name: "Copied" }).waitFor();
+      assert.ok(await page.evaluate(value => window.clip === value, url.href));
+    };
+    await copy();
     await page.getByText("Current revision").waitFor();
     await screenshot("sharing-dialog");
     await page.setViewportSize({ width: 360, height: 720 });
@@ -167,13 +189,72 @@ const { execFileSync } = require("node:child_process");
     }
     await page.keyboard.press("Escape");
     await goToShare();
-    await page.getByText(/Sharing limit reached/).waitFor();
-    assert.equal(await page.getByRole("button", { name: "Create link" }).count(), 0);
+    const multiple = custom && !!viewer;
+    if (!multiple) {
+      await page.getByText(/Sharing limit reached/).waitFor();
+      assert.equal(await page.getByRole("button", { name: "Create new link" }).count(), 0);
+    }
+    assert.equal(await page.getByLabel("Share URL").count(), 0);
+    await copy();
+    const toggle = page.getByRole("switch", { name: /^Auto-update link / });
+    assert.equal(await toggle.getAttribute("aria-checked"), String(!custom));
     await page.keyboard.press("Escape");
     assert.equal(uploads, 1);
+    if (!custom) {
+      await replace("Second edition");
+      await goToShare();
+      await page.getByText("Current revision", { exact: true }).waitFor();
+      if (guest) {
+        await guest.reload();
+        await guest.frameLocator("iframe").getByText("Second edition").waitFor();
+        assert.equal((await guest.request.get(asset)).status(), 404);
+      }
+      await toggle.click();
+      await page.locator('[aria-label^="Auto-update link "][aria-checked="false"]').waitFor();
+      await page.keyboard.press("Escape");
+    }
+    await replace("Manual edition");
+    await goToShare();
+    await page.getByText("Earlier revision").waitFor();
+    await screenshot("manual-update");
+    if (guest) {
+      await guest.reload();
+      await guest.frameLocator("iframe").getByText(custom ? "Kamacu sharing test" : "Second edition").waitFor();
+    }
+    if (multiple) {
+      // Create an independent second URL for the new version. The original
+      // must still show the previous version until the explicit update.
+      await page.getByRole("button", { name: "Create new link" }).click();
+      const second = new URL(await page.getByLabel("Share URL").inputValue());
+      assert.ok(second.hash !== url.hash);
+      const other = await browser.newPage({ ignoreHTTPSErrors: true });
+      await other.goto(viewer+second.pathname+second.hash);
+      await other.frameLocator("iframe").getByText("Manual edition").waitFor();
+      await guest.reload();
+      await guest.frameLocator("iframe").getByText("Kamacu sharing test").waitFor();
+      const latest = page.getByRole("listitem").filter({ hasText: "Current revision" });
+      await latest.getByRole("button", { name: /^Revoke link / }).click();
+      await latest.getByRole("button", { name: "Revoke link", exact: true }).click();
+      await page.getByText("Current revision", { exact: true }).waitFor({ state: "hidden" });
+      await other.reload();
+      await other.getByText("This link is incomplete or has been revoked.").waitFor();
+      await other.close();
+    }
+    await page.getByRole("button", { name: "Update link", exact: true }).click();
+    await page.getByRole("button", { name: "Update now" }).click();
+    await page.getByText("Current revision", { exact: true }).waitFor();
+    assert.equal(await toggle.getAttribute("aria-checked"), "false");
+    await copy();
+    if (guest) {
+      await guest.reload();
+      await guest.frameLocator("iframe").getByText("Manual edition").waitFor();
+      assert.equal((await guest.request.get(asset)).status(), 404);
+    }
+    await page.keyboard.press("Escape");
     await page.goto(base+"/settings?section=workspace#artifact-sharing");
     await page.getByText("Active links", { exact: true }).waitFor();
-    await page.getByText("1 / 1", { exact: true }).waitFor();
+    await page.getByText(multiple ? "1 / 2" : "1 / 1", { exact: true }).waitFor();
+    await copy();
     await page.locator("#artifact-sharing").scrollIntoViewIfNeeded();
     await screenshot("settings-mobile");
     assert.ok(await page.locator("#artifact-sharing").evaluate(node => node.scrollWidth <= node.clientWidth));
@@ -189,7 +270,7 @@ const { execFileSync } = require("node:child_process");
       await guest.getByText("This link is incomplete or has been revoked.").waitFor();
       assert.equal(await guest.locator("iframe").count(), 0);
     }
-    await page.getByText("0 / 1", { exact: true }).waitFor();
+    await page.getByText(multiple ? "0 / 2" : "0 / 1", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
     await page.getByLabel("Email address").waitFor();
     if (custom) {
@@ -201,7 +282,7 @@ const { execFileSync } = require("node:child_process");
     await goToShare();
     await page.getByText("Sign in to kamacu.dev", { exact: true }).waitFor();
     assert.equal(await page.getByText("creator@example.org", { exact: true }).count(), 0);
-    assert.equal(uploads, 1);
+    assert.equal(uploads, multiple ? 2 : 1);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

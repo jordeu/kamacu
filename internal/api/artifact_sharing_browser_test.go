@@ -53,7 +53,7 @@ func TestArtifactSharingBrowser(t *testing.T) {
 				defer box.Close()
 				inbox = box.URL
 			}
-			srv, _ := sharingServer(t, sharingTransport(func(r *http.Request) (*http.Response, error) {
+			srv, sharing := sharingServer(t, sharingTransport(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Scheme+"://"+r.URL.Host != origin {
 					t.Error("wrong sharing destination")
 					return nil, http.ErrNotSupported
@@ -63,6 +63,7 @@ func TestArtifactSharingBrowser(t *testing.T) {
 				}
 				return transport.RoundTrip(r)
 			}))
+			startSharingWorker(t, sharing)
 			cmd := exec.CommandContext(t.Context(), "node", "../../scripts/artifact-sharing-browser-check.cjs", srv.URL, viewer, inbox, mode)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("browser acceptance: %v\n%s", err, out)

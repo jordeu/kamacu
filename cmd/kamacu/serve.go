@@ -384,7 +384,8 @@ func (c *serveCmd) Execute(ctx context.Context, _ *flag.FlagSet, _ ...any) subco
 			}
 		}
 	}()
-	api.ArtifactRoutes(mux, artifactService, hookToken)
+	sharing := api.ArtifactRoutes(mux, artifactService, hookToken)
+	go sharing.Run(artifactCtx)
 	api.RoutesWithProjectContext(mux, db, wtSvc, mgr, tmuxClient, folders, collectArtifacts)
 	api.SessionRoutes(mux, mgr, db, tmuxClient, ctx)
 	api.AssistantVoiceRoutes(mux, mgr, db, audioService.VoiceRoute)

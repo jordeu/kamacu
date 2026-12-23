@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -45,11 +46,14 @@ func (f sharingTransport) RoundTrip(r *http.Request) (*http.Response, error) { r
 // Canned v1 replies only. Tests have no dependency on a server checkout,
 // a cloud account or an external network connection.
 type sharingFixture struct {
-	mu     sync.Mutex
-	calls  []string
-	zip    []byte
-	active bool
-	status int
+	mu           sync.Mutex
+	calls        []string
+	zip          []byte
+	active       bool
+	status       int
+	version      int
+	uploads      int
+	updateStatus int
 }
 
 func (f *sharingFixture) requests() string {
@@ -77,7 +81,7 @@ func (f *sharingFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, errors.New("missing bearer")
 	}
 	w := httptest.NewRecorder()
-	link := account.Link{ID: sampleID, CreatedAt: time.Now().UTC(), Confirmed: true, Bytes: 1234}
+	link := account.Link{ID: sampleID, CreatedAt: time.Now().UTC(), Confirmed: true, Bytes: 1234, Version: strconv.Itoa(f.version)}
 	if f.status != 0 {
 		w.WriteHeader(f.status)
 		io.WriteString(w, "untrusted upstream response")
@@ -104,7 +108,7 @@ func (f *sharingFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 		}}
 		if f.active {
 			info.Shares = append(info.Shares, link)
-			info.Sharing.Used = account.Limits{Links: 1, Daily: 1, Bytes: link.Bytes}
+			info.Sharing.Used = account.Limits{Links: 1, Daily: f.uploads, Bytes: link.Bytes}
 		}
 		_ = json.NewEncoder(w).Encode(info)
 	case "POST /v1/shares":
@@ -113,8 +117,35 @@ func (f *sharingFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		f.zip, _ = io.ReadAll(r.Body)
 		f.active = true
+		f.uploads++
+		f.version++
+		link.Version = strconv.Itoa(f.version)
 		w.WriteHeader(201)
 		_ = json.NewEncoder(w).Encode(account.Created{Link: link, Token: sampleFragment})
+	case "GET /v1/shares/" + sampleID + "/url":
+		if !f.active {
+			w.WriteHeader(404)
+			break
+		}
+		_ = json.NewEncoder(w).Encode(account.Created{Link: link, Token: sampleFragment})
+	case "PUT /v1/shares/" + sampleID:
+		if !f.active {
+			w.WriteHeader(404)
+			break
+		}
+		if r.Header.Get("If-Match") != strconv.Quote(link.Version) || r.Header.Get("Content-Type") != "application/zip" {
+			w.WriteHeader(412)
+			break
+		}
+		if f.updateStatus != 0 {
+			w.WriteHeader(f.updateStatus)
+			break
+		}
+		f.zip, _ = io.ReadAll(r.Body)
+		f.uploads++
+		f.version++
+		link.Version = strconv.Itoa(f.version)
+		_ = json.NewEncoder(w).Encode(link)
 	case "DELETE /v1/shares/" + sampleID:
 		f.active = false
 		w.WriteHeader(204)
@@ -381,7 +412,7 @@ func TestArtifactSharingPreflightAndAccountErrors(t *testing.T) {
 		}
 		return f.RoundTrip(r)
 	})
-	if _, err := sharing.Create(ctx, 1, a.ID, a.Revision, nil); !errors.Is(err, artifact.ErrShareChanged) || strings.Contains(f.requests(), "/v1/shares") {
+	if _, err := sharing.Create(ctx, 1, a.ID, a.Revision, true, nil); !errors.Is(err, artifact.ErrShareChanged) || strings.Contains(f.requests(), "/v1/shares") {
 		t.Fatal("published stale revision", err)
 	}
 

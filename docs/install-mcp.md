@@ -279,11 +279,14 @@ with `task_id`, `html` and either `title` for creation or `artifact_id` for
 replacement. Use `get_artifact_content` to read source files in bounded pages,
 `rename_artifact` to change the title, or `delete_artifact` to remove a preview.
 
-Publishing stays local. To [share a snapshot over the internet](artifact-sharing.md#use-mcp),
+New artifacts stay local. To [share an artifact over the internet](artifact-sharing.md#use-mcp),
 get explicit approval for that artifact, then call `share_artifact` with its exact
 revision. Anyone with the link can open the snapshot, including its bundled files.
-Use `list_artifact_shares` to find links by ID and `revoke_artifact_share` to remove
-access. Local edits and deletions leave those links active. The host uses its
+New links follow replacements automatically unless `auto_update` is false.
+Check `list_artifact_shares` before replacing a shared preview with sensitive content.
+Use `get_artifact_share_url` to recover an existing URL, `update_artifact_share` for
+a manual update, `set_artifact_share_auto_update` to change automatic updates, and
+`revoke_artifact_share` to remove access. Deleting the local file leaves its links active. The host uses its
 signed-in account on the configured cloud server (default `https://kamacu.dev`).
 The user signs in directly in Kamacu. Keep verification codes out of MCP and chat.
 

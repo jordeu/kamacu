@@ -67,6 +67,8 @@ type Link struct {
 	CreatedAt time.Time `json:"created_at"`
 	Bytes     int64     `json:"bytes"`
 	Confirmed bool      `json:"confirmed"`
+	Version   string    `json:"version,omitempty"`
+	Updating  bool      `json:"updating,omitempty"`
 }
 
 type Created struct {
@@ -82,6 +84,7 @@ var (
 	ErrQuota       = errors.New("sharing limit reached. Check your usage in Artifact sharing settings")
 	ErrUnavailable = errors.New("could not reach the configured cloud server. Check the URL or try again later")
 	ErrPending     = errors.New("upload still in progress. Try revoking again in two minutes")
+	ErrChanged     = errors.New("the shared version changed. Refresh before updating it")
 	ErrMissing     = errors.New("this link is unavailable for the signed-in account")
 	ErrUnknown     = errors.New("could not confirm the upload. Check your links in Artifact sharing settings before retrying")
 )
@@ -142,6 +145,7 @@ func NormalizeServer(input string) (string, error) {
 // These values are opaque. Enforce their wire formats before using one
 // in a URL, a local inventory lookup or an Authorization header.
 var ValidID = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var ValidVersion = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 var ValidToken = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 var sessionFormat = regexp.MustCompile(`^[A-Za-z0-9._~-]{32,512}$`)
 

@@ -187,6 +187,7 @@ func (s *Sharing) SignIn(ctx context.Context, server string, login account.Login
 		_ = client.SignOut(ctx, session.Token)
 		return err
 	}
+	s.Artifacts.wakeSharing()
 	return nil
 }
 

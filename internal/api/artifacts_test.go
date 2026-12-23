@@ -54,7 +54,10 @@ func sharingServer(t *testing.T, transport http.RoundTripper) (*httptest.Server,
 			http.NotFound(w, r)
 			return
 		}
-		root := "../../web/dist"
+		root := os.Getenv("KAMACU_TEST_WEB_DIST")
+		if root == "" {
+			root = "../../web/dist"
+		}
 		if _, err := os.Stat(filepath.Join(root, r.URL.Path)); err == nil && r.URL.Path != "/" {
 			http.FileServer(http.Dir(root)).ServeHTTP(w, r)
 			return

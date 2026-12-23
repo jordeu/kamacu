@@ -175,6 +175,12 @@ func catalogHandler(t *testing.T, requests chan<- httpCall) http.HandlerFunc {
 			fmt.Fprint(w, `{"id":"a","revision":"rev","title":"Report","task_id":0}`)
 		case "GET /api/artifact-shares":
 			fmt.Fprint(w, "[]")
+		case "POST /api/artifact-shares/link/url":
+			fmt.Fprint(w, `{"url":"https://viewer.example/s/#secret"}`)
+		case "PUT /api/artifact-shares/link":
+			fmt.Fprint(w, `{"id":"link","revision":"rev","version":"2"}`)
+		case "PUT /api/artifact-shares/link/auto-update":
+			w.WriteHeader(http.StatusNoContent)
 		case "POST /api/tasks/3/artifacts/a/shares":
 			fmt.Fprint(w, `{"id":"link","revision":"rev","url":"https://viewer.example/s/#secret"}`)
 		case "POST /api/worktrees/clean-eligible":
