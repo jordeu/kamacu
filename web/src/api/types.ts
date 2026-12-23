@@ -96,6 +96,12 @@ export interface Task {
   workspace_agent_id?: number | null;
   model?: string;
   pr_links?: TaskPRLink[];
+  observed_work?: {
+    session_id: string;
+    summary: string;
+    observed_at: string;
+    stale: boolean;
+  }[];
   issue_repo?: string | null;
   issue_number?: number | null;
   issue_url?: string | null;

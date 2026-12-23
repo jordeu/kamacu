@@ -15,6 +15,7 @@ export interface TermSession {
   taskId?: number; // omitted for unscoped dev sessions
   kind?: "bash" | "agent"; // session discriminator (04-02 server Info JSON)
   engine?: string; // agent engine reported by the server
+  agentName?: string; // Configured agent name joined by GET /api/sessions
   agentStatus?: "working" | "idle" | "waiting" | "exited" | "error"; // agent sessions only
   exitSource?: "terminal" | "external";
   stopRequested?: boolean; // Kamacu-initiated stop (gray-dot discriminator)

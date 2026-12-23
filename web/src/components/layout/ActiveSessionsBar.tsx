@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
-import { ChevronUp, ChevronDown, Globe, Activity } from "lucide-react";
+import { ChevronUp, ChevronDown, Globe, Activity, Maximize2 } from "lucide-react";
 import { useAgentStatuses, type AgentStatusEntry } from "@/api/agents";
-import { dotMeta, statusLabels } from "@/lib/agentStatus";
+import { useRequiredFrontend } from "@/frontends/context";
+import { activeTaskSessions, dotMeta, statusLabels } from "@/lib/agentStatus";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -40,46 +41,28 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
  * excluded by the process-derived live flag.
  */
 export function ActiveSessionsBar() {
-  // --- Collapse persistence — mirror ReviewColumn exactly, GLOBAL key
-  // (SBAR-07 / D-04). Absent key => collapsed (the `!== "0"` idiom); explicit
-  // expand persists as "0". ---
-  const storageKey = "kamacu:sessions-bar-collapsed";
-  const [collapsed, setCollapsed] = useState<boolean>(
-    () => localStorage.getItem(storageKey) !== "0",
-  );
-  const toggle = () =>
-    setCollapsed((c) => {
-      const next = !c;
-      localStorage.setItem(storageKey, next ? "1" : "0");
-      return next;
-    });
-  // --- Unconditional collapse used when a row is opened (SBAR-06): the expanded
-  // list has served its purpose, so dismiss it and persist collapsed ("1") so the
-  // state survives a reload. Distinct from `toggle`, which flips relative state. ---
-  const collapse = () => {
-    setCollapsed(true);
-    localStorage.setItem(storageKey, "1");
-  };
+  const { sessionsBar, setAssistantOpen } = useRequiredFrontend();
+  const { collapsed, setCollapsed, maximized, maximize } = sessionsBar;
+  const toggle = () => setCollapsed(!collapsed);
 
-  // --- Outside-click auto-collapse (D-11): when expanded, a pointer press
-  // anywhere outside the bar dismisses it via collapse() (persists "1"). Mirrors
-  // the TaskPage document-listener idiom (add-on-mount / remove-on-cleanup). Uses
-  // the `mousedown` bubble phase so nested surfaces inside the bar count as
-  // "inside" via the ref-contains check — the collapsed bar's own onClick={toggle}
-  // therefore keeps toggling without this listener double-firing a re-expand. The
-  // effect is a no-op while already collapsed (guarded on `collapsed`), and it
-  // deliberately does NOT collapse on Escape — the gesture is click-only this pass. ---
+  const maximizeButton = useRef<HTMLButtonElement>(null);
+  const wasMaximized = useRef(maximized);
+  useEffect(() => {
+    if (wasMaximized.current && !maximized) maximizeButton.current?.focus();
+    wasMaximized.current = maximized;
+  }, [maximized]);
+
   const barRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (collapsed) return;
+    if (collapsed || maximized) return;
     function onMouseDown(e: MouseEvent) {
       if (barRef.current && !barRef.current.contains(e.target as Node)) {
-        collapse();
+        setCollapsed(true);
       }
     }
     document.addEventListener("mousedown", onMouseDown);
     return () => document.removeEventListener("mousedown", onMouseDown);
-  }, [collapsed]);
+  }, [collapsed, maximized, setCollapsed]);
 
   // --- Data — the single existing 5s poll (D-12); no new hook. ---
   const { data } = useAgentStatuses();
@@ -89,35 +72,14 @@ export function ActiveSessionsBar() {
   // a global row's currency is derived from the pathname instead.
   const location = useLocation();
 
-  // Process lifetime controls membership; classification only changes the dot.
-  const live = (data ?? []).filter((entry) => entry.live);
-
-  // --- D-12 flip: the global entry is NOT a list row — it drives the globe
-  // icon's status dot instead. List + counters are task-scoped. ---
-  const globalLive = live.find((e) => e.source === "global");
-  const taskLive = live.filter((e) => e.source !== "global");
-
+  const globalLive = data?.find((entry) => entry.live && entry.source === "global");
+  const taskLive = activeTaskSessions(data);
   const working = taskLive.filter((e) => e.status === "working").length;
   const waiting = taskLive.filter((e) => e.status === "waiting").length;
   const idle = taskLive.filter((e) => e.status === "idle").length;
   const errors = taskLive.filter((e) => e.status === "error").length;
   const total = taskLive.length;
   const compact = useIsMobile(1024);
-
-  // --- Sorted list (SBAR-05 / D-05), attention-first, STABLE within a state
-  // (Array.prototype.sort is stable in modern engines, so equal-rank rows keep
-  // feed order — avoids 5s jitter). ---
-  const rank = {
-    error: 0,
-    waiting: 1,
-    working: 2,
-    idle: 3,
-    exited: 4,
-  } as const;
-  const sorted = [...taskLive].sort(
-    (a, b) =>
-      rank[a.status as keyof typeof rank] - rank[b.status as keyof typeof rank],
-  );
 
   const loading = data === undefined;
 
@@ -148,12 +110,28 @@ export function ActiveSessionsBar() {
   const counts = loading ? "Loading" : total === 0 ? "No active sessions" : details;
   const barAriaLabel = compact && !loading ? undefined : `Active agent sessions: ${counts} — ${action}`;
 
+  // Hide the bar without unmounting the Assistant and its terminal.
   return (
-    <div role="region" aria-label="Agent sessions" ref={barRef} className="fixed inset-x-0 bottom-0 z-30 flex flex-col">
+    <div role="region" aria-label="Agent sessions" ref={barRef} hidden={maximized} className="fixed inset-x-0 bottom-0 z-30 flex flex-col">
       {/* Expanded panel — rendered ABOVE the collapsed bar so it floats UP over
           content (overlay; never reflows the xterm terminals, D-03). */}
-      {!collapsed && (
-        <div className="max-h-[50dvh] overflow-y-auto overscroll-contain md:max-h-80 border-t border-border bg-sidebar p-3 transition-[max-height,opacity] duration-150 ease-out motion-reduce:transition-none">
+      {!collapsed && !maximized && (
+        <div className="flex max-h-[50dvh] flex-col border-t border-border bg-sidebar px-3 pb-2 md:max-h-80">
+          <div className="flex shrink-0 items-center justify-between gap-2 py-1 pl-2">
+            <h2 className="font-semibold">Active sessions</h2>
+            <Button
+              ref={maximizeButton}
+              variant="ghost"
+              size="sm"
+              aria-label="Maximize active sessions"
+              onClick={() => {
+                setAssistantOpen(false);
+                maximize();
+              }}
+            >
+              <Maximize2 /> Maximize
+            </Button>
+          </div>
           {total === 0 ? (
             <div className="flex flex-col gap-1 py-6 text-center">
               <div className="text-sm text-muted-foreground">
@@ -164,8 +142,8 @@ export function ActiveSessionsBar() {
               </div>
             </div>
           ) : (
-            <div className="flex flex-col gap-0.5">
-              {sorted.map((entry) => (
+            <div className="flex min-h-0 flex-col gap-0.5 overflow-y-auto overscroll-contain">
+              {taskLive.map((entry) => (
                 <SessionRow
                   // Keyed by sessionId (P6). Empty sessionIds occur only on
                   // DB-derived exited rows, which the live flag excludes
@@ -178,7 +156,7 @@ export function ActiveSessionsBar() {
                     navigate(
                       `/projects/${entry.projectId}/tasks/${entry.taskId}`,
                     );
-                    collapse();
+                    setCollapsed(true);
                   }}
                 />
               ))}

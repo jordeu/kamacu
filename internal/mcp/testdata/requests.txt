@@ -63,6 +63,7 @@ get_user_activity GET /api/presence
 list_frontends GET /api/frontends
 get_frontend GET /api/frontends/tab?offset=20 {"client_id":"tab","offset":20}
 control_frontend POST /api/frontends/tab/control {"client_id":"tab","action":"open","view":"catch_up"} {"action":"open","view":"catch_up"}
+control_frontend POST /api/frontends/tab/control {"client_id":"tab","action":"open","view":"active_sessions"} {"action":"open","view":"active_sessions"}
 get_setup_status GET /api/setup
 list_recent_sessions GET /api/session-import?days=5&limit=50&offset=2 {"days":5,"offset":2}
 import_session POST /api/session-import {"engine":"codex","session_id":"abc","task_id":3,"expected_cwd":"/repo","expected_branch":""} {"task_id":3,"sessions":[{"engine":"codex","session_id":"abc","expected_cwd":"/repo","expected_branch":""}]}

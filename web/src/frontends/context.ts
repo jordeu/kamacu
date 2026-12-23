@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { useSessionsBar } from "@/lib/useSessionsBar";
 
 export type ControlMode = "off" | "navigate" | "interact";
 export interface BrowserPreferences {
@@ -27,10 +28,17 @@ interface Frontend extends BrowserPreferences {
   save: (prefs: BrowserPreferences) => boolean;
   assistantOpen: boolean;
   setAssistantOpen: (open: boolean) => void;
+  sessionsBar: ReturnType<typeof useSessionsBar>;
 }
 
 export const FrontendContext = createContext<Frontend | null>(null);
 
 export function useFrontend() {
   return useContext(FrontendContext);
+}
+
+export function useRequiredFrontend() {
+  const frontend = useFrontend();
+  if (!frontend) throw new Error("FrontendProvider is required");
+  return frontend;
 }

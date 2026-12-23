@@ -245,6 +245,15 @@ async function run() {
     assert.equal(taskAgent.session_id, agentID);
     assert.equal(taskAgent.tab, "agent");
     assert.equal(taskAgent.view, "session");
+    const overview = await open(id, "active_sessions");
+    assert.equal(overview.view, "active_sessions");
+    assert.equal(overview.route, "/active-sessions");
+    assert.equal(overview.audio, "sharing");
+    await page.getByRole("link", { name: "Open terminal for Voice demo" }).waitFor();
+    assert.equal((await inspect(id)).view, "active_sessions");
+    assert.equal((await open(id, "active_sessions")).view, "active_sessions");
+    assert.equal((await control(id, "close")).route, "/projects/1/tasks/1");
+    await button("Collapse active sessions").click();
     const session = await open(id, "session", {session_id:shellID,fullscreen:true});
     assert.equal(session.task_id, 1);
     assert.equal(session.session_id, shellID);
@@ -371,6 +380,16 @@ async function run() {
     await page.evaluate(() => window.grant());
     await page.waitForFunction(() => window.tracks.length === 3 && window.tracks.every(track => track.readyState === "ended"));
     await eventually(async () => (await sessions()).every(s => s.status === "exited"), "manual stop");
+    // Only the demo agent should stop. Its task also has a running shell.
+    await open(id, "active_sessions");
+    await button("Stop session for Voice demo").click();
+    const stopDialog = page.getByRole("alertdialog");
+    await stopDialog.waitFor();
+    await assert.rejects(control(id, "close"), /dialog is open/);
+    await button("Stop session", stopDialog).click();
+    await page.getByRole("heading", { name: "No active sessions" }).waitFor();
+    assert.equal((await mcp.call("get_session", {session_id:agentID})).status, "exited");
+    assert.equal((await mcp.call("get_session", {session_id:shellID})).status, "running");
     await open(id, "settings", {section:"assistant"});
     await page.getByLabel("MCP control").selectOption("off");
     await button("Save browser").click();

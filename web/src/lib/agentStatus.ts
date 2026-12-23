@@ -1,5 +1,15 @@
 import type { AgentStatusEntry } from "@/api/agents";
 
+const rank = { error: 0, waiting: 1, working: 2, idle: 3, exited: 4 };
+
+// Keep both views in feed order within each state. Process lifetime decides
+// membership, and the Scratchpad has its own shortcut in the bar.
+export function activeTaskSessions(entries: AgentStatusEntry[] = []) {
+  return entries
+    .filter((entry) => entry.live && entry.source !== "global")
+    .sort((a, b) => rank[a.status] - rank[b.status]);
+}
+
 export const statusLabels = {
   working: "Working",
   idle: "Idle",

@@ -200,7 +200,9 @@ function TaskPageContent({ task }: { task: Task }) {
   const agentSession = (sessions ?? []).find((s) => s.kind === "agent");
   const delivery = useFirstPromptDelivery(taskId, agentSession?.id);
 
-  const [activeTab, setActiveTab] = useState("agent");
+  const [activeTab, setActiveTab] = useState(
+    location.state?.openDescription ? "description" : "agent",
+  );
   const observedAgent = useRef<ViewedAgent | null>(null);
   useEffect(() => {
     const updateViewedAgent = () => {

@@ -42,10 +42,10 @@ export function useTasks(projectId: number) {
   });
 }
 
-export function useTask(taskId: number) {
+export function useTask(taskId: number, refetchInterval = 5000) {
   return useQuery({
     queryKey: ["task", taskId],
-    refetchInterval: 5000,
+    refetchInterval,
     queryFn: () => get<Task>(`/api/tasks/${taskId}`),
     enabled: !isNaN(taskId),
   });
