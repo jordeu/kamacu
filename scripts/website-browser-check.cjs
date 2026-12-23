@@ -17,7 +17,6 @@ async function checkAccessibility(page) {
 async function check(page, width) {
   await page.setViewportSize({ width, height: 840 });
   await page.goto(site);
-  if (process.env.KAMACU_AXE_SCRIPT) await page.addScriptTag({ path: process.env.KAMACU_AXE_SCRIPT });
   await page.evaluate(() => document.fonts.ready);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   await checkAccessibility(page);
@@ -86,10 +85,35 @@ async function check(page, width) {
   await dialog.waitFor({ state: "hidden" });
 }
 
+// Intercept both hosts so testing the real Pages file never needs a deployment.
+async function checkPagesRedirect(browser, javaScriptEnabled) {
+  const page = await browser.newPage({ javaScriptEnabled });
+  const legacy = "https://jordeu.github.io/kamacu/";
+  const destination = "https://kamacu.dev/";
+  const suffix = "?from=docs&next=https%3A%2F%2Fexample.org#install";
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin + url.pathname === legacy) {
+      return route.fulfill({ path: path.resolve(__dirname, "../pages/index.html") });
+    }
+    if (url.origin + url.pathname === destination) {
+      return route.fulfill({ contentType: "text/html", body: '<main id="install">Kamacu</main>' });
+    }
+    return route.abort();
+  });
+  await page.goto(legacy + suffix, { waitUntil: "commit" });
+  await page.waitForURL(destination + (javaScriptEnabled ? suffix : ""), { timeout: 5000 });
+  await page.close();
+}
+
 async function run() {
   const browser = await chromium.launch({ executablePath: process.env.KAMACU_BROWSER_EXECUTABLE });
   try {
+    await checkPagesRedirect(browser, true);
+    await checkPagesRedirect(browser, false);
     const page = await browser.newPage({ reducedMotion: "reduce" });
+    // Load axe before navigation so the production content policy stays enabled.
+    if (process.env.KAMACU_AXE_SCRIPT) await page.addInitScript({ path: process.env.KAMACU_AXE_SCRIPT });
     page.setDefaultTimeout(5000);
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));

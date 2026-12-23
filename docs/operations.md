@@ -243,7 +243,8 @@ a failed startup and a live shell across both restarts.
 
 ## Product website
 
-Open [website/index.html](../website/index.html) locally or run
+The [Kamacu website](https://kamacu.dev/) is a single static page. Open
+[website/index.html](../website/index.html) locally or run
 `python3 -m http.server 8080 --bind 127.0.0.1 --directory website` from the
 repository root. The static site needs no build or running Kamacu server.
 Keep asset paths relative so they also work under `/kamacu/`.
@@ -251,7 +252,9 @@ Keep asset paths relative so they also work under `/kamacu/`.
 Run the website checks with the Playwright installation from
 [Refresh the screenshots](#refresh-the-screenshots). They open the local HTML
 file and exercise the task tabs, sample cards and screenshot viewer at desktop
-and phone widths. Optionally pass a preview URL as the first argument.
+and phone widths. They also test the legacy Pages redirect with and without
+JavaScript using intercepted requests. Optionally pass a preview URL as the
+first argument to test the hosted site.
 
 ```sh
 KAMACU_PLAYWRIGHT_PACKAGE="$tools/node_modules/playwright" \
@@ -269,10 +272,54 @@ KAMACU_PLAYWRIGHT_PACKAGE="$tools/node_modules/playwright" \
   KAMACU_WEBSITE_DIR=website/assets node scripts/tour-browser-check.cjs http://localhost:4173
 ```
 
-For the first deployment, choose **Settings → Pages → Build and deployment →
-Source → GitHub Actions** on GitHub. The [Pages workflow](../.github/workflows/pages.yml)
-publishes only `website/` on changes to that directory or the workflow on
-`master`. You can also run it manually from **Actions** on `master`.
+### Publish the website
+
+The [hosting decision](website-hosting.md) keeps the website, viewer and
+account API on the same Cloud Run service. Website updates ship with a
+reviewed service revision. Publishing a Kamacu app release or pushing to
+`master` does not deploy the site.
+
+1. **Check DNS and HTTPS.** Keep the registrar's existing delegation to Cloud
+   DNS. In the public `kamacu.dev.` zone, compare the apex A and AAAA records
+   with **Cloud Run → Domain mappings → kamacu.dev**. The mapping should
+   report a provisioned certificate and a routable domain. Google renews the
+   certificate. Leave `www` unset and keep the Pages custom domain empty.
+   No DNS edits are needed for a website release.
+2. **Build the combined service.** Review the changes in `website/` and pin
+   the full Git commit in the private cloud build. Package that directory
+   only. Keep Google credentials out of this public repository and its Actions
+   workflows. Reserve `/s/`, `/open`, `/v/*` and `/v1/*` for sharing. Keep
+   the website free of service workers, cookies and third-party scripts.
+3. **Verify the rollout.** With approval, stage the combined revision at
+   zero traffic and run the browser checks against its tagged URL. Verify
+   the responses below before and after directing traffic to that revision.
+   Keep the previous combined revision for rollback.
+
+| Unauthenticated request | Expected response |
+| --- | --- |
+| `GET /`, `GET /style.css`, `GET /site.js`, `GET /assets/favicon.svg` | 200 with the correct file type |
+| `GET /s/` | 200 with the private, non-indexable viewer |
+| `GET /v1/account` from curl without browser headers | 401 |
+| `GET /missing` | 404 |
+
+### Redirect the old Pages address
+
+Keep the original site on GitHub Pages until the apex passes the checks.
+With approval, run [Publish legacy GitHub Pages site](../.github/workflows/pages.yml)
+from **Actions** on `master` with `mode=redirect`. The workflow requires a
+direct HTTPS 200 response matching `website/index.html`. It replaces only
+the Pages homepage, keeping existing asset URLs available. Update the GitHub
+repository's **About → Website** field to `https://kamacu.dev/` with approval.
+
+Open `https://jordeu.github.io/kamacu` and `https://jordeu.github.io/kamacu/?from=docs#install`
+in a browser. The [redirect page](../pages/index.html) uses `location.replace`
+to keep the query and anchor. Without JavaScript, an immediate HTML refresh
+and a visible link lead to the homepage. Pages serves the redirect as HTML
+with HTTP 200, so `curl -L` alone cannot verify the final destination.
+
+For rollback, run the same workflow with `mode=website` to restore the
+original page. If the combined service regresses, restore traffic to the
+previous known-good combined revision. Leave DNS and share URLs unchanged.
 
 ## Session checks and usage
 

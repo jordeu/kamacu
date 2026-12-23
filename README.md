@@ -2,7 +2,7 @@
 
 **Run coding agents in parallel and see which ones need you.** Kamacu pairs a local task board with real CLI terminals. Start a project in an empty folder or use a Git repository, where separate task worktrees let you review one change while another agent works.
 
-[Website](https://jordeu.github.io/kamacu/) · [Get started](docs/getting-started.md) · [Visual tour](docs/tour.md) · [Settings guide](docs/settings.md) · [Download a release](https://github.com/jordeu/kamacu/releases/latest)
+[Website](https://kamacu.dev/) · [Get started](docs/getting-started.md) · [Visual tour](docs/tour.md) · [Settings guide](docs/settings.md) · [Download a release](https://github.com/jordeu/kamacu/releases/latest)
 
 ![Kamacu project board with two working agents and one waiting for input](docs/images/board.png)
 
