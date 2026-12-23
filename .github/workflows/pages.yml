@@ -1,12 +1,16 @@
-name: Deploy website to GitHub Pages
+name: Publish legacy GitHub Pages site
 
 on:
-  push:
-    branches: [master]
-    paths:
-      - "website/**"
-      - ".github/workflows/pages.yml"
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Publish the redirect or restore the original website
+        type: choice
+        required: true
+        default: redirect
+        options:
+          - redirect
+          - website
 
 permissions:
   contents: read
@@ -26,6 +30,17 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the new homepage before redirecting visitors
+        if: inputs.mode == 'redirect'
+        run: |
+          status=$(curl --silent --show-error --fail --max-time 30 --compressed \
+            --output "$RUNNER_TEMP/homepage.html" --write-out '%{http_code}' https://kamacu.dev/)
+          test "$status" = 200
+          cmp website/index.html "$RUNNER_TEMP/homepage.html"
+          # Keep old screenshot and asset URLs working on Pages.
+          cp pages/index.html website/index.html
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
