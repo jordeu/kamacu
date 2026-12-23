@@ -354,6 +354,10 @@ func TestMCPArtifactLifecycle(t *testing.T) {
 	const html = "<p>é!✅</p>"
 	created := app.call(t, "publish_artifact", fields{"task_id": 0, "title": "Report", "html": html})
 	id := created["id"]
+	if shares := app.call(t, "list_artifact_shares", fields{"artifact_id": id}); len(shares["items"].([]any)) != 0 {
+		t.Fatal("local publication created an internet share")
+	}
+	app.fail(t, "share_artifact", fields{"task_id": 0, "artifact_id": id, "revision": created["revision"], "confirm": true}, "sign in to your cloud server")
 	renamed := app.call(t, "rename_artifact", fields{"task_id": 0, "artifact_id": id, "title": "New title"})
 	if renamed["title"] != "New title" || renamed["revision"] != created["revision"] {
 		t.Fatal(renamed)

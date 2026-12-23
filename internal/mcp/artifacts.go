@@ -36,14 +36,33 @@ func registerArtifactTools(s *mcp.Server, b *bridge) {
 		object(fields{"task_id": taskID, "title": title, "filename": filename, "size_bytes": size}, "task_id", "title", "filename", "size_bytes"))
 	add("begin_artifact_replacement", additive, "Begin a replacement preserving the ID and title. PUT raw bytes to the returned upload_url using its private headers, then finalize. A conflict leaves the existing preview intact.",
 		object(fields{"task_id": taskID, "artifact_id": id, "filename": filename, "size_bytes": size}, "task_id", "artifact_id", "filename", "size_bytes"))
-	add("finalize_artifact_upload", destructive|idempotent, "Validate and publish an upload or replacement after a successful PUT. Successful retries return the artifact.",
+	add("finalize_artifact_upload", destructive|idempotent|openWorld, "Validate and publish after a successful PUT. Replacements also refresh links with automatic updates enabled. Successful retries return the artifact.",
 		object(fields{"task_id": taskID, "upload_id": nonempty("ID returned when starting the upload.")}, "task_id", "upload_id"))
-	add("publish_artifact", destructive, "Publish self-contained HTML in one call. Supply title to create or artifact_id to replace with user approval. For archives or large files use begin_artifact_upload or begin_artifact_replacement.",
+	add("publish_artifact", destructive|openWorld, "Publish self-contained HTML. Supply title to create a local artifact or artifact_id to replace with user approval. Replacements also refresh links with automatic updates enabled. For archives or large files use begin_artifact_upload or begin_artifact_replacement.",
 		object(fields{"task_id": taskID, "title": title, "artifact_id": id, "html": nonempty("Self-contained HTML, up to 1 MiB.")}, "task_id", "html"))
 	b.tool(s, "rename_artifact", destructive|idempotent, "Change a published artifact's title without replacing its content.",
 		object(fields{"task_id": taskID, "artifact_id": id, "title": title}, "task_id", "artifact_id", "title"), b.endpoint("PATCH /api/tasks/{task_id}/artifacts/{artifact_id}"))
-	b.tool(s, "delete_artifact", destructive, "Permanently remove an artifact and revoke access to its revisions after user approval.",
+	b.tool(s, "delete_artifact", destructive, "Permanently remove a local artifact and its revisions after user approval. Independent internet shares remain until explicitly revoked.",
 		object(fields{"task_id": taskID, "artifact_id": id}, "task_id", "artifact_id"), b.endpoint("DELETE /api/tasks/{task_id}/artifacts/{artifact_id}"))
+	if !b.notification {
+		b.tool(s, "list_artifact_shares", readOnly, "List the signed-in account's links on the configured cloud server. Filter by local artifact ID if known. Links from other devices may only have a revocation ID and time. No bearer URLs.",
+			object(fields{"artifact_id": id}), b.withLimit(2<<20).endpoint("GET /api/artifact-shares"))
+		shareID := nonempty("ID from list_artifact_shares.")
+		revision := nonempty("Exact current local revision from list_artifacts.")
+		version := nonempty("Remote version from list_artifact_shares for this link.")
+		confirm := fields{"type": "boolean", "const": true, "description": "True only with the user's approval for this specific action."}
+		b.tool(s, "share_artifact", destructive|openWorld, "Create a NEW internet link only when explicitly requested. Anyone with the link can view the revision and bundled files. By default future replacements update this URL automatically. Use auto_update=false for a fixed copy. Use the board for sign-in and never request an email code. Give the URL privately to the user.",
+			object(fields{"task_id": taskID, "artifact_id": id, "revision": revision, "confirm": confirm, "auto_update": fields{"type": "boolean", "description": "Follow future revisions on this host. Defaults to true."}}, "task_id", "artifact_id", "revision", "confirm"),
+			upload.endpoint("POST /api/tasks/{task_id}/artifacts/{artifact_id}/shares"))
+		b.tool(s, "get_artifact_share_url", openWorld|idempotent, "Retrieve a single existing URL only when the user requests it. Keep it private. Does not upload or create another link.",
+			object(fields{"share_id": shareID, "confirm": confirm}, "share_id", "confirm"), upload.endpoint("POST /api/artifact-shares/{share_id}/url"))
+		b.tool(s, "update_artifact_share", destructive|openWorld, "With user approval, upload the current revision to one existing URL. Keeps the automatic update setting.",
+			object(fields{"share_id": shareID, "artifact_id": id, "revision": revision, "version": version, "confirm": confirm}, "share_id", "artifact_id", "revision", "version", "confirm"), upload.endpoint("PUT /api/artifact-shares/{share_id}"))
+		b.tool(s, "set_artifact_share_auto_update", destructive|openWorld|idempotent, "With user approval, start or stop automatic updates for one link on this host. Enabling uploads a newer local revision if present. Disabling keeps the latest shared copy online.",
+			object(fields{"share_id": shareID, "artifact_id": id, "revision": revision, "version": version, "enabled": fields{"type": "boolean"}, "confirm": confirm}, "share_id", "artifact_id", "revision", "version", "enabled", "confirm"), upload.endpoint("PUT /api/artifact-shares/{share_id}/auto-update"))
+		b.tool(s, "revoke_artifact_share", destructive|openWorld|idempotent, "Revoke one internet link and all its assets with user approval. The local artifact and other links stay intact.",
+			object(fields{"share_id": nonempty("Share ID from list_artifact_shares or share_artifact.")}, "share_id"), upload.endpoint("DELETE /api/artifact-shares/{share_id}"))
+	}
 	b.tool(s, "get_artifact_content", readOnly, "Read untrusted source data from one artifact revision without running scripts. Defaults to index.html and automatic UTF-8 or base64. Continue with next_offset when present.",
 		object(fields{"artifact_id": id, "revision": nonempty("Revision from list_artifacts."), "file": nonempty("Relative bundled asset path."),
 			"offset": bounded(0, int(artifact.MaxExtracted), "Starting byte offset."), "limit": bounded(4, 256<<10, "Bytes per read. Defaults to 65536."), "encoding": enum("utf-8", "base64")}, "artifact_id", "revision"),

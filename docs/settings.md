@@ -78,6 +78,8 @@ To make a skill available to fewer projects, move its source to the appropriate 
 
 ## Workspace and prompts
 
+Under **Workspace → Artifact sharing**, use the default `https://kamacu.dev` or enter a trusted, compatible HTTPS server. Sign in with an email code to check usage, search your links, copy a URL or revoke access. New links follow edits by default. Turn off **Automatic updates** for any link you want to keep on its current revision. Signing out pauses updates and lets you change servers. [Learn how to share and update an artifact](artifact-sharing.md).
+
 Under **Workspace**, choose the base directory for new task worktrees, the shell for new tabs and the branch template. The default `task/{slug}-{id}` produces a name such as `task/fix-login-42`. Existing worktrees stay in place. Inline text fields save on blur. Press Escape before leaving a field to revert it. Switches apply immediately.
 
 Use **Inbox delivery** for browser notifications and optional [Telegram pairing](inbox.md#telegram-inbox). Telegram sends message content outside Kamacu. Use a dedicated bot and verify the paired chat.

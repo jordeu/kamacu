@@ -43,6 +43,7 @@ Use `tools/list` to see the exact arguments, required fields and output schemas 
 | Provision or remove a task worktree | `get_task_worktree`, `create_task_worktree`, `remove_task_worktree` |
 | Review changes and send notes | `get_task_diff`, `get_diff_content`, `set_diff_viewed`, `send_diff_feedback` |
 | Inspect and manage previews | `list_artifacts`, `get_artifact_content`, `publish_artifact`, `rename_artifact`, `delete_artifact` |
+| [Manage artifact links](artifact-sharing.md#use-mcp) with explicit approval | `share_artifact`, `list_artifact_shares`, `get_artifact_share_url`, `update_artifact_share`, `set_artifact_share_auto_update`, `revoke_artifact_share` |
 | Upload or replace files up to 20 MB | `begin_artifact_upload`, `begin_artifact_replacement`, `finalize_artifact_upload` |
 | Search GitHub and import an issue | `get_github_status`, `list_issues`, `get_issue`, `import_issue` |
 | Inspect queues, hide a PR or start a review | `list_pending_reviews`, `list_recently_reviewed`, `list_pull_requests`, `get_pull_request`, `set_pr_visibility`, `open_review`, `post_pr_review` |

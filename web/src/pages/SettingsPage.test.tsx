@@ -65,7 +65,7 @@ describe("settings categories", () => {
   it("keeps each control in its expected category with labelled panels", () => {
     const html = render();
     const expected = {
-      workspace: ["Worktree base directory", "Shell", "Branch name template", "Open in IDE", "Preferred editor", "SSH host (optional)", "Editor URL template", "Browser notifications", "Telegram inbox"],
+      workspace: ["Worktree base directory", "Shell", "Branch name template", "Open in IDE", "Preferred editor", "SSH host (optional)", "Editor URL template", "Browser notifications", "Telegram inbox", "Artifact sharing"],
       agents: ["Agent controls", "Import recent sessions", "Integration controls", "Android companion app", "Profile controls", "Scratchpad controls", "Monitor controls", "Notification model controls", "Notification rules controls", "Inbox agent controls"],
       isolation: ["Task isolation"],
       context: ["Always included", "Edit rules for"],

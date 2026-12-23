@@ -47,6 +47,12 @@ const destinations = [
     keywords: "bot token pair notifications phone",
   },
   {
+    title: "Artifact sharing",
+    section: "workspace",
+    target: "artifact-sharing",
+    keywords: "share shared links revoke HTML snapshots account register email code login sign in kamacu.dev quota usage storage cloud server URL custom server self-hosted domain",
+  },
+  {
     title: "Coding agents",
     section: "agents",
     agent: "coding",

@@ -22,6 +22,12 @@ import (
 
 func artifactServer(t *testing.T) (*httptest.Server, *artifact.Service) {
 	t.Helper()
+	srv, sharing := sharingServer(t, nil)
+	return srv, sharing.Artifacts
+}
+
+func sharingServer(t *testing.T, transport http.RoundTripper) (*httptest.Server, *artifact.Sharing) {
+	t.Helper()
 	db, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -40,13 +46,18 @@ func artifactServer(t *testing.T) (*httptest.Server, *artifact.Service) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	ArtifactRoutes(mux, svc, "test-token")
+	sharing := artifact.NewSharing(svc)
+	sharing.Transport = transport
+	artifactRoutes(mux, svc, "test-token", sharing)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			http.NotFound(w, r)
 			return
 		}
-		root := "../../web/dist"
+		root := os.Getenv("KAMACU_TEST_WEB_DIST")
+		if root == "" {
+			root = "../../web/dist"
+		}
 		if _, err := os.Stat(filepath.Join(root, r.URL.Path)); err == nil && r.URL.Path != "/" {
 			http.FileServer(http.Dir(root)).ServeHTTP(w, r)
 			return
@@ -55,7 +66,7 @@ func artifactServer(t *testing.T) (*httptest.Server, *artifact.Service) {
 	})
 	server := httptest.NewServer(BrowserOriginGuard(mux, nil, nil))
 	t.Cleanup(server.Close)
-	return server, svc
+	return server, sharing
 }
 
 func TestArtifactHTTPUploadAndIsolationHeaders(t *testing.T) {

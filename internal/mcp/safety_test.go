@@ -63,6 +63,13 @@ func TestInvalidArgumentsNeverReachKamacu(t *testing.T) {
 		{"get_artifact_content", `{"artifact_id":"a","revision":"r","file":"static/../secret"}`},
 		{"finalize_artifact_upload", `{"task_id":0,"upload_id":"a/b"}`},
 		{"publish_artifact", `{"task_id":0,"html":"x"}`},
+		{"share_artifact", `{"task_id":0,"artifact_id":"a","revision":"r"}`},
+		{"share_artifact", `{"task_id":0,"artifact_id":"a","revision":"r","confirm":false}`},
+		{"share_artifact", `{"task_id":0,"artifact_id":"a","revision":"r","confirm":true,"bucket":"other"}`},
+		{"get_artifact_share_url", `{"share_id":"link","confirm":false}`},
+		{"update_artifact_share", `{"share_id":"link","artifact_id":"a","version":"1","confirm":true}`},
+		{"set_artifact_share_auto_update", `{"share_id":"link","artifact_id":"a","version":"1","revision":"r","confirm":true}`},
+		{"revoke_artifact_share", `{"share_id":"../a"}`},
 		{"post_pr_review", `{"project_id":2,"pr_number":1,"verdict":"approve","inline_comments":[{"line":0,"path":"a","body":"X"}]}`},
 		{"set_setting", `{"key":"../workspaces","value":"1"}`},
 		{"resize_session", `{"session_id":"s","rows":0,"cols":80}`},
@@ -80,7 +87,7 @@ func TestInvalidArgumentsNeverReachKamacu(t *testing.T) {
 	}
 	b2 := &bridge{client: api.Client(), base: api.URL, readOnly: true}
 	ro := connectTools(t, newServer("test", b2), nil)
-	for _, name := range []string{"delete_task", "send_session_keys", "start_shell", "install_update", "answer_inbox_message", "clean_eligible_worktrees", "save_monitor_profile", "publish_artifact", "test_monitor_profile", "unknown_tool"} {
+	for _, name := range []string{"delete_task", "send_session_keys", "start_shell", "install_update", "answer_inbox_message", "clean_eligible_worktrees", "save_monitor_profile", "publish_artifact", "share_artifact", "revoke_artifact_share", "test_monitor_profile", "unknown_tool"} {
 		if _, err := ro.CallTool(t.Context(), &mcp.CallToolParams{Name: name}); err == nil {
 			t.Errorf("%s should be unavailable at the protocol level", name)
 		}

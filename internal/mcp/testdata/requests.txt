@@ -92,6 +92,12 @@ set_task_pr_link PUT /api/tasks/3/pr-links {"task_id":3,"repository":"a/b","numb
 get_activity GET /api/activity?scope=workspace%3A1&window=month {"scope":"workspace:1","window":"month"}
 
 list_artifacts GET /api/tasks/0/artifacts {"task_id":0}
+list_artifact_shares GET /api/artifact-shares?artifact_id=a {"artifact_id":"a"}
+share_artifact POST /api/tasks/3/artifacts/a/shares {"task_id":3,"artifact_id":"a","revision":"rev","confirm":true} {"revision":"rev","confirm":true}
+get_artifact_share_url POST /api/artifact-shares/link/url {"share_id":"link","confirm":true} {"confirm":true}
+update_artifact_share PUT /api/artifact-shares/link {"share_id":"link","artifact_id":"a","revision":"rev","version":"1","confirm":true} {"artifact_id":"a","revision":"rev","version":"1","confirm":true}
+set_artifact_share_auto_update PUT /api/artifact-shares/link/auto-update {"share_id":"link","artifact_id":"a","revision":"rev","version":"1","enabled":false,"confirm":true} {"artifact_id":"a","revision":"rev","version":"1","enabled":false,"confirm":true}
+revoke_artifact_share DELETE /api/artifact-shares/link {"share_id":"link"}
 begin_artifact_upload POST /api/tasks/0/artifact-uploads {"task_id":0,"title":"Report","filename":"index.html","size_bytes":10} {"title":"Report","filename":"index.html","size_bytes":10}
 begin_artifact_replacement POST /api/tasks/3/artifacts/a/uploads {"task_id":3,"artifact_id":"a","filename":"index.html","size_bytes":10} {"title":"","filename":"index.html","size_bytes":10}
 finalize_artifact_upload POST /api/tasks/0/artifact-uploads/u/finalize {"task_id":0,"upload_id":"u"}

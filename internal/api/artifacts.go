@@ -15,13 +15,20 @@ import (
 	"time"
 
 	"kamacu/internal/artifact"
+	account "kamacu/internal/kamacuaccount"
 )
 
 // ArtifactRoutes keeps upload control token-gated while sharing the existing
 // loopback/origin boundary for UI operations. Upload bytes use a scoped token.
-func ArtifactRoutes(mux *http.ServeMux, service *artifact.Service, token string) {
+func ArtifactRoutes(mux *http.ServeMux, service *artifact.Service, token string) *artifact.Sharing {
+	sharing := artifact.NewSharing(service)
+	artifactRoutes(mux, service, token, sharing)
+	return sharing
+}
+
+func artifactRoutes(mux *http.ServeMux, service *artifact.Service, token string, sharing *artifact.Sharing) {
 	connectionAllowlists, _ := strconv.ParseBool(os.Getenv("KAMACU_ARTIFACT_CONNECTION_ALLOWLISTS"))
-	h := &artifactHandlers{service: service, token: token, connectionAllowlists: connectionAllowlists}
+	h := &artifactHandlers{service: service, token: token, connectionAllowlists: connectionAllowlists, sharing: sharing}
 	mux.HandleFunc("GET /api/tasks/{id}/artifacts", h.list)
 	mux.HandleFunc("POST /api/tasks/{id}/artifact-uploads", h.begin)
 	mux.HandleFunc("POST /api/tasks/{id}/artifacts/{artifact}/uploads", h.begin)
@@ -30,10 +37,23 @@ func ArtifactRoutes(mux *http.ServeMux, service *artifact.Service, token string)
 	mux.HandleFunc("PATCH /api/tasks/{id}/artifacts/{artifact}", h.rename)
 	mux.HandleFunc("DELETE /api/tasks/{id}/artifacts/{artifact}", h.remove)
 	mux.HandleFunc("GET /api/artifact-content/{artifact}/{revision}/{file...}", h.content)
+	mux.HandleFunc("GET /api/artifact-sharing", h.sharingSettings)
+	mux.HandleFunc("PUT /api/artifact-sharing", h.sharingSettings)
+	mux.HandleFunc("GET /api/artifact-sharing/overview", h.sharingOverview)
+	mux.HandleFunc("POST /api/artifact-sharing/code", h.requestSharingCode)
+	mux.HandleFunc("POST /api/artifact-sharing/session", h.signInToSharing)
+	mux.HandleFunc("DELETE /api/artifact-sharing/session", h.signOutOfSharing)
+	mux.HandleFunc("POST /api/tasks/{id}/artifacts/{artifact}/shares", h.createShare)
+	mux.HandleFunc("GET /api/artifact-shares", h.listShares)
+	mux.HandleFunc("POST /api/artifact-shares/{share}/url", h.revealShare)
+	mux.HandleFunc("PUT /api/artifact-shares/{share}", h.updateShare)
+	mux.HandleFunc("PUT /api/artifact-shares/{share}/auto-update", h.setAutomaticUpdates)
+	mux.HandleFunc("DELETE /api/artifact-shares/{share}", h.revokeShare)
 }
 
 type artifactHandlers struct {
 	service              *artifact.Service
+	sharing              *artifact.Sharing
 	token                string
 	connectionAllowlists bool
 }
@@ -48,10 +68,16 @@ func (h *artifactHandlers) authorized(w http.ResponseWriter, r *http.Request) bo
 func artifactError(w http.ResponseWriter, err error) {
 	status := http.StatusBadRequest
 	switch {
-	case errors.Is(err, artifact.ErrNotFound):
+	case errors.Is(err, artifact.ErrNotFound), errors.Is(err, account.ErrMissing):
 		status = 404
-	case errors.Is(err, artifact.ErrConflict):
+	case errors.Is(err, artifact.ErrConflict), errors.Is(err, artifact.ErrShareChanged),
+		errors.Is(err, artifact.ErrSharingBusy),
+		errors.Is(err, account.ErrLogin), errors.Is(err, account.ErrPending), errors.Is(err, account.ErrChanged):
 		status = 409
+	case errors.Is(err, account.ErrQuota), errors.Is(err, account.ErrLimited):
+		status = 429
+	case errors.Is(err, account.ErrUnavailable), errors.Is(err, account.ErrUnknown):
+		status = 503
 	case errors.Is(err, artifact.ErrUnauthorized):
 		status = 401
 	}

@@ -29,6 +29,8 @@ func outputSchema(name string) fields {
 		"global": flag, "assistant": flag, "assistantId": text, "orphaned": flag, "prompt_delivery": text,
 	})
 	artifact := shape(fields{"id": text, "task_id": number, "title": text, "revision": text})
+	share := shape(fields{"id": text, "task_id": number, "artifact_id": text, "title": text, "revision": text, "created_at": text, "service_url": text, "confirmed": flag,
+		"auto_update": flag, "updating": flag, "sync_error": text, "version": text, "source_revision": text})
 	message := shape(fields{"id": text, "task_id": number, "revision": number, "status": text, "summary": text, "options": records, "answer": text, "answer_source": text, "answer_session_id": text})
 	control := shape(fields{
 		"ref": text, "role": text, "label": text, "disabled": flag, "state": text, "options": array(text, 0),
@@ -149,6 +151,18 @@ func outputSchema(name string) fields {
 		return shape(fields{"tasks": records, "reviews": record, "stats": record})
 	case "list_artifacts":
 		return list(artifact)
+	case "list_artifact_shares":
+		return list(share)
+	case "get_artifact_share_url":
+		return shape(fields{"url": text}, "url")
+	case "update_artifact_share":
+		return share
+	case "set_artifact_share_auto_update":
+		return shape(fields{"ok": flag})
+	case "share_artifact":
+		share["properties"].(fields)["url"] = text
+		share["required"] = []string{"id", "url", "revision"}
+		return share
 	case "publish_artifact", "rename_artifact", "finalize_artifact_upload":
 		return artifact
 	case "begin_artifact_upload", "begin_artifact_replacement":
@@ -222,7 +236,7 @@ func outputSchema(name string) fields {
 		return shape(fields{"profiles": records, "workspaces": records, "default_profile_id": nullableID})
 	case "save_monitor_profile":
 		return shape(fields{"id": number, "name": text, "backend": text, "revision": number})
-	case "delete_agent", "delete_artifact", "delete_project", "delete_workspace", "delete_task", "delete_session", "delete_notification_source", "delete_monitor_profile",
+	case "delete_agent", "delete_artifact", "revoke_artifact_share", "delete_project", "delete_workspace", "delete_task", "delete_session", "delete_notification_source", "delete_monitor_profile",
 		"remove_task_worktree", "clear_worktree_pointer", "set_diff_viewed", "resize_session", "stop_session", "set_monitor_selection", "test_monitor_profile", "test_inbox_agent", "test_notification_model":
 		return shape(fields{"ok": flag})
 	}
