@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { BrowserPreferences } from "./context";
+import type { useSessionsBar } from "@/lib/useSessionsBar";
 import { parseRouteIds } from "@/presence/beacon";
 import { currentInbox, currentPane, currentTabs } from "./targets";
 
@@ -14,6 +15,7 @@ export interface BrowserView extends BrowserPreferences {
   setAssistantOpen: (open: boolean) => void;
   openCatchUp: () => void;
   closeCatchUp: () => void;
+  sessionsBar: Pick<ReturnType<typeof useSessionsBar>, "maximized" | "maximize" | "minimize">;
   navigate: (url: string) => void;
   client: QueryClient;
 }
@@ -56,6 +58,7 @@ export function snapshot(app: BrowserView) {
   const view = app.catchUp ? "catch_up" : app.assistantOpen ? "assistant"
     : data?.artifactId ? "artifact" : data?.kamacuSession ? "session"
     : ids.taskId ? "task" : ids.projectId ? "board"
+    : app.sessionsBar.maximized ? "active_sessions"
     : app.route.startsWith("/workspaces/") ? "workspace"
     : app.route === "/global" ? "scratchpad" : app.route.split("/")[1] || "home";
   let section = inbox?.section;
@@ -141,7 +144,11 @@ export async function navigateFrontend(read: () => BrowserView, command: Command
       read().setAssistantOpen(false);
       return until(() => !read().assistantOpen);
     }
-    throw new Error("No full screen pane, Catch up or assistant terminal to close.");
+    if (read().sessionsBar.maximized) {
+      read().sessionsBar.minimize();
+      return until(() => !read().sessionsBar.maximized);
+    }
+    throw new Error("No full screen pane, active sessions, Catch up or assistant terminal to close.");
   }
   if (command.action !== "open") throw new Error("Unknown navigation action.");
 
@@ -158,6 +165,10 @@ export async function navigateFrontend(read: () => BrowserView, command: Command
   if (command.view === "catch_up") {
     read().openCatchUp();
     return until(() => read().catchUp && !!currentInbox(true));
+  }
+  if (command.view === "active_sessions") {
+    read().sessionsBar.maximize();
+    return until(() => read().sessionsBar.maximized);
   }
   if (command.session_id) {
     const scope = command.view === "task" ? command.task_id : command.view === "scratchpad" ? "global" : "assistant";

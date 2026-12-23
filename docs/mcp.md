@@ -160,6 +160,7 @@ Call `get_frontend` with `{"client_id":"…"}` for the current view, including t
 Use the following arguments with `control_frontend`, replacing the placeholders with IDs from Kamacu.
 
 ```jsonl
+{"client_id":"…","action":"open","view":"active_sessions"}
 {"client_id":"…","action":"open","view":"session","session_id":"…"}
 {"client_id":"…","action":"open","view":"artifact","artifact_id":"…","fullscreen":true}
 {"client_id":"…","action":"open","view":"catch_up"}
@@ -169,7 +170,9 @@ Use the following arguments with `control_frontend`, replacing the placeholders 
 {"client_id":"…","action":"fullscreen","fullscreen":false}
 ```
 
-Choose a running ID from `list_sessions` or an artifact ID from `list_artifacts` for the relevant task (0 for Scratchpad). Kamacu resolves the owner and selects the latest published revision when opening an artifact. `close` exits full screen or closes Catch up or the assistant panel. The result describes the browser's view. Send one command at a time to a tab. On timeout, disconnect or failure, inspect again before retrying.
+Use `active_sessions` to show [all live task agents](tour.md#see-active-sessions) across workspaces. It opens `/active-sessions` without a session ID. Use `close` to return to the expanded bottom bar.
+
+For a single terminal, choose a running ID from `list_sessions`. For an artifact, choose an ID from `list_artifacts` for the relevant task (0 for Scratchpad). Kamacu resolves the owner and selects the latest published revision when opening an artifact. If an overlay is open, `close` exits full screen or closes Catch up or the assistant panel first. The result describes the browser's view. Send one command at a time to a tab. On timeout, disconnect or failure, inspect again before retrying.
 
 In **Navigation and interaction** mode, `get_frontend` also returns available controls. Pass a returned `next_offset` as `offset` to see the next page. Use a fresh `ref` with `click`, `focus`, `fill`, `select`, `press` or `scroll`. For example, `{"client_id":"…","action":"fill","ref":"…","value":"assistant"}` fills a text field. Use the exact option label for `select`. References expire after two minutes, another inspection, navigation or reconnection. A changed or disabled control can also require a new inspection.
 

@@ -21,6 +21,11 @@ function fixture() {
     name: "Desktop", mode: "navigate", clientId: crypto.randomUUID(), route: "/inbox", search: "",
     workspaceId: 1, audio: "off", assistantOpen: false, catchUp: false,
     setAssistantOpen: vi.fn(), openCatchUp: vi.fn(), closeCatchUp: vi.fn(),
+    sessionsBar: {
+      maximized: false,
+      maximize() { this.maximized = true; app.route = "/active-sessions"; },
+      minimize() { this.maximized = false; app.route = "/inbox"; },
+    },
     navigate: vi.fn((url) => { app.route = url; }), client: new QueryClient(),
   };
   const sockets: TestSocket[] = [];
@@ -76,6 +81,15 @@ it("reports route metadata without query values and reconnects with the same doc
   expect(sockets).toHaveLength(2);
   window.dispatchEvent(new Event("pageshow"));
   expect(sockets).toHaveLength(3);
+  link.dispose();
+});
+
+it("opens and restores active sessions in navigation-only mode", async () => {
+  const { socket, link } = fixture();
+  await socket.request({ action: "open", view: "active_sessions" });
+  expect(socket.last()).toMatchObject({ type: "result", view: "active_sessions", route: "/active-sessions" });
+  await socket.request({ action: "close" });
+  expect(socket.last()).toMatchObject({ type: "result", view: "inbox", route: "/inbox" });
   link.dispose();
 });
 

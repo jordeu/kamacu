@@ -4,6 +4,7 @@ import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { FolderGit2, GitBranch, ListChecks, Plus } from "lucide-react";
 import { Link, Navigate, Route, Routes, useParams } from "react-router";
 import { AppLayout } from "@/components/layout/AppLayout";
+import { activeSessionsPath } from "@/lib/useSessionsBar";
 import { useProjects, useWorkspaces } from "@/api/queries";
 import { useSetupStatus } from "@/api/sessionImport";
 import { useActiveWorkspace } from "@/lib/useActiveWorkspace";
@@ -13,6 +14,7 @@ import { AddProjectDialog } from "@/components/sidebar/AddProjectDialog";
 import BoardPage from "@/pages/BoardPage";
 
 const ActivityPage = lazy(() => import("@/pages/ActivityPage"));
+const ActiveSessionsPage = lazy(() => import("@/pages/ActiveSessionsPage"));
 const GlobalTaskPage = lazy(() => import("@/pages/GlobalTaskPage"));
 const AutomationsPage = lazy(() => import("@/pages/AutomationsPage"));
 const NotificationsPage = lazy(() => import("@/pages/NotificationsPage"));
@@ -224,6 +226,7 @@ export default function App() {
             scope/window live in localStorage (CONTEXT D-06), so /activity has
             NO :projectId and is NOT wrapped in BoardWorkspaceSync. */}
         <Route path="/inbox" element={<InboxPage />} />
+        <Route path={activeSessionsPath} element={<ActiveSessionsPage />} />
         <Route path="/automations" element={<AutomationsPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/activity" element={<ActivityPage />} />

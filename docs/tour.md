@@ -17,6 +17,16 @@ Open a project in the left sidebar. Each card shows its task number and assigned
 - **Switch sessions** with the bottom bar. Expand the counts to see live agents across projects. Use **What’s pending?** to ask eligible agents for a progress update. This sends prompts and can resume conversations. [Read the selection rules](operations.md#session-checks-and-usage).
 - **Explore an idea** in **Scratchpad** when you don’t need a project task. Check its root directory in Settings first. The agent runs directly there.
 
+## See active sessions
+
+Expand the session counts in the bottom bar and select **Maximize**. The page shows live task agents across workspaces, with errors and requests for input first. You can also bookmark `/active-sessions` or [open it on another screen with MCP](mcp.md#show-something-in-a-connected-browser).
+
+![Six task agents with their current status, runtime, branch and recent work. One is waiting for an answer about offline maps.](images/active-sessions.png)
+
+The clock shows how long the session has been open. A monitor summary has its own timestamp and can describe earlier work. Select a highlighted question to answer it in the Inbox. **Terminal** opens the Agent tab, **Task** opens the description, and **Stop** asks for confirmation before ending that agent.
+
+Select **Minimize** or press **Esc** to return to the previous page with the bar expanded. If you opened a bookmark, you’ll return to your workspace. See the [TV layout](images/tv-active-sessions.png) and [phone layout](images/mobile-active-sessions.png).
+
 ## Work in a task
 
 The **Agent** tab is a live terminal. Use your CLI’s usual commands, answer permission prompts and come back later. Closing a browser tab leaves the session on the server. Use **Agent actions → Stop** when you intend to stop the process.

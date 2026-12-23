@@ -94,7 +94,7 @@ func (h *frontendHub) resolve(ctx context.Context, c *frontendCommand) error {
 		return errFrontendCommand
 	}
 	switch c.View {
-	case "home", "scratchpad", "catch_up", "activity", "automations", "notifications", "import", "assistant", "terminal":
+	case "home", "scratchpad", "active_sessions", "catch_up", "activity", "automations", "notifications", "import", "assistant", "terminal":
 		return nil
 	case "inbox":
 		if c.MessageID == "" {

@@ -115,6 +115,23 @@ const statuses = tasks.flatMap((t, i) =>
       ]
     : [],
 );
+const summaries = {
+  105: "Testing a smaller tile cache on slow connections.",
+  106: "Saving the zoom level for each route before switching maps.",
+  107: "GPX export is ready. Both checks passed on the pull request.",
+  112: "Measuring cache hits for the most popular trailheads.",
+  113: "Import tests passed for decimal degrees and GPS coordinates.",
+};
+const liveSessions = statuses.map((entry, index) => {
+  const task = tasks.find((task) => task.id === entry.taskId);
+  const agent = agents.find((agent) => agent.id === task.agent_id);
+  const observed_at = ago([1, 2, 1, 8, 3, 12][index]);
+  entry.monitor = { state: entry.status, health: "ready", observed_at };
+  return {
+    id: entry.sessionId, taskId: entry.taskId, label: "Agent", kind: "agent", status: "running",
+    agentName: agent.name, engine: agent.engine, createdAt: ago([15, 42, 18, 83, 27, 128][index]),
+  };
+});
 const question = {
   id: "offline",
   task_id: 104,
@@ -322,6 +339,16 @@ async function run() {
         monitor.default_profile_id = route.request().postDataJSON().profile_id;
         return route.fulfill({ status: 204 });
       }
+      const active = liveSessions.find((session) => key === "tasks/" + session.taskId);
+      if (active) {
+        const task = tasks.find((task) => task.id === active.taskId);
+        const summary = summaries[task.id];
+        const { observed_at } = statuses.find((entry) => entry.sessionId === active.id).monitor;
+        return route.fulfill({ json: {
+          ...task, model: active.engine === "codex" ? "gpt-5.4" : "claude-sonnet-4-6",
+          observed_work: summary ? [{ session_id: active.id, summary, observed_at, stale: now - Date.parse(observed_at) > 300000 }] : [],
+        } });
+      }
       const data = {
         projects: empty ? [] : projects,
         workspaces: [{ id: 1, name: "Personal", is_default: true, usage_panels: [] }],
@@ -329,6 +356,7 @@ async function run() {
         agents,
         assistant: { agent: agents[1], prompts: { 2: "/voice" } },
         "assistant/context": { items: [], selected: [], use_defaults: true, instructions: "" },
+        "artifact-sharing/overview": { target: { service_url: "https://kamacu.dev" }, shares: [] },
         update: { current: "1.25.0", automatic_checks: true, stage: "idle" },
         "agents/status": empty ? [] : statuses,
         settings,
@@ -337,7 +365,6 @@ async function run() {
         "projects/1/tasks": tasks.filter((t) => t.project_id === 1),
         "projects/1/task-pr-statuses": { statuses: [pullRequest] },
         tasks: tasks.filter((t) => url.searchParams.getAll("status").includes(t.status)),
-        "tasks/104": tasks[3],
         "tasks/104/artifacts": [
           {
             id: "storage",
@@ -349,20 +376,10 @@ async function run() {
           },
         ],
         "inbox/offline": question,
-        sessions:
-          url.searchParams.get("task_id") === "104"
-            ? [
-                {
-                  id: "session-104",
-                  taskId: 104,
-                  kind: "agent",
-                  engine: "codex",
-                  label: "Agent",
-                  status: "running",
-                  createdAt: ago(15),
-                },
-              ]
-            : [],
+        "inbox/catch-up": empty ? [] : [question],
+        sessions: empty || url.searchParams.has("scope") ? [] : liveSessions.filter(
+          (session) => !url.searchParams.has("task_id") || String(session.taskId) === url.searchParams.get("task_id"),
+        ),
         "tasks/104/diff": {
           base: "main",
           mergeBase: "baseline",
@@ -627,6 +644,52 @@ async function run() {
     await page.getByRole("button", { name: "Expand active sessions" }).click();
     await page.getByRole("button", { name: "Route API Cache nearby trailheads" }).waitFor();
     await shot("sessions");
+    const maximize = page.getByRole("button", { name: "Maximize active sessions" });
+    const minimize = page.getByRole("button", { name: "Minimize active sessions" });
+    await maximize.click();
+    await page.waitForURL("**/active-sessions");
+    const cards = page.getByRole("article");
+    await page.getByText(summaries[105]).waitFor();
+    assert.equal(await cards.count(), liveSessions.length);
+    assert.equal(await page.getByRole("region", { name: "Agent sessions" }).count(), 0);
+    await cards.first().getByRole("link", { name: /Open Inbox question/ }).waitFor();
+    await shot("active-sessions");
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await shot("tv-active-sessions");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot("mobile-active-sessions");
+    await cards.first().getByRole("button", { name: /Stop session/ }).click();
+    await page.getByRole("alertdialog").waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("alertdialog").waitFor({ state: "hidden" });
+    await cards.first().getByRole("link", { name: /Open Inbox question/ }).click();
+    await page.waitForURL("**/inbox?message=offline");
+    await page.goBack();
+    await cards.first().getByRole("link", { name: /Open task/ }).click();
+    await page.getByRole("tab", { name: "Description", selected: true }).waitFor();
+    await page.goBack();
+    await cards.first().getByRole("link", { name: /Open terminal/ }).click();
+    await page.getByRole("tab", { name: /Agent/, selected: true }).waitFor();
+    await page.goBack();
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.getByText(summaries[105]).waitFor();
+    assert.deepEqual(await cards.evaluateAll((items) => items.filter((el) =>
+      el.scrollWidth > el.clientWidth || el.getBoundingClientRect().right > innerWidth,
+    ).map((el) => el.getAttribute("aria-label"))), []);
+    await minimize.click();
+    await page.waitForURL("**/projects/1");
+    await page.setViewportSize({ width: 1440, height: 840 });
+    await maximize.click();
+    await minimize.waitFor();
+    await page.keyboard.press("Escape");
+    await page.waitForURL("**/projects/1");
+    await maximize.waitFor();
+    assert.ok(await maximize.evaluate((button) => button === document.activeElement));
+    // A bookmark has no in-app return entry. Restore to the current workspace.
+    await page.goto(base + "/active-sessions");
+    await page.getByText(summaries[105]).waitFor();
+    await minimize.click();
+    await page.waitForURL("**/projects/1");
     await page.getByRole("button", { name: "Collapse active sessions" }).click();
     await page
       .getByRole("button", { name: /Show PR status overview/ })

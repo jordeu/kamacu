@@ -174,6 +174,7 @@ func TestFrontendTargetAndAcknowledgement(t *testing.T) {
 		{`{"action":"open","view":"task"}`, 400},
 		{`{"action":"open","view":"inbox","script":"x"}`, 400},
 		{`{"action":"open","view":"inbox","project_id":2}`, 400},
+		{`{"action":"open","view":"active_sessions","session_id":"x"}`, 400},
 		{`{"action":"open","view":"settings","message_id":"wrong"}`, 400},
 		{`{"action":"click","ref":"a"}`, 403},
 		{`{"action":"press","ref":"a","value":"Control+l"}`, 400},
@@ -245,6 +246,10 @@ func TestFrontendTargetAndAcknowledgement(t *testing.T) {
 }
 
 func TestFrontendResolveTargets(t *testing.T) {
+	overview := frontendCommand{Action: "open", View: "active_sessions"}
+	if err := (&frontendHub{}).resolve(t.Context(), &overview); err != nil {
+		t.Fatal(err)
+	}
 	srv, mgr, db := newGlobalSessionServer(t)
 	taskID, _ := worktreeTask(t, srv, "View test")
 	var projectID int64

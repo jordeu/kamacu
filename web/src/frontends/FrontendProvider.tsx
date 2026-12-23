@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAudioSharing } from "@/audio/useAudioSharing";
 import { useActiveWorkspace } from "@/lib/useActiveWorkspace";
+import { useSessionsBar } from "@/lib/useSessionsBar";
 import { CloseCatchUpContext, useIsCatchUpOpen, useOpenCatchUp } from "@/lib/useCatchUp";
 import { ensureClientId } from "@/presence/usePresenceBeacon";
 import { FrontendContext, preferencesKey, readPreferences, type BrowserPreferences } from "./context";
@@ -15,12 +16,13 @@ export function FrontendProvider({ children }: { children: ReactNode }) {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const { pathname, search } = useLocation();
   const audio = useAudioSharing();
+  const sessionsBar = useSessionsBar();
   const app: BrowserView = {
     ...prefs, clientId: ensureClientId(), route: pathname, search, navigate: useNavigate(),
     client: useQueryClient(), workspaceId: useActiveWorkspace().activeWorkspaceId,
     audio: audio?.phase === "sharing" ? (audio.muted ? "muted" : "sharing") : "off",
     catchUp: useIsCatchUpOpen(), openCatchUp: useOpenCatchUp(), closeCatchUp: useContext(CloseCatchUpContext),
-    assistantOpen, setAssistantOpen,
+    assistantOpen, setAssistantOpen, sessionsBar,
   };
   const current = useRef(app);
   const connection = useRef<ReturnType<typeof connectFrontend> | undefined>(undefined);
@@ -63,7 +65,7 @@ export function FrontendProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <FrontendContext.Provider value={{ ...prefs, connected, save, assistantOpen, setAssistantOpen }}>
+    <FrontendContext.Provider value={{ ...prefs, connected, save, assistantOpen, setAssistantOpen, sessionsBar }}>
       {children}
     </FrontendContext.Provider>
   );

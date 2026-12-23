@@ -97,6 +97,16 @@ export interface FeedbackResult {
 }
 export type InboxView = "pending" | "snoozed" | "archived";
 
+// Unlike the fixed Catch up pass, this is a live read of the whole visible
+// queue. A question for a running session can be past the first Inbox page.
+export function useSessionInbox() {
+  return useQuery({
+    queryKey: ["inbox", "active-sessions"],
+    queryFn: ({ signal }) => get<FeedbackQuestion[]>("/api/inbox/catch-up", { signal }),
+    refetchInterval: 5000,
+  });
+}
+
 export function useInbox(
   view: InboxView = "pending",
   offset = 0,

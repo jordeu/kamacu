@@ -1,11 +1,13 @@
 import { useState, type CSSProperties } from "react";
-import { Outlet, useLocation } from "react-router";
+import { Outlet, useLocation, useMatch } from "react-router";
 import { ContentBoundary } from "@/components/ContentBoundary";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ProjectSidebar } from "@/components/sidebar/ProjectSidebar";
 import { ActiveSessionsBar } from "@/components/layout/ActiveSessionsBar";
 import { ActiveWorkspaceProvider } from "@/lib/useActiveWorkspace";
+import { activeSessionsPath } from "@/lib/useSessionsBar";
+import { cn } from "@/lib/utils";
 import { usePresenceBeacon } from "@/presence/usePresenceBeacon";
 import { useSessionEvents } from "@/api/sessionEvents";
 
@@ -26,6 +28,7 @@ export function AppLayout() {
 
 function AppShell() {
   const { pathname } = useLocation();
+  const maximized = !!useMatch(activeSessionsPath);
   // Presence beacon (get_user_activity / MCP): one mount on the shell beats
   // the current route + focused session + visibility on every route. It has
   // no UI — the surface exists for the agents reading the snapshot.
@@ -66,15 +69,18 @@ function AppShell() {
         <ActiveWorkspaceProvider>
           <CatchUpProvider>
             <FrontendProvider>
-              <ProjectSidebar />
+              {!maximized && <ProjectSidebar />}
               {/* The collapsed sidebar is now a 3rem icon rail (collapsible="icon")
                   that occupies layout space, so <main> needs no collapsed padding and
                   the floating re-expand trigger is retired — the rail's header
                   SidebarTrigger is the re-expand entry point (D-02). */}
-              <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden pb-[calc(2.75rem+env(safe-area-inset-bottom))] md:pb-9">
-                <MobileNavigation />
+              <main className={cn(
+                "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden",
+                !maximized && "pb-[calc(2.75rem+env(safe-area-inset-bottom))] md:pb-9",
+              )}>
+                {!maximized && <MobileNavigation />}
                 <UpdateNotice>
-                  <AutomationFailures />
+                  {!maximized && <AutomationFailures />}
                   <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
                     <ContentBoundary key={pathname}>
                       <Outlet />
@@ -86,7 +92,7 @@ function AppShell() {
                   every route. It is `fixed inset-x-0 bottom-0` (overlay) — a single
                   mount renders it over every route without changing <main>'s layout
                   or height, so the xterm terminals never reflow (D-03). */}
-              <InboxSidebar />
+              {!maximized && <InboxSidebar />}
               <ActiveSessionsBar />
             </FrontendProvider>
           </CatchUpProvider>
