@@ -33,6 +33,7 @@ type WorkerMeta struct {
 	ProjectID                                    int64
 	TaskCreatedAt, Cwd, ContextDir               string
 	ClaudeSessionID, PiSessionID, CodexSessionID string
+	CodexResumeLast                              bool
 	AntigravitySessionID                         string
 	CaptureID                                    bool
 	Seq, Ordinal                                 int
@@ -54,6 +55,7 @@ func (meta WorkerMeta) session() *Session {
 		id:          info.ID, taskID: info.TaskID, projectID: meta.ProjectID, contextDir: meta.ContextDir,
 		label: info.Label, global: info.Global, assistantID: info.AssistantID, kind: info.Kind, engine: info.Engine,
 		claudeSessionID: meta.ClaudeSessionID, codexSessionID: meta.CodexSessionID, agyID: meta.AntigravitySessionID,
+		cwd: meta.Cwd, codexResumeLast: meta.CodexResumeLast,
 		seq: meta.Seq, createdAt: info.CreatedAt, status: StatusRunning,
 		ring: ring, conns: make(map[string]chan []byte), done: make(chan struct{}),
 		pumpDone: make(chan struct{}), termGrace: 5 * time.Second,

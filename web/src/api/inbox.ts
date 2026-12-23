@@ -209,6 +209,11 @@ export function feedbackTaskURL(q: FeedbackQuestion) {
       : `/projects/${q.project_id}/tasks/${q.task_id}`;
   return `${path}?feedback_session=${encodeURIComponent(q.session_id)}`;
 }
+// Opening a live terminal question must leave it available until the agent
+// receives a response, even if the user switches back to the Inbox.
+export function keepPendingOnOpen(q: FeedbackQuestion) {
+  return q.kind !== "completion" && (q.origin === "observer" || q.origin === "codex");
+}
 export function feedbackOutcomeMessage(result: FeedbackResult) {
   if (result.outcome === "requeued")
     return "Message moved to the end of the queue.";
@@ -217,6 +222,8 @@ export function feedbackOutcomeMessage(result: FeedbackResult) {
   if (result.outcome === "already_snoozed")
     return "This message is snoozed. Reactivate it to respond.";
   if (result.outcome === "already_resolved") {
+    if (result.question.status === "answered" && result.question.origin === "codex")
+      return "This question was already answered in Codex.";
     if (result.question.status === "answered")
       return `This question was already answered: ${result.question.answer}`;
     return "This question is no longer waiting for an answer. You can find it in Archived.";

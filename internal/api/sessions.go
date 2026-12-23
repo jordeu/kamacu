@@ -917,16 +917,13 @@ func (h *sessionHandlers) createSession(req sessionCreateRequest) (*session.Sess
 			if agentEngine == "opencode" && req.Resume && ocsid.Valid {
 				opts.AgentArgs = append(opts.AgentArgs, "-s", ocsid.String)
 			}
-			// M002-codex/S03: a codex task with a persisted codex_session_id
-			// resumes via `codex resume <id>` (the session layer prepends
-			// `-p kamacu` ahead of these tokens). The fresh codex spawn stays
-			// renderAgentCommand("codex",...) == ["codex"] (the seed command
-			// has no placeholders). The fake-codex argv stub locks this exact
-			// fresh-vs-resume argv.
+			// Only explicit resumes belong to the saved Codex conversation.
 			if agentEngine == "codex" && req.Resume {
 				id := cxid.String
+				opts.CodexSessionID = id
 				if id == "" {
 					id = "--last"
+					opts.CodexResumeLast = true
 				}
 				opts.AgentArgs = append(opts.AgentArgs, "resume", id)
 			}

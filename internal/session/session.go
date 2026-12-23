@@ -93,6 +93,7 @@ type Session struct {
 	isolationID     string // empty for host sessions
 	agentPID        int    // immutable, received from a persistent worker over its private socket
 	projectID       int64
+	cwd             string // initial launch directory, retained across worker reattachment
 	contextDir      string // immutable context directory passed to this agent
 	id              string
 	label           string
@@ -103,7 +104,8 @@ type Session struct {
 	claudeSessionID string       // agent only ("" for bash); the --session-id uuid, immutable after Spawn
 	engine          string       // agent only: the resolved agent's engine ("claude" | "custom" | "" ); custom agents skip the working/waiting/idle heuristics (D-M001-2)
 	codexState      *codexStatus // Codex-only lifecycle and rendered screen reducer
-	codexSessionID  string       // codex only: the uuid codex mints (hook payload session_id), captured by the hook receiver; first hook wins
+	codexSessionID  string       // explicit resume ID or first captured conversation
+	codexResumeLast bool
 	agyID           string       // first Antigravity conversation seen on this terminal
 	agyTail         []byte       // partial terminal title during conversation discovery
 	idCaptured      bool         // the server finished discovering this worker's native ID
@@ -304,10 +306,7 @@ func (s *Session) ClaudeSessionID() string {
 	return s.claudeSessionID
 }
 
-// CodexSessionID returns the uuid codex minted for its own session, captured
-// from the first hook payload's session_id by the hook receiver (codex, unlike
-// claude, owns its id — the restart-resume key for `codex resume <id>`). Empty
-// until a hook fires (e.g. the hooks are still untrusted in the codex TUI).
+// CodexSessionID is the explicit resume ID or a captured native conversation ID.
 func (s *Session) CodexSessionID() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -523,7 +522,7 @@ func (s *Session) writeInput(p []byte, source string) error {
 	if s.kind == KindAgent && isUserInput(p) {
 		s.lastInputSource = source
 		if s.observer != nil {
-			s.observer.Input()
+			s.observer.UserInput(p)
 		}
 		s.waiting = false
 		s.lastActivity = time.Now()

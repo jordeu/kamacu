@@ -13,10 +13,12 @@ import (
 	"github.com/hinshun/vt10x"
 
 	"kamacu/internal/antigravity"
+	"kamacu/internal/codex"
 	"kamacu/internal/pi"
 )
 
 type Snapshot struct {
+	CodexSkips       []codex.Skip  `json:"-"`
 	OutputAt         time.Time     `json:"output_at,omitempty"`
 	InputAt          time.Time     `json:"input_at,omitempty"`
 	UnsupportedSize  bool          `json:"unsupported_size,omitempty"`
@@ -207,11 +209,27 @@ func (t *Terminal) Resize(cols, rows int) {
 		t.snap.At = time.Now()
 	}
 }
-func (t *Terminal) Input() { t.mu.Lock(); t.snap.Input++; t.snap.InputAt = time.Now(); t.mu.Unlock() }
+func (t *Terminal) Input() { t.UserInput(nil) }
+
+func (t *Terminal) UserInput(p []byte) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.snap.Input++
+	t.snap.InputAt = time.Now()
+	if t.engine == "codex" && string(p) == "\x1d" && !t.snap.UnsupportedSize {
+		if skip, ok := codex.QuestionSkip(t.snap.Screen, t.snap.InputAt); ok {
+			t.snap.CodexSkips = append(t.snap.CodexSkips, skip)
+			if len(t.snap.CodexSkips) > 32 {
+				t.snap.CodexSkips = t.snap.CodexSkips[1:]
+			}
+		}
+	}
+}
 func (t *Terminal) Snapshot() Snapshot {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s := t.snap
+	s.CodexSkips = append([]codex.Skip(nil), s.CodexSkips...)
 	s.History = append([]string(nil), s.History...)
 	s.HistoryAt = append([]time.Time(nil), s.HistoryAt...)
 	s.HistoryLineTimes = make([][]time.Time, len(t.snap.HistoryLineTimes))

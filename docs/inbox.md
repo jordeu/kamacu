@@ -216,6 +216,14 @@ The sidebar and full Inbox share pending counts. Hidden cards do not count. Mode
 
 Presence updates on terminal selection, navigation, focus, and visibility, with five-second heartbeats. Each document has its own identity and ordered beacons, so duplicated tabs and delayed requests cannot overwrite a newer viewing state. Page departure sends an explicit away beacon. If a browser disappears without a final update, its presence expires after fifteen seconds.
 
+## Queued Codex questions
+
+Codex can ask for input while it keeps working. Each queued question appears in the Inbox with its suggested answers. Choose **Open task** or **Open Scratchpad**, then press **Shift+←** in the terminal to open the queue. Submit your answer there. A normal prompt can clear other queued questions, so these cards offer no direct or automatic replies.
+
+Answering a question archives its card and leaves the other questions pending. Kamacu also clears the card when you skip a question with **Ctrl+]** in the visible Codex editor, send a new prompt, interrupt the turn, or the turn ends. Dismissing a card in Kamacu only hides that Inbox message.
+
+For local Codex CLI sessions, Kamacu checks new records under `$CODEX_HOME/sessions` (normally `~/.codex/sessions`) every second. It matches the running process or resume ID when available. Otherwise it requires an unambiguous rollout for the launch directory and time. Terminal monitoring still runs when the rollout is missing or ambiguous. The queue reader stores the question and choices in the Inbox and records that a reply arrived without copying the reply text.
+
 ## Operation
 
 The Go server renders terminal bytes continuously, independently of browser attachment. Input and screen revisions guard delayed model results and replies. The renderer uses bounded screen/history storage and preserves split UTF-8/ANSI sequences. It matches terminal dimensions down to a single cell; terminals larger than 300 columns or 100 rows show monitoring unavailable rather than trusting clipped output. Resize invalidates pending replies. History compacts contiguous scroll overlap and single-line repaints, retaining original timestamps. More complex changes keep the full earlier screen so headings, repeated choices and code remain in context. The rendered evidence budget stays at 24,000 bytes, with at most 256 historical excerpts; unrelated excerpts are never joined into a single evidence quote. Rendering is synchronous to avoid dropped bytes; model inference runs outside the PTY/session locks.
@@ -252,11 +260,15 @@ Strict screen-generation checks favor avoiding stale notifications. A continuous
 
 ## Verification
 
+`make test` runs the real Codex queue check without caching when `codex` is on the path. After a CLI upgrade, run `make test-codex-queue` for just this check. The dedicated target fails if Codex is missing. A plain `go test ./...` also includes the check when Codex is installed, subject to Go's test cache.
+
+The test starts the installed CLI in a Kamacu terminal with a temporary home and a local mock model. It checks three Inbox cards and alerts, opens the editor with **Shift+←** and verifies that the model receives the selected answer. It then skips the second question and interrupts the turn, checking that each card resolves independently. It needs no login, API key or paid model call.
+
 ```sh
 npm ci --prefix web
 npm run build --prefix web
 npm test --prefix web
-go test ./...
+make test
 # Against a local Vite preview, using isolated API fixtures:
 KAMACU_PLAYWRIGHT_PACKAGE=/absolute/path/to/playwright \
   node scripts/catch-up-browser-check.cjs http://127.0.0.1:4173

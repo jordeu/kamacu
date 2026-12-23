@@ -198,6 +198,34 @@ exit 17
 	}
 }
 
+func TestCodexWorkerQueueReattach(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "db")
+	m := persistentManager(t, path)
+	stub := filepath.Join(dir, "agent")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf '• Queued follow-up inputs\\n 2 of 2\\n enter submit   ^] skip'\nexec sleep 30\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := m.Spawn(SpawnOpts{Kind: KindAgent, AgentEngine: "codex", AgentArgs: []string{stub}, CodexResumeLast: true, TaskID: 1, Cwd: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 4*time.Second, "question editor", func() bool {
+		return strings.Contains(s.Observation().Screen, "^] skip")
+	})
+	if err = s.WriteInput([]byte("\x1d")); err != nil {
+		t.Fatal(err)
+	}
+	original, id := s.CodexTarget(), s.Info().ID
+	m.DetachWorkers()
+	_, recovered := recoverWorker(t, path, id)
+	target, skips := recovered.CodexTarget(), recovered.Observation().CodexSkips
+	if target.CWD != dir || target.PID <= 0 || target.PID != original.PID || !target.ResumeLast ||
+		!target.Started.Equal(original.Started) || len(skips) != 1 || skips[0].Index != 1 || skips[0].Count != 2 {
+		t.Fatalf("lost Codex session or local skip on reattachment: %+v %+v", target, skips)
+	}
+}
+
 func TestShellWorkerAndStaleSocket(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "db")

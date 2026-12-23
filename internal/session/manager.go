@@ -96,6 +96,8 @@ type SpawnOpts struct {
 	TaskCreatedAt   string
 	CaptureID       bool
 	PiSessionID     string
+	CodexSessionID  string // explicit resume only
+	CodexResumeLast bool
 	ProjectID       int64
 	Cwd             string // "" -> user home (preserves Phase 2 /terminal dev behavior)
 	ProjectFolder   bool   // cwd is a project's shared folder, which may have no Git repository
@@ -253,12 +255,6 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 				return nil, fmt.Errorf("agent binary not found on PATH: %w", lperr)
 			}
 			args := opts.AgentArgs[1:]
-			// Codex engine (verified against codex 0.157.0): kamacu's status
-			// hooks ride the exclusive ~/.codex/kamacu.config.toml PROFILE
-			// layer (nothing merged into user config), selected by prepending
-			// `-p kamacu` after the binary and BEFORE every handler token —
-			// the resume subcommand append included — so user-edited command
-			// tokens can never separate the flag from its subcommand.
 			if opts.AgentEngine == "codex" {
 				// Inline mode keeps conversation output in xterm scrollback.
 				// The alternate screen has no history, even with scrollback enabled.
@@ -515,6 +511,7 @@ func (m *Manager) Spawn(opts SpawnOpts) (result *Session, resultErr error) {
 		ProjectID: opts.ProjectID, TaskCreatedAt: opts.TaskCreatedAt,
 		ContextDir: contextDir, Cwd: dir, Seq: seq, Ordinal: ordinal,
 		ClaudeSessionID: claudeSessionID, PiSessionID: opts.PiSessionID, CaptureID: opts.CaptureID,
+		CodexSessionID: opts.CodexSessionID, CodexResumeLast: opts.CodexResumeLast,
 	}
 	if opts.VM != nil {
 		meta.Info.IsolationID = opts.VM.Machine

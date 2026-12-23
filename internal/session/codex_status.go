@@ -10,7 +10,20 @@ import (
 	"time"
 
 	"github.com/hinshun/vt10x"
+
+	"kamacu/internal/codex"
 )
+
+// CodexTarget keeps the PTY process and filesystem details out of the web API.
+func (s *Session) CodexTarget() codex.Target {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	pid := s.agentPID
+	if s.cmd != nil && s.cmd.Process != nil {
+		pid = s.cmd.Process.Pid
+	}
+	return codex.Target{CWD: s.cwd, ID: s.codexSessionID, PID: pid, Started: s.createdAt, ResumeLast: s.codexResumeLast}
+}
 
 // CodexHook preserves turn and invocation identity. PermissionRequest can fire
 // before automatic approval, so it is evidence of a possible prompt, not waiting.

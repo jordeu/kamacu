@@ -1,10 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { get, post } from "./client";
-import { completionActions, completionClosesSession, dismissTaskCompletions, feedbackOutcomeMessage, type FeedbackQuestion } from "./inbox";
+import { completionActions, completionClosesSession, dismissTaskCompletions, feedbackOutcomeMessage, feedbackTaskURL, keepPendingOnOpen, type FeedbackQuestion } from "./inbox";
 
 vi.mock("./client", () => ({ get: vi.fn(), post: vi.fn() }));
 const message = (id: string) => ({ id, revision: 3 });
 beforeEach(() => vi.resetAllMocks());
+
+it("opens a queued question in its Codex terminal without dismissing it", () => {
+  const q = { kind: "question", origin: "codex", delivery_mode: "terminal", task_id: 7, project_id: 2, session_id: "agent-1" } as FeedbackQuestion;
+  expect(keepPendingOnOpen(q)).toBe(true);
+  expect(feedbackTaskURL(q)).toBe("/projects/2/tasks/7?feedback_session=agent-1");
+  expect(feedbackTaskURL({ ...q, task_id: 0 })).toBe("/global?feedback_session=agent-1");
+  expect(keepPendingOnOpen({ ...q, origin: "observer" })).toBe(true);
+  expect(keepPendingOnOpen({ ...q, origin: "observer", kind: "completion" })).toBe(false);
+  expect(feedbackOutcomeMessage({ outcome: "already_resolved", question: { ...q, status: "answered" } })).toBe("This question was already answered in Codex.");
+});
 
 describe("completion actions", () => {
   const completion = {

@@ -8,6 +8,29 @@ import (
 	"time"
 )
 
+func TestCodexSkipOnlyInQuestionEditor(t *testing.T) {
+	const editor = "• Queued follow-up inputs\r\n  2 of 2\r\n Where should I save the report?\r\n Type your answer\r\n enter submit   ^] skip   shift+→ prev question"
+	for _, engine := range []string{"codex", "custom"} {
+		v := NewForEngine(90, 24, engine)
+		v.Feed([]byte("← for agents\r\n"))
+		v.UserInput([]byte("\x1d"))
+		v.Feed([]byte(editor))
+		v.UserInput([]byte("\x1b[1;2D"))
+		if len(v.Snapshot().CodexSkips) != 0 {
+			t.Fatal("ordinary input recorded as a skip")
+		}
+		v.UserInput([]byte("\x1d"))
+		s := v.Snapshot()
+		if engine == "codex" {
+			if len(s.CodexSkips) != 1 || s.CodexSkips[0].Index != 1 || s.CodexSkips[0].Count != 2 || s.CodexSkips[0].At != s.InputAt {
+				t.Fatal(s.CodexSkips)
+			}
+		} else if len(s.CodexSkips) > 0 {
+			t.Fatal("captured skip from another engine")
+		}
+	}
+}
+
 func TestRenderingAndInput(t *testing.T) {
 	v := New(80, 24)
 	v.Feed([]byte("Working\r\x1b[2KReady?\n"))

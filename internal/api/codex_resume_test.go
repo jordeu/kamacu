@@ -234,9 +234,10 @@ func TestCodexFreshSpawnArgvWithoutHookProfile(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
 	}
-	srv, _, db, agentID, argsFile := newCodexResumeServer(t)
+	srv, mgr, db, agentID, argsFile := newCodexResumeServer(t)
 
-	tid, _ := codexWorktreeTask(t, srv, db, agentID, "Fresh Codex")
+	tid, cwd := codexWorktreeTask(t, srv, db, agentID, "Fresh Codex")
+	setTaskCodexSession(t, db, tid, "0d1a2b3c-5555-6666-7777-88889999aaaa")
 
 	if err := os.Remove(argsFile); err != nil && !os.IsNotExist(err) {
 		t.Fatalf("clear argv file: %v", err)
@@ -250,6 +251,10 @@ func TestCodexFreshSpawnArgvWithoutHookProfile(t *testing.T) {
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("fresh codex argv = %v, want exactly %v (scrollback option)", args, want)
 	}
+	sess, _ := mgr.Get(strID(body))
+	if target := sess.CodexTarget(); target.CWD != cwd || target.ID != "" || target.ResumeLast {
+		t.Fatalf("fresh launch reused previous rollout: %+v", target)
+	}
 	stopAndWaitExited(t, srv, tid, strID(body))
 }
 
@@ -260,9 +265,9 @@ func TestCodexResumeSpawnAppendsResumeSubcommand(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
 	}
-	srv, _, db, agentID, argsFile := newCodexResumeServer(t)
+	srv, mgr, db, agentID, argsFile := newCodexResumeServer(t)
 
-	tid, _ := codexWorktreeTask(t, srv, db, agentID, "Resume Codex")
+	tid, cwd := codexWorktreeTask(t, srv, db, agentID, "Resume Codex")
 	const stored = "0d1a2b3c-5555-6666-7777-88889999aaaa"
 	setTaskCodexSession(t, db, tid, stored)
 
@@ -277,6 +282,10 @@ func TestCodexResumeSpawnAppendsResumeSubcommand(t *testing.T) {
 	want := []string{"--no-alt-screen", "resume", stored}
 	if !reflect.DeepEqual(args, want) {
 		t.Fatalf("resume codex argv = %v, want exactly %v (the codex resume subcommand, NOT claude --resume and NOT a fresh spawn)", args, want)
+	}
+	sess, _ := mgr.Get(strID(body))
+	if target := sess.CodexTarget(); target.CWD != cwd || target.ID != stored || target.ResumeLast {
+		t.Fatalf("wrong resume target: %+v", target)
 	}
 	stopAndWaitExited(t, srv, tid, strID(body))
 }
@@ -315,9 +324,9 @@ func TestCodexResumeWithoutStoredIDUsesLast(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not on PATH")
 	}
-	srv, _, db, agentID, argsFile := newCodexResumeServer(t)
+	srv, mgr, db, agentID, argsFile := newCodexResumeServer(t)
 
-	tid, _ := codexWorktreeTask(t, srv, db, agentID, "No Id Codex")
+	tid, cwd := codexWorktreeTask(t, srv, db, agentID, "No Id Codex")
 	// codex_session_id left NULL.
 	entry := waitAgentStatus(t, srv, tid, "exited", 5*time.Second)
 	if entry["resumable"] != true || entry["resumeFallback"] != true {
@@ -331,6 +340,10 @@ func TestCodexResumeWithoutStoredIDUsesLast(t *testing.T) {
 	args := readArgv(t, argsFile)
 	if !reflect.DeepEqual(args, []string{"--no-alt-screen", "resume", "--last"}) {
 		t.Fatalf("resume argv = %v", args)
+	}
+	sess, _ := mgr.Get(strID(body))
+	if target := sess.CodexTarget(); target.CWD != cwd || target.ID != "" || !target.ResumeLast {
+		t.Fatalf("wrong --last target: %+v", target)
 	}
 }
 
