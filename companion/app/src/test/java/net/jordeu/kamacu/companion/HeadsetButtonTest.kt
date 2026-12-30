@@ -36,4 +36,31 @@ class HeadsetButtonTest {
             assertFalse(mapping.matches(KeyEvent.KEYCODE_VOLUME_UP))
         }
     }
+
+    @Test fun aQuickCallAudioRecoveryIsOnePress() {
+        var now = 0L
+        val hangup = HangupPress { now }
+        assertFalse(hangup.connected()) // call start
+        repeat(3) {
+            now += 10_000
+            assertTrue(hangup.disconnected())
+            assertFalse(hangup.disconnected()) // no endless reselection
+            now += 600
+            assertTrue(hangup.connected())
+            assertFalse(hangup.connected())
+        }
+    }
+
+    @Test fun aLostHeadsetOrNewRouteIsNotAPress() {
+        var now = 0L
+        val hangup = HangupPress { now }
+        hangup.disconnected() // never connected
+        assertFalse(hangup.connected())
+        hangup.disconnected()
+        now += HangupPress.RECOVERY_MS + 1
+        assertFalse(hangup.connected())
+        hangup.disconnected()
+        hangup.reset() // wired headset plugged in
+        assertFalse(hangup.connected())
+    }
 }

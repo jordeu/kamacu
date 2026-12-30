@@ -30,6 +30,40 @@ internal val Sharing.buttonAction get() = when (reconnect) {
         if (voice == VoiceStatus.RESTARTING || routes.paused) ButtonAction.IGNORE else ButtonAction.RECONNECT
 }
 
+// During a call, many Bluetooth headsets send "hang up" instead of play/pause.
+// Android's Bluetooth service answers by closing the call audio (SCO) and sends
+// apps no media key. A drop that recovers quickly on the still-selected headset
+// is that press. A headset that went away or a new route does not come back.
+internal class HangupPress(private val now: () -> Long) {
+    private var connected = false
+    private var dropped: Long? = null
+
+    // True only for a live link, so a headset that refuses to reopen the call
+    // audio is not retried forever.
+    fun disconnected(): Boolean {
+        val dropping = connected
+        if (dropping) dropped = now()
+        connected = false
+        return dropping
+    }
+
+    fun connected(): Boolean {
+        val pressed = dropped?.let { now() - it <= RECOVERY_MS } ?: false
+        dropped = null
+        connected = true
+        return pressed
+    }
+
+    fun reset() {
+        connected = false
+        dropped = null
+    }
+
+    companion object {
+        const val RECOVERY_MS = 3_000L // about 600 ms on a real phone
+    }
+}
+
 // Keep the session across accidental drops. Explicit Disconnect releases it,
 // with no receiver that can resurrect a call.
 class HeadsetButton(
@@ -54,6 +88,11 @@ class HeadsetButton(
         if (intent.action != Intent.ACTION_MEDIA_BUTTON || !mapping.matches(key.keyCode)) return false
         if (media.isActive && key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0 && !key.isCanceled) press()
         return true // consume key-up and long-press repeats, too
+    }
+
+    // Hang up comes from the same physical button as play/pause.
+    fun hangup() {
+        if (media.isActive && mapping == ButtonMapping.PLAY_PAUSE) press()
     }
 
     fun release() {

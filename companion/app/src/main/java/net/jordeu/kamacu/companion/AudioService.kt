@@ -230,6 +230,8 @@ class AudioService : Service() {
                 }
             }, { capture ->
                 main.post { connection?.micReady(capture) }
+            }, {
+                if (frames === audio && phone != null) headset?.hangup()
             }, { failure ->
                 main.post {
                     if (frames === audio && phone != null) {

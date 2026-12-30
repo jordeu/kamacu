@@ -1,7 +1,10 @@
 package net.jordeu.kamacu.companion
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
@@ -13,6 +16,7 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.os.Process
+import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.concurrent.thread
@@ -24,6 +28,7 @@ class PhoneAudio(
     private val frames: AudioFrames,
     private val ready: () -> Unit,
     private val micReady: (AudioFrames.Capture) -> Unit,
+    private val hungUp: () -> Unit,
     private val failed: (Failure) -> Unit,
 ) : AudioDeviceCallback() {
     private val manager = context.getSystemService(AudioManager::class.java)
@@ -41,7 +46,21 @@ class PhoneAudio(
         .build()
     @Volatile private var closed = false
     private var focused = false
-    private var selected: Int? = null
+    private var selected: AudioDeviceInfo? = null
+    private val hangup = HangupPress(SystemClock::elapsedRealtime)
+    private val sco = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (closed || selected?.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return
+            when (intent.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, AudioManager.SCO_AUDIO_STATE_ERROR)) {
+                AudioManager.SCO_AUDIO_STATE_CONNECTED -> if (hangup.connected()) hungUp()
+                AudioManager.SCO_AUDIO_STATE_DISCONNECTED -> if (hangup.disconnected()) {
+                    // Android leaves the call on the phone until asked again.
+                    selected = null
+                    selectDevice()
+                }
+            }
+        }
+    }
     private var recorder: Thread? = null
 
     private val autoMute = Settings(context).autoMute
@@ -53,6 +72,7 @@ class PhoneAudio(
         manager.mode = AudioManager.MODE_IN_COMMUNICATION
         manager.registerAudioDeviceCallback(this, null)
         selectDevice()
+        context.registerReceiver(sco, IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED))
         worker("Kamacu speaker", Failure.SPEAKER, ::play)
     }
 
@@ -60,7 +80,8 @@ class PhoneAudio(
         closed = true
         if (!focused) return
         manager.unregisterAudioDeviceCallback(this)
-        if (selected != null) manager.clearCommunicationDevice()
+        runCatching { context.unregisterReceiver(sco) } // start may have failed early
+        manager.clearCommunicationDevice()
         manager.mode = AudioManager.MODE_NORMAL
         manager.abandonAudioFocusRequest(focus)
     }
@@ -78,9 +99,12 @@ class PhoneAudio(
             AudioDeviceInfo.TYPE_HEARING_AID, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
         )
         val target = order.firstNotNullOfOrNull { type -> choices.find { it.type == type } } ?: return
-        if (target.id == selected) return
+        if (target.id == selected?.id) return
         try {
-            if (manager.setCommunicationDevice(target)) selected = target.id
+            if (manager.setCommunicationDevice(target)) {
+                if (target.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO) hangup.reset()
+                selected = target
+            }
         } catch (_: IllegalArgumentException) {
             // A headset can disappear between enumeration and selection.
             // Android falls back to its default route and calls us again.
