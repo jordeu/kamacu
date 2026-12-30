@@ -67,6 +67,8 @@ The household build is minified and non-debuggable. It uses the build machine's 
 
 The headset button defaults to **Play/pause**. Disconnect before opening **Settings**. **Connect** waits for audio, then starts the configured assistant if stopped. A running assistant is reused without resending the startup command. The app never starts the microphone at boot.
 
+Muting plays two quick falling notes and unmuting plays the same notes rising, whether you use the headset, the notification or the screen. With a Bluetooth headset that sends "hang up", the notes follow the short sound gap.
+
 ### Keep the screen on during calls
 
 Use **Keep screen on during calls** on the main screen before or during a call. The switch is off by default and the phone remembers your choice. When it’s on, the screen stays awake even if you mute the mic or [auto-mute](#auto-mute-after-silence) turns it off. Tap the microphone to talk again without unlocking.
@@ -91,7 +93,7 @@ If the app can’t reconnect, leave the phone locked. When the network is back, 
 
 | Sound | Meaning |
 | --- | --- |
-| Two falling notes | Disconnected without an automatic retry, for example when the voice call ended. The microphone is off. |
+| Two falling notes, with a wider drop than for mute | Disconnected without an automatic retry, for example when the voice call ended. The microphone is off. |
 | One short note | Reconnecting, by itself or after a press. Presses are ignored until it finishes. |
 | Three rising notes | The assistant is listening again. After a button reconnect the microphone is on. After an automatic one it is as you left it. |
 | Three low pulses | Couldn’t reconnect. Press to try again. |
