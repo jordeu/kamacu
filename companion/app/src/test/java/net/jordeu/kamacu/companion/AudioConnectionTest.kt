@@ -53,6 +53,14 @@ class AudioConnectionTest {
 
     private fun json(body: String, code: Int = 200) = backend.enqueue(MockResponse().setResponseCode(code).setBody(body))
 
+    private fun assertHears(cue: Cue) {
+        val expected = Chime(cue)
+        while (!expected.finished) {
+            assertArrayEquals(ByteArray(FRAME_BYTES).also(expected::mixInto), link.frames.nextPlayback())
+        }
+        assertNull(link.frames.nextPlayback())
+    }
+
     private fun connect(): WebSocket {
         json("""{"available":true,"busy":false}""")
         val incoming = LinkedBlockingQueue<WebSocket>()
@@ -394,6 +402,7 @@ class AudioConnectionTest {
         voiceReady(ws)
         link.mute(true)
         changes.next()
+        assertHears(Cue.MUTED)
         link.onMessage(ws, """{"type":"state","listening":["voice"],"playing":["voice"]}""")
         changes.next()
         backend.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0")
@@ -507,6 +516,7 @@ class AudioConnectionTest {
         assertArrayEquals(reply, link.frames.nextPlayback())
         link.toggleMute()
         assertFalse(changes.next().muted)
+        assertHears(Cue.UNMUTED)
         now += 60_000
         record(first)
         record()
@@ -650,6 +660,9 @@ class AudioConnectionTest {
         assertEquals(data.toByteString(), messages.next())
         link.mute(true)
         assertTrue(changes.next().muted)
+        assertHears(Cue.MUTED)
+        link.mute(true) // already muted
+        assertNull(link.frames.nextPlayback())
         capture.submit(data)
         ws.send(data.toByteString())
         ws.send("""{"type":"state","playing":["voice"]}""")
@@ -661,6 +674,7 @@ class AudioConnectionTest {
         assertEquals(3, backend.requestCount)
         link.toggleMute()
         assertFalse(changes.next().muted)
+        assertHears(Cue.UNMUTED)
         assertNull(link.frames.capture)
         ws.send("""{"type":"state","listening":["voice"]}""")
         assertEquals(1, changes.next().routes.listening)

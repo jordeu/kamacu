@@ -17,7 +17,9 @@ internal enum class Cue(vararg hz: Int) {
     DISCONNECTED(740, 370),
     RECONNECTING(620),
     RECONNECTED(520, 780, 1040),
-    FAILED(330, 330, 330);
+    FAILED(330, 330, 330),
+    MUTED(660, 495),
+    UNMUTED(495, 660);
 
     val tones = FloatArray(hz.size * NOTE) { i ->
         val phase = 2 * PI * hz[i / NOTE] * (i % NOTE) / SAMPLE_RATE

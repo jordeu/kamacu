@@ -133,7 +133,10 @@ class AudioConnection(
 
     @Synchronized
     fun mute(muted: Boolean) {
-        if (!stopped && state.reconnect == Reconnect.NONE) update(state.copy(muted = muted))
+        if (stopped || state.reconnect != Reconnect.NONE) return
+        // Before the first route there is no speaker to confirm the press.
+        if (state.ready && state.muted != muted) frames.cue(if (muted) Cue.MUTED else Cue.UNMUTED)
+        update(state.copy(muted = muted))
     }
 
     @Synchronized
@@ -328,8 +331,8 @@ class AudioConnection(
             // unmute or a new capture during this request invalidates expiry.
             val timer = frames.capture?.silence
             if (timer != null && timer.due(lastCheck) && session.optString("agentStatus") != "working") {
-                mute(true)
-                timer.cue()
+                update(state.copy(muted = true))
+                timer.cue() // its own double beep, not the manual cue
             }
             return
         }
