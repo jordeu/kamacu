@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -26,10 +28,12 @@ class AudioService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
-    private var network: ConnectivityManager.NetworkCallback? = null
+    private val networks = mutableListOf<ConnectivityManager.NetworkCallback>()
     private lateinit var server: Server
     private lateinit var frames: AudioFrames
     private var connection: AudioConnection? = null
+    private var retry = AutoReconnect()
+    private var resume = Resume(muted = false, voiceRequested = false)
     private var phone: PhoneAudio? = null
     private var speakerReady = false
     private var headset: HeadsetButton? = null
@@ -81,46 +85,101 @@ class AudioService : Service() {
                 acquire(WAKE_TIMEOUT)
             }
         renewed = SystemClock.elapsedRealtime()
+        watchNetwork()
         startAttempt(reconnecting = false)
         InboxAlerts.call(this, frames)
         main.postDelayed(heartbeat, AudioConnection.HEARTBEAT_MS)
     }
 
-    private fun startAttempt(reconnecting: Boolean) {
-        val attempt = id
-        val link = AudioConnection(server, SystemClock::elapsedRealtime, { sharing ->
-            main.post { if (id == attempt && connection != null) render(sharing) }
+    private fun startAttempt(reconnecting: Boolean, resume: Resume? = null) {
+        lateinit var link: AudioConnection
+        link = AudioConnection(server, SystemClock::elapsedRealtime, { sharing ->
+            main.post { if (connection === link) render(sharing) }
         }, { failure ->
-            main.post { if (id == attempt && connection != null) lost(failure) }
-        }, frames = frames, reconnecting = reconnecting)
+            main.post { if (connection === link) lost(failure) }
+        }, frames = frames, reconnecting = reconnecting, resume = resume)
         connection = link
-        // A short outage can end before the next heartbeat timeout. Never
-        // restart on network availability. USB loopback needs no network.
-        if (!server.loopback) {
-            val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onLost(network: Network) {
-                    if (connection === link) lost(Failure.NETWORK)
-                }
-            }
-            connectivity.registerDefaultNetworkCallback(callback, main)
-            network = callback
-        }
         link.start()
     }
 
+    // A short outage can end before the next heartbeat timeout. A returning
+    // network only speeds up a retry window that is already open. USB loopback
+    // needs no network.
+    private fun watchNetwork() {
+        if (server.loopback) return
+        val drops = object : ConnectivityManager.NetworkCallback() {
+            override fun onLost(network: Network) {
+                if (this in networks && connection != null) lost(Failure.NETWORK)
+            }
+        }
+        // A VPN such as Tailscale can stay the default network while Wi-Fi
+        // or mobile data comes and goes below it. Watch those directly.
+        val back = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (this !in networks || !retry.active) return
+                retry.networkAvailable()
+                main.removeCallbacks(retryNow)
+                main.postDelayed(retryNow, NETWORK_SETTLE)
+            }
+        }
+        connectivity.registerDefaultNetworkCallback(drops, main)
+        networks += drops
+        val internet = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+        connectivity.registerNetworkCallback(internet, back, main)
+        networks += back
+    }
+
     private fun detach() {
-        network?.let { connectivity.unregisterNetworkCallback(it) }
-        network = null
         connection?.stop()
         connection = null
     }
 
     private fun lost(failure: Failure) {
+        val link = connection
+        detach()
+        link?.let { resume = it.next }
+        val now = SystemClock.elapsedRealtime()
+        val retrying = retry.active
+        val delay = retry.lost(now, failure, live = link?.live == true)
+        if (delay != null) {
+            if (!retrying) {
+                vibrate(this)
+                main.postDelayed(giveUp, retry.deadline - now)
+            }
+            publish(Sharing(reconnect = Reconnect.RECONNECTING, muted = resume.muted))
+            main.removeCallbacks(retryNow)
+            main.postDelayed(retryNow, delay)
+            return
+        }
+        stopRetrying()
+        if (retrying) vibrate(this)
         // Only a call that already owns the selected media button stays up.
         if (headset == null) return disconnect(failure)
-        detach()
         val failed = state.value?.sharing?.reconnect == Reconnect.RECONNECTING
         publish(Sharing(reconnect = if (failed) Reconnect.FAILED else Reconnect.DISCONNECTED), failure)
+    }
+
+    private val retryNow = Runnable {
+        // A network can come back while an attempt already has a working
+        // socket. Replace only one that is still trying to connect.
+        if (connection?.ready == true) return@Runnable
+        detach()
+        if (!server.loopback && connectivity.activeNetwork == null) lost(Failure.NETWORK)
+        else startAttempt(reconnecting = true, resume = resume)
+    }
+
+    private val giveUp = Runnable {
+        // The attempt can succeed just before its snapshot reaches this thread.
+        val link = connection
+        if (link?.live == true) return@Runnable
+        retry.expire()
+        lost(if (link?.ready == true) Failure.TIMEOUT else Failure.NETWORK)
+    }
+
+    private fun stopRetrying() {
+        retry.stop()
+        main.removeCallbacks(retryNow)
+        main.removeCallbacks(giveUp)
     }
 
     private fun button() {
@@ -188,6 +247,10 @@ class AudioService : Service() {
             }
         }
         if (speakerReady && sharing.assistantPending) phoneReady()
+        if (retry.active && sharing.reconnect == Reconnect.NONE) {
+            stopRetrying()
+            retry.recovered(SystemClock.elapsedRealtime())
+        }
         publish(sharing)
     }
 
@@ -216,6 +279,10 @@ class AudioService : Service() {
         id = ""
         main.removeCallbacks(heartbeat)
         main.removeCallbacks(refreshNotification)
+        stopRetrying()
+        retry = AutoReconnect()
+        networks.forEach(connectivity::unregisterNetworkCallback)
+        networks.clear()
         detach()
         frames.close()
         headset?.release()
@@ -275,6 +342,7 @@ class AudioService : Service() {
         const val RESTART_VOICE = "restart_voice"
         const val CHANNEL = "assistant_audio"
         private const val NOTIFICATION = 1
+        private const val NETWORK_SETTLE = 250L // several callbacks can report one change
         private const val WAKE_TIMEOUT = 10 * 60_000L
         private val state = MutableLiveData(CallState())
         val calls: LiveData<CallState> = state
@@ -301,6 +369,8 @@ fun Context.statusText(sharing: Sharing): String = when {
     sharing.voice == VoiceStatus.RESTARTING -> getString(R.string.restarting_voice)
     sharing.voice == VoiceStatus.CHECK_TERMINAL -> getString(R.string.voice_check)
     sharing.voice == VoiceStatus.NOT_CONFIGURED -> getString(R.string.voice_configure)
+    sharing.reconnect == Reconnect.RECONNECTING && !sharing.ready ->
+        getString(if (sharing.muted) R.string.reconnecting_muted else R.string.reconnecting_on)
     sharing.reconnect == Reconnect.RECONNECTING -> getString(R.string.waiting_for_voice)
     sharing.buttonAction == ButtonAction.RECONNECT -> getString(R.string.reconnect_detail)
     !sharing.ready -> getString(R.string.connecting)

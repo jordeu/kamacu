@@ -131,19 +131,6 @@ object InboxAlerts {
         }
     }
 
-    private fun vibrate(app: Context) {
-        // Notification usage allows background delivery with the screen off
-        // and leaves vibration intensity and interruption policy to Android.
-        val attributes = VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_NOTIFICATION).build()
-        val pulse = VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE)
-        try {
-            app.getSystemService(VibratorManager::class.java)
-                .vibrate(CombinedVibration.createParallel(pulse), attributes)
-        } catch (_: RuntimeException) {
-            // Unavailable haptics must not interrupt the call or Inbox watch.
-        }
-    }
-
     // The notification carries no server address, message text or reply.
     // Opening it goes directly to a native pass after unlock.
     private fun notify(app: Context, manager: NotificationManager) {
@@ -162,5 +149,18 @@ object InboxAlerts {
             .setAutoCancel(true)
             .build()
         manager.notify(ALERT, alert)
+    }
+}
+
+internal fun vibrate(app: Context) {
+    // Notification usage allows background delivery with the screen off
+    // and leaves vibration intensity and interruption policy to Android.
+    val attributes = VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_NOTIFICATION).build()
+    val pulse = VibrationEffect.createOneShot(200, VibrationEffect.DEFAULT_AMPLITUDE)
+    try {
+        app.getSystemService(VibratorManager::class.java)
+            .vibrate(CombinedVibration.createParallel(pulse), attributes)
+    } catch (_: RuntimeException) {
+        // Unavailable haptics must not interrupt the call or Inbox watch.
     }
 }
