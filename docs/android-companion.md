@@ -62,7 +62,7 @@ The household build is minified and non-debuggable. It uses the build machine's 
 | Tap the large microphone | Mute or unmute all microphone input. You keep hearing replies. |
 | **Restart voice call** | Reopen voice in the current assistant conversation. This also works while muted and keeps the mic muted. |
 | Expand **Kamacu Companion** in notifications | Mute, unmute or disconnect without opening the app. Android's notification and lock screen settings control visibility. |
-| Press the selected headset button once | Toggle mute during a call. After a drop, reconnect with the microphone on, even if you were muted. **Earphone button** offers **Play/pause**, **Next track**, **Previous track** and **Off**. Play/pause also accepts separate play, pause and headset-hook keys. Volume controls keep their normal function. |
+| Press the selected headset button once | Toggle mute during a call. If a dropped call [can’t reconnect by itself](#short-connection-drops), reconnect with the microphone on, even if you were muted. **Earphone button** offers **Play/pause**, **Next track**, **Previous track** and **Off**. Play/pause also accepts separate play, pause and headset-hook keys. Volume controls keep their normal function. |
 | **Disconnect** | Release the mic, speaker, media buttons and connection. The assistant stays running. To end the agent, use **Stop** on the computer. |
 
 The headset button defaults to **Play/pause**. Disconnect before opening **Settings**. **Connect** waits for audio, then starts the configured assistant if stopped. A running assistant is reused without resending the startup command. The app never starts the microphone at boot.
@@ -75,20 +75,28 @@ The large microphone stays in place as you scroll through the call details. It s
 
 <img src="images/android-companion-landscape.png" width="600" alt="Landscape call with a fixed Tap to unmute button on the left and the screen switch and call details on the right">
 
-Keeping the display on uses extra battery. The normal screen timeout applies when you open **Catch up**, leave the app, lose the connection or disconnect. Return to the connected call to keep the screen on again. You can still lock the phone with the power button. Android controls brightness and lock screen access.
+Keeping the display on uses extra battery. The normal screen timeout applies when you open **Catch up**, leave the app, disconnect or can’t reconnect after a drop. The screen stays on while the app is reconnecting. Return to the connected call to keep the screen on again. You can still lock the phone with the power button. Android controls brightness and lock screen access.
+
+### Short connection drops
+
+If a live call loses its connection, the app reconnects by itself for up to **60 seconds**. The phone vibrates once, you hear one short note, and the app and notification show **Reconnecting…**. This works with the screen locked and with any **Earphone button** setting.
+
+For example, turn on airplane mode for five seconds while muted. The call usually comes back within about ten seconds of the drop, still muted. If the mic was on, it turns on again. Most of that wait is the host noticing that the old connection is gone. Choose **Disconnect** to stop trying.
+
+After 60 seconds the phone vibrates again and shows **Couldn’t reconnect**. The network coming back later does not reopen the mic. The app also stops early when retrying cannot help, for example if another device is sharing audio, the proxy denies access or the assistant was stopped. It never starts a stopped assistant by itself.
 
 ### Reconnect from your earphones
 
-If the connection drops, leave the phone locked. When the network is back, press the selected headset button once. You can also tap **Reconnect** in the app or notification. Listen for these sounds through the call audio.
+If the app can’t reconnect, leave the phone locked. When the network is back, press the selected headset button once. You can also tap **Reconnect** in the app or notification. Listen for these sounds through the call audio.
 
 | Sound | Meaning |
 | --- | --- |
-| Two falling notes | Disconnected. The microphone is off. |
-| One short note | Reconnecting. Extra presses are ignored while the attempt runs. |
-| Three rising notes | The assistant is listening again. After a button reconnect the microphone is on. |
-| Three low pulses | The attempt failed. Press again to retry. |
+| Two falling notes | Disconnected without an automatic retry, for example when the voice call ended. The microphone is off. |
+| One short note | Reconnecting, by itself or after a press. Presses are ignored until it finishes. |
+| Three rising notes | The assistant is listening again. After a button reconnect the microphone is on. After an automatic one it is as you left it. |
+| Three low pulses | Couldn’t reconnect. Press to try again. |
 
-After a network drop, the app keeps the call notification, playback and media controls active until you choose **Disconnect**. Restoring the network or speaking does not reconnect the call. The app never listens for speech to wake it up. **Disconnect** releases the controls, so another press cannot start a call. With **Earphone button** set to **Off**, or if Android interrupts audio or stops the service, open the app to connect again.
+After that, the app keeps the call notification, playback and media controls active until you choose **Disconnect**. Restoring the network or speaking does not reconnect the call. The app never listens for speech to wake it up. **Disconnect** releases the controls, so another press cannot start a call. With **Earphone button** set to **Off**, a call that can’t reconnect ends. In that case, or if Android interrupts audio or stops the service, open the app to connect again.
 
 ### Auto-mute after silence
 
@@ -149,7 +157,7 @@ If a message changes, review the new version and select the option again. If del
 4. The mic opens only while an agent is listening and the phone is unmuted. Mute invalidates the current capture immediately and releases the recorder. An in-progress read cannot be sent after a rapid unmute. Playback, audio focus and heartbeats continue. The client drops late mic frames at three queued frames and keeps at most five pending speaker frames. It writes silence between replies to keep the playback route and media keys active. It never saves or logs audio.
 
 5. [Voice recovery](../companion/app/src/main/java/net/jordeu/kamacu/companion/VoiceRecovery.kt) uses `POST /api/assistant/voice/restart` with `connection`, `session_id` and `force`. The [host](../internal/api/assistant_voice.go) verifies the audio owner, selected conversation and current terminal before writing. A fresh microphone stream confirms recovery. The phone retries a refused automatic request at most twice, ten seconds apart, only when the host confirms it wrote nothing. An uncertain or submitted command is never repeated for the same loss.
-6. Loss of the [default network](https://developer.android.com/develop/connectivity/network-ops/reading-network-state), a socket error, a heartbeat timeout or assistant exit detaches the old connection. Local USB tunnels ignore network changes. A button reconnect checks availability again and allows a short wait for the host to release the old socket. It waits for the selected assistant's unpaused listener before opening the mic. If a running assistant has no listener, the phone requests a voice restart once. A newly started assistant already received its startup command.
+6. Loss of the [default network](https://developer.android.com/develop/connectivity/network-ops/reading-network-state), a socket error, a heartbeat timeout or assistant exit detaches the old connection. Local USB tunnels ignore network changes. For a network error, timeout or unavailable host on a live call, [AutoReconnect](../companion/app/src/main/java/net/jordeu/kamacu/companion/AutoReconnect.kt) retries at once, then after 1, 2, 4 and 8 seconds, then every 8 seconds. The 60-second limit covers a 30-second outage, up to 10 seconds for the host to release the old socket and up to 20 seconds for voice to restart. Attempts while offline send nothing. A returning network, including one below a VPN, triggers a retry at once and resets the delays, not the limit. A call that drops again within 10 seconds of recovering continues the same limit. Automatic retries carry over mute, never launch an assistant and never repeat an unconfirmed voice restart. A button reconnect makes one attempt. Every reconnect checks availability again and allows a short wait for the host to release the old socket. It waits for the selected assistant's unpaused listener before opening the mic. If a running assistant has no listener, the phone requests a voice restart once. A newly started assistant already received its startup command.
 
 **Auto-mute.** When enabled, the foreground service checks [speech and silence](../companion/app/src/main/java/net/jordeu/kamacu/companion/AutoMute.kt) on the existing audio frames. It looks for a repeating voice waveform above the ambient level on the mic and checks incoming samples before mixing local cues. Open but silent routes keep counting down. At the deadline the phone checks the assistant session and defers muting while `agentStatus` is `working`. New audio during that check cancels the mute. As with other speech detectors, nearby voices can reset the timer.
 
@@ -187,4 +195,6 @@ For auto-mute, enable the 20-second timeout, connect, lock the phone and ask for
 
 For a physical audio check, connect a real headset, ask for a long spoken reply, mute during the reply and lock the phone. Verify that playback continues, the assistant cannot hear new speech until unmute, and a single button press restores input. Repeat with the notification and phone controls. Finally disconnect and confirm that a headset press cannot reopen the mic.
 
-For the reconnect check, start a call, mute it and lock the phone. Drop Wi-Fi and mobile data while keeping the headset connected. Wait for the falling notes. Press once while offline and listen for the short note and failure pulses. Restore connectivity and verify the mic stays off. Press once, listen for three rising notes, then ask a question without touching the phone. Verify the reply and normal mute controls. Repeat from an unmuted call and try **Disconnect** during a drop.
+For the reconnect check, start a call, mute it and lock the phone. Drop Wi-Fi and mobile data for more than a minute while keeping the headset connected. Wait for the failure pulses. Press once while offline and listen for the short note and failure pulses. Restore connectivity and verify the mic stays off. Press once, listen for three rising notes, then ask a question without touching the phone. Verify the reply and normal mute controls. Repeat from an unmuted call and try **Disconnect** during a drop.
+
+For the automatic reconnect check, start a call with the mic on and lock the phone. Turn Wi-Fi and mobile data off for about five seconds, then on. Check for one vibration and one short note, then three rising notes without touching the phone, and ask a question. Mute, repeat the drop, and check that the notification returns to **Microphone muted** and the assistant cannot hear you. Turn off Wi-Fi with mobile data on and check that the call moves over. Then stay offline and check for the failure pulses, a second vibration and **Couldn’t reconnect** after 60 seconds. Repeat over Tailscale, with **Earphone button** off, and with **Keep screen on during calls** on and a short screen timeout.

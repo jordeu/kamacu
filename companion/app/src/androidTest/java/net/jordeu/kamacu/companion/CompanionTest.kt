@@ -223,8 +223,8 @@ class CompanionTest {
         }
     }
 
-    private fun checkDropped(expected: Reconnect = Reconnect.DISCONNECTED) {
-        await("$expected and recorder release", 14_000) {
+    private fun checkDropped(expected: Reconnect = Reconnect.DISCONNECTED, timeout: Long = 14_000) {
+        await("$expected and recorder release", timeout) {
             AudioService.calls.value?.sharing?.reconnect == expected && audio.activeRecordingConfigurations.isEmpty()
         }
         action(R.string.reconnect)
@@ -233,33 +233,76 @@ class CompanionTest {
         })
     }
 
-    @Test fun headsetRetriesAfterOfflineFailureAndRestoresLiveAudioWhileLocked() {
+    private fun drop() = peer.get().close(1000, "connection dropped")
+
+    private fun awaitRetrying() = await("automatic retry", 14_000) {
+        AudioService.calls.value?.sharing?.reconnect == Reconnect.RECONNECTING
+    }
+
+    // The socket stays up, so only the user can bring voice back.
+    private fun loseVoice() {
+        listening = false
+        peer.get().send("""{"type":"state"}""")
+        checkDropped()
+    }
+
+    @Test fun shortDropRecoversWhileLockedAndKeepsTheMuteState() {
+        background(start(ButtonMapping.OFF)) {
+            val call = AudioService.calls.value!!.id
+            offline = true
+            drop()
+            awaitRetrying()
+            await("a second attempt", 20_000) { connections.get() >= 3 }
+            assertTrue(audio.activeRecordingConfigurations.isEmpty())
+            offline = false
+            await("recovery", 20_000) { AudioService.calls.value?.sharing?.reconnect == Reconnect.NONE }
+            checkLive()
+            assertEquals(false, AudioService.calls.value?.sharing?.muted)
+            action(R.string.mute).actionIntent.send()
+            checkMuted()
+            val before = connections.get()
+            drop()
+            await("muted recovery") {
+                connections.get() > before && AudioService.calls.value?.sharing?.reconnect == Reconnect.NONE
+            }
+            checkMuted()
+            action(R.string.unmute).actionIntent.send()
+            checkLive()
+            assertEquals(call, AudioService.calls.value?.id)
+            assertEquals(1, launches.get())
+            assertEquals(0, restarts.get())
+        }
+    }
+
+    @Test fun headsetReconnectsAfterALongOutageEndsTheRetriesWhileLocked() {
         background(start(ButtonMapping.PLAY_PAUSE)) {
             val oldMute = action(R.string.mute).actionIntent
             offline = true
-            peer.get().close(1000, "connection dropped")
-            checkDropped()
+            drop()
+            awaitRetrying()
+            mediaButton(KeyEvent.KEYCODE_HEADSETHOOK)
+            checkDropped(Reconnect.FAILED, AutoReconnect.WINDOW_MS + 5_000)
             val before = mic.get()
+            val attempts = connections.get()
             mediaButton(KeyEvent.KEYCODE_MEDIA_NEXT)
             Thread.sleep(300)
-            assertEquals(1, connections.get())
+            assertEquals(attempts, connections.get())
             mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
             await("one reconnect attempt") {
-                AudioService.calls.value?.sharing?.reconnect == Reconnect.RECONNECTING && connections.get() == 2
+                AudioService.calls.value?.sharing?.reconnect == Reconnect.RECONNECTING && connections.get() == attempts + 1
             }
-            mediaButton(KeyEvent.KEYCODE_HEADSETHOOK)
             checkDropped(Reconnect.FAILED)
             assertEquals(Failure.TIMEOUT, AudioService.calls.value?.failure)
             offline = false
             Thread.sleep(AudioConnection.HEARTBEAT_MS + 250)
-            assertEquals(2, connections.get())
+            assertEquals(attempts + 1, connections.get())
             assertEquals(before, mic.get())
             assertTrue(audio.activeRecordingConfigurations.isEmpty())
             mediaButton(KeyEvent.KEYCODE_HEADSETHOOK)
             checkLive()
             oldMute.send()
             checkLive()
-            assertEquals(3, connections.get())
+            assertEquals(attempts + 2, connections.get())
             assertEquals(1, launches.get())
             assertEquals(0, restarts.get())
             mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
@@ -285,29 +328,29 @@ class CompanionTest {
         }
     }
 
-    @Test fun stalledStreamCanReconnectButExplicitDisconnectEndsButtonControl() {
+    @Test fun stalledStreamReconnectsButExplicitDisconnectEndsButtonControl() {
         background(start(ButtonMapping.PLAY_PAUSE)) {
             peer.set(null) // stop all incoming frames without closing the socket
-            checkDropped()
-            assertEquals(Failure.TIMEOUT, AudioService.calls.value?.failure)
-            mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            awaitRetrying()
             checkLive()
-            peer.get().close(1000, "connection dropped")
-            checkDropped()
+            offline = true
+            drop()
+            awaitRetrying()
+            await("a retry in progress") { connections.get() == 3 }
             action(R.string.disconnect).actionIntent.send()
             await("service removed") { AudioService.calls.value?.sharing == null && notification() == null }
             assertFalse(shell("cmd media_session list-sessions").contains(context.packageName))
             mediaButton(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-            Thread.sleep(500)
-            assertEquals(2, connections.get())
+            offline = false
+            Thread.sleep(10_000) // longer than the longest delay between retries
+            assertEquals(3, connections.get())
             assertTrue(audio.activeRecordingConfigurations.isEmpty())
         }
     }
 
     @Test fun reconnectSurvivesRecreationAndCanBeCanceledFromTheNotification() {
         val screen = start(ButtonMapping.PLAY_PAUSE)
-        peer.get().close(1000, "connection dropped")
-        checkDropped()
+        loseVoice()
         screen.recreate()
         screen.onActivity {
             val retry = it.findViewById<View>(R.id.mic)
@@ -316,9 +359,9 @@ class CompanionTest {
         }
         checkLive()
         offline = true
-        peer.get().close(1000, "connection dropped")
-        checkDropped()
-        action(R.string.reconnect).actionIntent.send()
+        drop()
+        awaitRetrying()
+        screen.recreate()
         await("ongoing reconnect notification") {
             notification()?.extras?.getString(Notification.EXTRA_TITLE) == context.getString(R.string.reconnecting)
         }
@@ -437,8 +480,15 @@ class CompanionTest {
         reply.set(ByteArray(FRAME_BYTES).toByteString())
         checkMuted()
         screen.onActivity { assertTrue(it.findViewById<View>(R.id.mic).keepScreenOn) }
-        peer.get().close(1000, "connection dropped")
-        checkDropped()
+        val before = connections.get()
+        offline = true
+        drop()
+        await("retry") { connections.get() > before }
+        screen.onActivity { assertTrue(it.findViewById<View>(R.id.mic).keepScreenOn) }
+        offline = false
+        await("muted recovery", 20_000) { AudioService.calls.value?.sharing?.reconnect == Reconnect.NONE }
+        checkMuted()
+        loseVoice()
         screen.onActivity {
             val mic = it.findViewById<View>(R.id.mic)
             assertFalse(mic.keepScreenOn)

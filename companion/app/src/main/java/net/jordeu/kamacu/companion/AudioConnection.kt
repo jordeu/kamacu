@@ -14,8 +14,10 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
+import java.security.cert.CertificateException
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 data class Sharing(
     val ready: Boolean = false,
@@ -43,7 +45,8 @@ class AudioConnection(
     private val failed: (Failure) -> Unit,
     client: OkHttpClient = Server.client,
     val frames: AudioFrames = AudioFrames(),
-    reconnecting: Boolean = false,
+    private val reconnecting: Boolean = false,
+    private val resume: Resume? = null, // set on automatic retries
 ) : WebSocketListener() {
     // Pooled HTTP connections can survive an airplane-mode cycle but still
     // point at the old network. Keep the TLS and one-shot request policy.
@@ -54,7 +57,10 @@ class AudioConnection(
     private val started = now()
     private var lastReceived = started
     private var waitingForOwner = false
-    private var state = Sharing(reconnect = if (reconnecting) Reconnect.RECONNECTING else Reconnect.NONE)
+    private var state = Sharing(
+        muted = resume?.muted == true,
+        reconnect = if (reconnecting) Reconnect.RECONNECTING else Reconnect.NONE,
+    )
     private var assistantId: String? = null
     private var lastCheck = 0L
     private var voiceControl: String? = null
@@ -63,8 +69,18 @@ class AudioConnection(
     private var listeners = emptySet<String>()
     private var players = emptySet<String>()
     private var receivedRoutes = false
-    private var voiceRequested = false
+    private var voiceRequested = resume?.voiceRequested == true
     private var listenerDeadline: Long? = null
+
+    val ready @Synchronized get() = state.ready
+    val live @Synchronized get() = state.ready && !state.assistantPending && state.reconnect == Reconnect.NONE
+
+    // Read after stop(), which freezes the state. An unconfirmed restart must
+    // not be repeated by the next attempt.
+    val next @Synchronized get() = Resume(
+        state.muted,
+        voiceRequested || state.voice !in listOf(VoiceStatus.READY, VoiceStatus.UNAVAILABLE),
+    )
 
     @Volatile private var socket: WebSocket? = null
     @Volatile private var lastMicFrame = -1L
@@ -265,6 +281,8 @@ class AudioConnection(
         if (state == next) return
         if (next.voice == VoiceStatus.RESTARTING) frames.capture?.silence?.reset()
         state = next
+        // The assistant heard us, so a later drop can ask for voice again.
+        if (next.reconnect == Reconnect.NONE && assistantId in listeners) voiceRequested = false
         changed(next)
     }
 
@@ -275,8 +293,8 @@ class AudioConnection(
     }
 
     // Match the web assistant's order. Attach silently if already running.
-    // Once attached, never relaunch on an exit.
-    private fun checkAssistant(canLaunch: Boolean = assistantId == null) {
+    // Once attached, never relaunch on an exit, including while retrying.
+    private fun checkAssistant(canLaunch: Boolean = assistantId == null && resume == null) {
         lastCheck = now()
         http(server.request("/api/sessions?scope=assistant").build()) { _, body ->
             val sessions = JSONArray(body)
@@ -285,7 +303,7 @@ class AudioConnection(
             when {
                 running != null && !running.optBoolean("stopRequested") -> attach(running)
                 running == null && canLaunch -> launchAssistant()
-                else -> fail(if (assistantId == null) Failure.ASSISTANT else Failure.EXITED)
+                else -> fail(if (assistantId == null && resume == null) Failure.ASSISTANT else Failure.EXITED)
             }
         }
     }
@@ -335,7 +353,10 @@ class AudioConnection(
         if (current.routes.paused) return update(current)
         if (listening) {
             listenerDeadline = null
-            return update(if (current.reconnect == Reconnect.DISCONNECTED) {
+            // A muted call has no recorder to wait for.
+            val confirmed = current.reconnect == Reconnect.DISCONNECTED ||
+                (current.reconnect == Reconnect.RECONNECTING && current.muted)
+            return update(if (confirmed) {
                 current.copy(reconnect = Reconnect.NONE)
             } else current)
         }
@@ -435,12 +456,18 @@ class AudioConnection(
     }
 
     private fun error(code: Int?, cause: Throwable? = null) = when {
-        cause is SSLException -> Failure.CERTIFICATE
+        // Losing the network mid-stream or mid-handshake is also reported as
+        // an SSLException. Only a rejected certificate is final by then.
+        cause is SSLException -> if ((opened || reconnecting) && !cause.untrusted()) Failure.NETWORK else Failure.CERTIFICATE
         code == 401 || code == 403 || code in 300..399 -> Failure.ACCESS
         code == 503 -> Failure.UNAVAILABLE
+        code == 502 || code == 504 -> Failure.NETWORK // the proxy cannot reach Kamacu
         code != null && state.ready -> Failure.ASSISTANT
         else -> Failure.NETWORK
     }
+
+    private fun Throwable.untrusted() = this is SSLPeerUnverifiedException ||
+        generateSequence(this) { it.cause }.any { it is CertificateException }
 
     companion object {
         const val HEARTBEAT_MS = 2_000L

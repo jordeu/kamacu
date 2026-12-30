@@ -16,6 +16,8 @@ import org.junit.Test
 import java.net.InetAddress
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 class AudioConnectionTest {
     private val backend = MockWebServer()
@@ -27,9 +29,10 @@ class AudioConnectionTest {
     private var client = Server.client
     private var token = ""
     private var reconnecting = false
+    private var resume: Resume? = null
     private val link by lazy {
         AudioConnection(Server.parse(origin, token)!!, { now }, changes::add, errors::add, client,
-            reconnecting = reconnecting)
+            reconnecting = reconnecting, resume = resume)
     }
     private val running = """{"assistant":true,"id":"voice","status":"running"}"""
 
@@ -185,6 +188,79 @@ class AudioConnectionTest {
         assertFalse(live.muted)
         assertNotNull(link.frames.capture)
         assertEquals(4, backend.requestCount)
+    }
+
+    private fun retry(muted: Boolean, voiceRequested: Boolean = false) {
+        reconnecting = true
+        resume = Resume(muted, voiceRequested)
+    }
+
+    @Test fun automaticRetryStaysMutedWithoutEverOpeningTheMic() {
+        retry(muted = true)
+        val ws = connect()
+        voiceReady(ws)
+        assertFalse(link.live)
+        link.onMessage(ws, """{"type":"state","listening":["voice"]}""")
+        val live = changes.next()
+        assertEquals(Reconnect.NONE, live.reconnect)
+        assertTrue(live.muted)
+        assertTrue(link.live)
+        assertNull(link.frames.capture)
+        link.toggleMute()
+        assertFalse(changes.next().muted)
+        assertNotNull(link.frames.capture)
+        assertEquals(3, backend.requestCount)
+    }
+
+    @Test fun automaticRetryNeverLaunchesAStoppedAssistant() {
+        retry(muted = false)
+        val ws = connect()
+        ws.send("""{"type":"ready","voiceControl":"current"}""")
+        changes.next()
+        json("[]")
+        link.phoneReady()
+        request("GET", "/api/sessions?scope=assistant")
+        assertEquals(Failure.EXITED, errors.next())
+        assertEquals(3, backend.requestCount)
+        assertNull(link.frames.capture)
+    }
+
+    @Test fun nextRetryRemembersMuteAndAnUnconfirmedVoiceRestart() {
+        retry(muted = true)
+        val ws = connect()
+        voiceReady(ws)
+        assertEquals(Resume(muted = true, voiceRequested = false), link.next)
+        json("""{"prompt_delivery":"submitted"}""")
+        link.onMessage(ws, """{"type":"state"}""")
+        request("POST", "/api/assistant/voice/restart")
+        link.stop()
+        assertEquals(Resume(muted = true, voiceRequested = true), link.next)
+    }
+
+    @Test fun automaticRetryDoesNotRepeatAVoiceRestartUntilTheAssistantListens() {
+        retry(muted = false, voiceRequested = true)
+        val ws = connect()
+        voiceReady(ws)
+        link.onMessage(ws, """{"type":"state"}""")
+        assertEquals(3, backend.requestCount)
+        assertTrue(link.next.voiceRequested)
+        link.onMessage(ws, """{"type":"state","listening":["voice"]}""")
+        link.micReady(link.frames.capture!!)
+        assertEquals(Resume(muted = false, voiceRequested = false), link.next)
+        assertEquals(3, backend.requestCount)
+    }
+
+    @Test fun tlsReadErrorOnALiveSocketIsANetworkDrop() {
+        val ws = connect()
+        link.onFailure(ws, SSLException("Read error: Software caused connection abort"), null)
+        assertEquals(Failure.NETWORK, errors.next())
+    }
+
+    @Test fun rejectedCertificateStaysFinalWhileRetrying() {
+        retry(muted = false)
+        val ws = connect()
+        link.onFailure(ws, SSLPeerUnverifiedException("wrong host"), null)
+        assertEquals(Failure.CERTIFICATE, errors.next())
     }
 
     @Test fun staleRecorderCannotConfirmAReconnectAfterAPause() {

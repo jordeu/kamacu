@@ -116,7 +116,7 @@ class MainActivity : ComponentActivity() {
     private fun updateKeepScreenOn() {
         val share = calls.sharing
         ui.mic.keepScreenOn = foreground && ui.home.isVisible && ui.keepScreenOn.isChecked &&
-            share?.ready == true && share.reconnect == Reconnect.NONE
+            (share?.reconnect == Reconnect.RECONNECTING || share?.ready == true && share.reconnect == Reconnect.NONE)
     }
 
     private fun showSettings(visible: Boolean) {
